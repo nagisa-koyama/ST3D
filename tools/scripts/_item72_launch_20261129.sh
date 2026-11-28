@@ -42,8 +42,9 @@ case $ROW in
 esac
 [ -f $CFG ] || { echo "missing $CFG" >&2; exit 2; }
 N=1; case $ROW in p*) N=2;; esac
+# Slurm allows 20 submitted jobs per user; 2 stay free for the other sessions (semseg session's request, 2026-11-29 00:58).
 Q=$(squeue -u koyama -h | wc -l)
-[ $((Q + N)) -le 20 ] || { echo "only $((20 - Q)) submissions left, need $N" >&2; exit 2; }
+[ $((Q + N)) -le 18 ] || { echo "only $((18 - Q)) submissions left under 18, need $N" >&2; exit 2; }
 NOTE="$H: $WHAT. Seed $S. Term = O^i - swap at seed $S, Car BEV R40 IoU 0.7 on the target's unperturbed val; detected if the two-seed mean is >= 2 AP with one sign at both seeds."
 ID=$(EST_H=$EST WANDB_NOTES="$NOTE" scripts/submit.sh --partition=a100,a6000_ada,a6000,rtx8000 --gres=gpu:$G \
      --cpus-per-task=$C --mem=$M --time=$TL --exclude=node03 --job-name=i72$ROW${S#66} ${DEP[@]+"${DEP[@]}"} \
