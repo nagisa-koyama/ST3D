@@ -1,0 +1,8 @@
+# EVAL-ONLY twin (item 73, the row-7 matched-cut check, as item 34 / 31b): flash val in the cone with the points
+# outside every GT box enlarged by 0.25 m kept at 1/2. Score R1 AND each r9-bg050 row with it: R9_cut >= O_cut + 2
+# means the training cut leaks the box positions and the row is dropped.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml
+DATA_CONFIG_TAR:
+  EVAL_OSENS2:
+    REGION_THIN: {SIDE: background, KEEP: 0.5}
+    BOX_MARGIN: 0.25
