@@ -121,3 +121,81 @@ def test_refused_where_it_does_not_belong():
     with pytest.raises(AssertionError):
         wfs.arm_of(EasyDict(LATTICE_THIN=LAT))                                            # not a Waymo arm
     assert lfs.arm_of(EasyDict(LATTICE_COUNT=dict(LAT, EDGES=EDGES)), 'pandaset') == 'LATTICE_COUNT'
+
+
+def _flat(d, pre=''):
+    import json
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out.update(_flat(v, pre + k + '.'))
+        elif not k.endswith('_BASE_CONFIG_'):
+            out[pre + k] = json.dumps(v, sort_keys=True, default=str)
+    return out
+
+
+def _diff(a, b):
+    fa, fb = _flat(a), _flat(b)
+    return sorted(k for k in set(fa) | set(fb) if fa.get(k) != fb.get(k))
+
+
+def test_item73_oracle_config_trains_as_r1():
+    """The swap rows' base (flash2flash: R1's training block, flash val in the cone) must train exactly as R1 29328 /
+    29603 (flash2spin-115ep), or the reused oracle is not their oracle."""
+    import os
+    from pcdet.config import cfg_from_yaml_file
+    os.chdir(REPO / 'tools')
+    o = cfg_from_yaml_file('cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml', EasyDict())
+    r1 = cfg_from_yaml_file('cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml', EasyDict())
+    for blk in ('DATA_CONFIG', 'MODEL', 'OPTIMIZATION'):
+        assert _diff(o[blk], r1[blk]) == [], blk
+    assert o.DATA_CONFIG.LIDAR_DEVICE == 1 and o.DATA_CONFIG_TAR.LIDAR_DEVICE == 1 and o.DATA_CONFIG_TAR.EVAL_FOV_FILTER
+
+
+def test_item73_generated_configs_differ_by_the_swap_only():
+    import os
+    from pcdet.config import cfg_from_yaml_file
+    d = REPO / 'tools/cfgs/da-ieee-access-analysis/item73'
+    rows = sorted(d.glob('centerpoint-item73-*.yaml')) if d.exists() else []
+    rows = [p for p in rows if 'evalbg' not in p.name]
+    if not rows:
+        pytest.skip('item 73 configs are generated from stats.json by item73_flash_stats.py configs')
+    os.chdir(REPO / 'tools')
+    for p in rows:
+        c = cfg_from_yaml_file(str(p.relative_to(REPO / 'tools')), EasyDict())
+        base = 'cfgs/da-ieee-access/centerpoint-pandaset-flash2flash%s.yaml' % ('-xyzi' if 'imap' in p.name else '')
+        b = cfg_from_yaml_file(base, EasyDict())
+        dd = _diff(c, b)
+        assert dd and all(k.startswith('DATA_CONFIG.TRAIN_FACTOR_SWAP.') for k in dd), p.name
+        assert lfs.arm_of(c.DATA_CONFIG.TRAIN_FACTOR_SWAP, 'pandaset')
+
+
+def test_item73_prelaunch_script_counts_failures_and_binds_the_repo():
+    """Found before its first run: a `{ ...; } | tee` group runs in a subshell, so the script's failure count was lost."""
+    src = (REPO / 'tools/scripts/_item73_prelaunch_20261129.sh').read_text()
+    assert '} 2>&1 | tee' not in src and 'exec > >(tee' in src
+    run = [l for l in src.splitlines() if l.startswith('run() {')]
+    assert len(run) == 1 and '--bind /home/koyama/code/ST3D:/root/ST3D' in run[0]
+
+
+def test_item73_lattice_fill_on_a_dense_raster():
+    """item73_flash_stats.lattice_fill: on a raster denser than the lattice every covered cell is filled (a line beyond
+    the raster's FOV edge is not covered: it has returns on one side only); with returns on both sides of every line
+    but none within TOL (rows at line +- 0.3 deg) the cells are covered but not filled."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('item73_flash_stats', REPO / 'tools/analysis/item73_flash_stats.py')
+    cwd = Path.cwd()
+    m = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        import os
+        os.chdir(cwd)
+    sub = dict(LAT)
+    cov, fil, keep = m.lattice_fill(raster(r=20.0), sub)
+    assert cov > 0 and fil == cov and keep.sum() == fil
+    lines = -30.67 + 1.33 * np.arange(32)
+    rows = [L + o for L in lines[13:28] for o in (-0.3, 0.3)]
+    sparse = np.concatenate([raster(r=20.0, el_step=1.0, el=(e, e + 0.01)) for e in rows])
+    cov2, fil2, _ = m.lattice_fill(sparse, sub)
+    assert cov2 > 0 and fil2 == 0

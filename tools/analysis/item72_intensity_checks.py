@@ -44,6 +44,9 @@ TARGETS = {   # target: (swap row, oracle)
     'kitti': (D + 'centerpoint-item72-kitti-imap.yaml', D + 'centerpoint-item72-kitti-oracle-xyzi.yaml'),
     'waymo': (D + 'centerpoint-item72-waymo-imap.yaml', 'cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo-xyzi.yaml'),
     'pandaspin': (D + 'centerpoint-item72-pandaspin-imap.yaml', 'cfgs/da-ieee-access/centerpoint-pandaset-spin2spin-xyzi.yaml'),
+    # item 73 row 8 (T05 §5 item 73): the intensity swap on PandarGT, its x, y, z, intensity oracle O^i
+    'pandagt': ('cfgs/da-ieee-access-analysis/item73/centerpoint-item73-imap.yaml',
+                'cfgs/da-ieee-access/centerpoint-pandaset-flash2flash-xyzi.yaml'),
 }
 OUT = Path('/home/koyama/data/item72')
 logger = common_utils.create_logger()
