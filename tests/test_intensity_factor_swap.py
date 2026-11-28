@@ -182,3 +182,28 @@ def test_configs_differ_from_their_oracles_by_the_key_only(row):
         assert list(oracle[blk].POINT_FEATURE_ENCODING.used_feature_list) == ['x', 'y', 'z', 'intensity']
     assert swap.DATA_CONFIG.TRAIN_FACTOR_SWAP.INTENSITY_MAP.TABLES.startswith('/storage/intensity_tables/nuscenes2')
     assert (swap.DATA_CONFIG.get('MAX_SWEEPS', 1) or 1) <= 1 and 'TRAIN_FACTOR_SWAP' not in swap.DATA_CONFIG_TAR
+
+
+def test_identity_tables_are_exact_where_a_real_tables_from_q_clamps(tmp_path):
+    """Item 72's first check job (37503) built its identity as to_q = from_q of the REAL table; the map clamps values
+    outside [from_q[r, 0], from_q[r, -1]] (Waymo's far rings start at 0.002 / 0.005), so 2 of 40 Waymo frames moved by
+    up to 3.6e-3. identity_tables (an even grid on [0, 1]) is the arm's identity on the whole range."""
+    edges = np.array([0.0, 10.0, 75.0])
+    lv = np.linspace(0.0, 1.0, 201)
+    narrow = np.stack([0.1 + 0.8 * lv, 0.005 + 0.995 * lv])                 # ranges [0.1, 0.9] and [0.005, 1]
+    fromq_identity = {'edges': edges, 'from_q': narrow, 'to_q': narrow.copy(), 'from_step': 0.0}
+    v = np.array([0.0, 0.002, 0.05, 0.5, 0.95, 1.0, 0.0, 0.002, 0.5, 1.0])
+    r = np.array([5.0] * 6 + [50.0] * 4)
+    clamped = isw.map_values(v, r, fromq_identity, None)
+    assert clamped[2] == pytest.approx(0.1) and clamped[4] == pytest.approx(0.9) and clamped[7] == pytest.approx(0.005)
+    exact = isw.map_values(v, r, isw.identity_tables(edges), None)
+    assert np.abs(exact - v).max() <= 1e-9
+    t = isw.identity_tables(edges)
+    assert t['from_q'].shape == (2, 201) and t['from_step'] == 0.0 and np.array_equal(t['from_q'], t['to_q'])
+
+
+def test_item72_check_script_binds_the_repo_at_root_st3d():
+    """PandaSet's infos name their files under /root/ST3D/data; 37503's table build died on PermissionError without it."""
+    src = (REPO / 'tools/scripts/_item72_checks_20261129.sh').read_text()
+    run = [l for l in src.splitlines() if l.startswith('run() {')]
+    assert len(run) == 1 and '--bind /home/koyama/code/ST3D:/root/ST3D' in run[0]

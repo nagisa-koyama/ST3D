@@ -10,7 +10,8 @@ cd /home/koyama/code/ST3D/tools
 SIF=/home/koyama/code/singularity/st3d_cuda12_ubuntu2404.sif
 OUT=/home/koyama/data/item72
 mkdir -p $OUT
-run() { singularity exec --bind /home/koyama/data/:/storage "$SIF" "$@" < /dev/null; }
+# The repo is bound at /root/ST3D too: PandaSet's infos name their files under /root/ST3D/data (37503 failed without it).
+run() { singularity exec --bind /home/koyama/data/:/storage --bind /home/koyama/code/ST3D:/root/ST3D "$SIF" "$@" < /dev/null; }
 T=/storage/intensity_tables
 F=0
 echo "=== item72 table for Pandar64 ($(date '+%F %T')) ==="

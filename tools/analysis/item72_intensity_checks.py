@@ -2,9 +2,11 @@
 bug_prevention_checklist rules 4 and 8). For one target, the swap row's config against its x, y, z, intensity oracle,
 through the REAL loaders. Any failed check raises (exit 1).
 
-  1. IDENTITY (rule 8): the arm with an identity table (to_q = from_q = the real table's from_q, from_step 0), over
-     --frames strided TRAIN frames WITH augmentation, each frame seeded alike: points and labelled boxes equal the
-     oracle's exactly in x, y, z and boxes, the intensity column to 1e-6 (the float32 round trip of the map).
+  1. IDENTITY (rule 8): the arm with the identity table (intensity_swap.identity_tables: an even grid on [0, 1] as
+     both from_q and to_q, from_step 0), over --frames strided TRAIN frames WITH augmentation, each frame seeded alike:
+     points and labelled boxes equal the oracle's exactly in x, y, z and boxes, the intensity column to 1e-6 (the
+     float32 round trip of the map). Beside it, the table with to_q = from_q of the REAL table (the first job's identity,
+     37503): every intensity it moves must lie outside that ring's [from_q[r, 0], from_q[r, -1]] (the map's clamp).
   2. RAW (real table, before prepare_data): every column but the intensity equal to the oracle's, the boxes too; the
      intensity changed.
   3. DIRECTION (real table, augmentation off, --frames TRAIN frames): per horizontal-range ring with >= 2000 points, the
@@ -91,26 +93,44 @@ def strided(n, k):
 
 
 def identity(swap_cfg, oracle_cfg, table, n, tag):
+    from pcdet.datasets.intensity_swap import identity_tables
     t = np.load(host(table))
+    ident = identity_tables(t['edges'])
     p = OUT / ('identity_%s.npz' % tag)
-    np.savez(p, edges=t['edges'], from_q=t['from_q'], to_q=t['from_q'], from_step=0.0)
-    icfg = copy.deepcopy(swap_cfg)
-    icfg.DATA_CONFIG.TRAIN_FACTOR_SWAP.INTENSITY_MAP.TABLES = str(p)
-    s_ds, o_ds = build(icfg, icfg.DATA_CONFIG), build(oracle_cfg, oracle_cfg.DATA_CONFIG)
-    same = worst = 0
+    np.savez(p, **ident)
+    q = OUT / ('fromq_identity_%s.npz' % tag)       # the first job's (37503) table: not an identity at the ends
+    np.savez(q, edges=t['edges'], from_q=t['from_q'], to_q=t['from_q'], from_step=0.0)
+    o_ds = build(oracle_cfg, oracle_cfg.DATA_CONFIG)
     idx = strided(len(o_ds), n)
-    for i in idx:
-        o, s = item(o_ds, i, int(i)), item(s_ds, i, int(i))
-        ok = (o['points'].shape == s['points'].shape and np.array_equal(o['points'][:, :3], s['points'][:, :3])
-              and np.array_equal(o['gt_boxes'], s['gt_boxes']))
-        if ok:
-            d = float(np.abs(o['points'][:, 3:] - s['points'][:, 3:]).max()) if len(o['points']) else 0.0
-            worst = max(worst, d)
-            ok = d <= 1e-6
-        same += ok
-    print('  IDENTITY (identity table, augmentation ON, frames seeded alike): %d of %d TRAIN frames equal; largest '
-          'intensity difference %.2e' % (same, len(idx), worst))
-    check(same == len(idx), 'identity setting reproduces the oracle (x, y, z and boxes exact, intensity <= 1e-6)')
+    for path, gate in ((p, True), (q, False)):
+        icfg = copy.deepcopy(swap_cfg)
+        icfg.DATA_CONFIG.TRAIN_FACTOR_SWAP.INTENSITY_MAP.TABLES = str(path)
+        s_ds = build(icfg, icfg.DATA_CONFIG)
+        same = worst = moved = moved_inside = 0
+        for i in idx:
+            o, s = item(o_ds, i, int(i)), item(s_ds, i, int(i))
+            ok = (o['points'].shape == s['points'].shape and np.array_equal(o['points'][:, :3], s['points'][:, :3])
+                  and np.array_equal(o['gt_boxes'], s['gt_boxes']))
+            if ok and len(o['points']):
+                diff = np.abs(o['points'][:, 3:] - s['points'][:, 3:]).max(axis=1)
+                worst = max(worst, float(diff.max()))
+                m = diff > 1e-6
+                if m.any():
+                    ring = np.clip(np.searchsorted(t['edges'], np.hypot(o['points'][m, 0], o['points'][m, 1]),
+                                                   side='right') - 1, 0, len(t['edges']) - 2)
+                    v = o['points'][m, 3]
+                    inside = (v >= t['from_q'][ring, 0]) & (v <= t['from_q'][ring, -1])
+                    moved += int(m.sum()); moved_inside += int(inside.sum())
+                ok = not m.any()
+            same += ok
+        if gate:
+            print('  IDENTITY (identity_tables: even grid on [0, 1], augmentation ON, frames seeded alike): %d of %d '
+                  'TRAIN frames equal; largest intensity difference %.2e' % (same, len(idx), worst))
+            check(same == len(idx), 'identity setting reproduces the oracle (x, y, z and boxes exact, intensity <= 1e-6)')
+        else:
+            print('  beside: to_q = from_q of the real table: %d of %d frames equal; %d points moved (largest %.2e), %d '
+                  'of them inside the ring\'s table range' % (same, len(idx), moved, worst, moved_inside))
+            check(moved_inside == 0, 'the real-table "identity" moves only values outside the table range (the clamp)')
 
 
 def raw_and_direction(swap_cfg, oracle_cfg, table, n):

@@ -43,6 +43,16 @@ def load_tables(path):
     return _TABLES[path]
 
 
+def identity_tables(edges, levels=201):
+    """The arm's IDENTITY setting (bug_prevention_checklist rule 8): from_q = to_q = an even grid on [0, 1] in every
+    ring, from_step 0, so every intensity in [0, 1] maps to itself. A table with to_q = from_q of a REAL table is not an
+    identity: the map clamps values outside [from_q[r, 0], from_q[r, -1]] to the ends (Waymo's far rings start at
+    0.002 / 0.005), which is what item 72's first check job 37503 tripped over (2026-11-29)."""
+    edges = np.asarray(edges, dtype=np.float64)
+    grid = np.tile(np.linspace(0.0, 1.0, levels), (len(edges) - 1, 1))
+    return {'edges': edges, 'from_q': grid, 'to_q': grid.copy(), 'from_step': 0.0}
+
+
 def map_values(v, radius, tables, rng):
     """map_intensity_to_reference's math on one intensity column `v` with per-point horizontal `radius`; the
     dequantization draw (from_step > 0) is rng.uniform(-step / 2, step / 2, n), as the stage's."""
