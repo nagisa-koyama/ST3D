@@ -207,3 +207,12 @@ def test_item72_check_script_binds_the_repo_at_root_st3d():
     src = (REPO / 'tools/scripts/_item72_checks_20261129.sh').read_text()
     run = [l for l in src.splitlines() if l.startswith('run() {')]
     assert len(run) == 1 and '--bind /home/koyama/code/ST3D:/root/ST3D' in run[0]
+
+
+def test_item72_identity_diagnostic_reads_rings_without_augmentation():
+    """37512: the diagnostic classified a moved Waymo point in the neighbouring ring, because it read the ring after
+    global scaling while the arm maps before augmentation. The diagnostic pass must build its loaders with aug_off."""
+    src = (REPO / 'tools/analysis/item72_intensity_checks.py').read_text()
+    body = src[src.index('def identity('):src.index('def raw_and_direction(')]
+    assert "o_off = build(oracle_cfg, oracle_cfg.DATA_CONFIG, aug_off=True)" in body
+    assert "build(icfg, icfg.DATA_CONFIG, aug_off=not gate)" in body and "o_ds = o_aug if gate else o_off" in body

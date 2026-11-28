@@ -100,13 +100,19 @@ def identity(swap_cfg, oracle_cfg, table, n, tag):
     np.savez(p, **ident)
     q = OUT / ('fromq_identity_%s.npz' % tag)       # the first job's (37503) table: not an identity at the ends
     np.savez(q, edges=t['edges'], from_q=t['from_q'], to_q=t['from_q'], from_step=0.0)
-    o_ds = build(oracle_cfg, oracle_cfg.DATA_CONFIG)
-    idx = strided(len(o_ds), n)
+    # The gate runs WITH augmentation. The diagnostic runs WITHOUT, so a point's ring here is the ring the arm used:
+    # the arm maps before augmentation, and global scaling moves a point by up to 5 %, across a ring edge
+    # (37512: 1 of Waymo's 2 moved points was classified in the neighbouring ring).
+    o_aug = build(oracle_cfg, oracle_cfg.DATA_CONFIG)
+    o_off = build(oracle_cfg, oracle_cfg.DATA_CONFIG, aug_off=True)
+    idx = strided(len(o_aug), n)
     for path, gate in ((p, True), (q, False)):
         icfg = copy.deepcopy(swap_cfg)
         icfg.DATA_CONFIG.TRAIN_FACTOR_SWAP.INTENSITY_MAP.TABLES = str(path)
-        s_ds = build(icfg, icfg.DATA_CONFIG)
+        s_ds = build(icfg, icfg.DATA_CONFIG, aug_off=not gate)
+        o_ds = o_aug if gate else o_off
         same = worst = moved = moved_inside = 0
+        shown = []
         for i in idx:
             o, s = item(o_ds, i, int(i)), item(s_ds, i, int(i))
             ok = (o['points'].shape == s['points'].shape and np.array_equal(o['points'][:, :3], s['points'][:, :3])
@@ -121,6 +127,11 @@ def identity(swap_cfg, oracle_cfg, table, n, tag):
                     v = o['points'][m, 3]
                     inside = (v >= t['from_q'][ring, 0]) & (v <= t['from_q'][ring, -1])
                     moved += int(m.sum()); moved_inside += int(inside.sum())
+                    rad = np.hypot(o['points'][m, 0], o['points'][m, 1])
+                    for k in range(min(int(m.sum()), 10 - len(shown))):
+                        shown.append('frame %d: r %.2f m, ring %d [%.4f, %.4f], %.5f -> %.5f' % (
+                            i, rad[k], ring[k], t['from_q'][ring[k], 0], t['from_q'][ring[k], -1], v[k],
+                            s['points'][m, 3][k]))
                 ok = not m.any()
             same += ok
         if gate:
@@ -128,8 +139,10 @@ def identity(swap_cfg, oracle_cfg, table, n, tag):
                   'TRAIN frames equal; largest intensity difference %.2e' % (same, len(idx), worst))
             check(same == len(idx), 'identity setting reproduces the oracle (x, y, z and boxes exact, intensity <= 1e-6)')
         else:
-            print('  beside: to_q = from_q of the real table: %d of %d frames equal; %d points moved (largest %.2e), %d '
-                  'of them inside the ring\'s table range' % (same, len(idx), moved, worst, moved_inside))
+            print('  beside (augmentation off): to_q = from_q of the real table: %d of %d frames equal; %d points moved '
+                  '(largest %.2e), %d of them inside the ring\'s table range' % (same, len(idx), moved, worst, moved_inside))
+            for line in shown:
+                print('      ' + line)
             check(moved_inside == 0, 'the real-table "identity" moves only values outside the table range (the clamp)')
 
 
