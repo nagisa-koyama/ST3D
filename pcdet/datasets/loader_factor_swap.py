@@ -32,6 +32,11 @@ dataset-agnostic functions are reused here unchanged (imports only; the KITTI an
       The intensity column (the reader's /255) mapped onto nuScenes' per-range-ring distribution
       (pcdet/datasets/intensity_swap.py), here in the shifted loader frame, the frame its table was measured in. Points
       (x, y, z), boxes, labels untouched; prepare_data's recount equals the oracle's.
+  RANGE_KEEP / LATTICE_THIN / LATTICE_COUNT                                          (PandaSet only; item 73)
+      Density (C1), nuScenes' lattice by geometry (P) and P's count at random (L) for the PandarGT rows:
+      pcdet/datasets/lattice_swap.py. Keep masks on the shifted loader cloud; boxes untouched; prepare_data's recount
+      drops the oracle's empty boxes plus exactly those the arm emptied. They are not Waymo arms (wfs.arm_of never sees
+      them).
 
 Neither loader stores a per-box point count: prepare_data's zero-point filter counts the points of the cloud it is
 handed. So:
@@ -54,7 +59,9 @@ import numpy as np
 from .kitti.kitti_factor_swap import ignore_labels, region_thin
 from .waymo import waymo_factor_swap as wfs
 
-ARMS = wfs.ARMS                     # ('PITCH_DEG', ..., 'GT_IGNORE_RANDOM', 'INTENSITY_MAP'): all on PandaSet
+from . import lattice_swap
+
+ARMS = wfs.ARMS + lattice_swap.ARMS  # Waymo's arms ('PITCH_DEG', ..., 'INTENSITY_MAP') plus item 73's, all on PandaSet
 LOADER_ARMS = {
     'pandaset': ARMS,
     # Lyft had no pitch row in item 34 (its sensor x points backward); item 37d adds one, with the angle's sign set by the
@@ -69,7 +76,14 @@ EXCLUSIVE_DATASET_KEYS = {
 
 
 def arm_of(cfg, loader):
-    arm = wfs.arm_of(cfg)
+    own = [k for k in lattice_swap.ARMS if cfg.get(k, None) is not None]
+    if own:                             # item 73's arms: exactly one, alone in the block
+        assert len(own) == 1 and set(cfg.keys()) == set(own), \
+            'TRAIN_FACTOR_SWAP takes exactly one arm, got %s' % list(cfg.keys())
+        arm = own[0]
+        lattice_swap.check_cfg(arm, cfg[arm])
+    else:
+        arm = wfs.arm_of(cfg)
     assert arm in LOADER_ARMS[loader], 'TRAIN_FACTOR_SWAP on %s takes %s, got %s' % (loader, LOADER_ARMS[loader], arm)
     return arm
 
@@ -102,6 +116,9 @@ def apply(input_dict, cfg, class_names, map_dataset_to_model, frame_key, loader)
     if arm == 'INTENSITY_MAP':          # points only, with or without boxes
         from .intensity_swap import apply_points as map_intensity
         input_dict['points'] = map_intensity(input_dict['points'], cfg, frame_key)
+        return input_dict
+    if arm in lattice_swap.ARMS:        # points only, with or without boxes; prepare_data recounts
+        input_dict['points'] = lattice_swap.apply_points(input_dict['points'], arm, cfg, frame_key)
         return input_dict
     boxes = input_dict.get('gt_boxes', None)
     if boxes is None:
