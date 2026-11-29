@@ -64,3 +64,19 @@ def test_resolve_log(tmp_path):
     assert r['logged_3d'] == 28.0 and r['wandb'] == 'abcd1234'
     assert r['result'] == '/home/koyama/data/out/eval/epoch_20/i75_own_s666/result.pkl'
     assert m.resolve_log('share_s667', tmp_path / 'missing.log')['status'] == 'no log'
+
+
+def test_n2w_takes_o_from_the_ap_file_and_the_identity_from_item_74a():
+    a = ap(own_logged=m.ADA_LOGGED_N2W)
+    for s, far in ((666, 70.0), (667, 66.0)):
+        rings = [dict(bev=90.0, **{'3d': 60.0}), dict(bev=85.0, **{'3d': 55.0}), dict(bev=far, **{'3d': 40.0}),
+                 dict(bev=far, **{'3d': 40.0}), dict(bev=30.0, **{'3d': 20.0})]
+        a['rows'].append(dict(row='O', seed=s, rings=rings, pooled={'bev': 65.9, '3d': 51.8}, logged_bev=65.9,
+                              reproduced=True))
+    r = m.readings(shares(), a, 'n2w')
+    assert r['problems'] == [] and r['O_far'] == pytest.approx(68.0)
+    assert r['gap_far'] == [pytest.approx(4.0)] * 3                                   # 68 - own's 64
+    assert m.readings(shares(), a, 'n2k')['problems']                                 # 74a's values are not 41a's on KITTI
+    a['rows'] = [x for x in a['rows'] if not (x['row'] == 'O' and x['seed'] == 667)]
+    assert 'O_s667 not scored' in m.readings(shares(), a, 'n2w')['problems']
+    assert m.main(['x', 'read', 'a', 'b', '--pair', 'k2w']) == 2

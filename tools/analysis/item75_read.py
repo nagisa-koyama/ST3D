@@ -3,7 +3,12 @@ before any number). Analysis: KITTI val labels score only.
 
     python3 analysis/item75_read.py manifest MANIFEST.json <label>_s<seed>=<log> ...
     python3 analysis/item38_kitti_rings.py ap MANIFEST.json AP.json --real-kernel --workers 4
-    python3 analysis/item75_read.py read SHARES.json AP.json [READINGS.json]
+    python3 analysis/item75_read.py read SHARES.json AP.json [READINGS.json] [--pair n2k|n2w]
+
+Item 75b (the pre-declared second pair, nuScenes -> Waymo, user 2026-11-29 「1, 2実施」): the same readings with `--pair n2w`.
+There the rings are item 50's Waymo rings (analysis/item75_waymo_rings.py), the identity is against item 74a's BN + AdaBN
+(43.9216 / 39.2409 / 42.5475), and O_far comes from the Waymo oracle rows `O_s666` (26398 scored by 27179) and `O_s667`
+(31624, 2 x 3 per-GPU BN) in the same AP file, which must reproduce their logged values too.
 
 (a) The premise, at the BEV input map (188 x 188): "the shares differ" if |e(src_aug) - e(tgt_train)| >= 0.05, else "the
     shares do not differ" (e = the mean empty share; src_aug = nuScenes train as the source's BatchNorm saw it, tgt_train =
@@ -28,6 +33,7 @@ from pathlib import Path
 
 SEEDS = (666, 667, 668)
 ADA_LOGGED = {666: 63.0041, 667: 66.7336, 668: 67.7292}       # 41a's BN + AdaBN (i41_adabn_1gpu_s*), item 68's design values
+ADA_LOGGED_N2W = {666: 43.9216, 667: 39.2409, 668: 42.5475}   # 41a's checkpoints under AdaBN on Waymo val, item 74a (37540)
 ADA_TOL = 0.05
 O_RINGS = {666: [94.833, 94.5897, 83.6975, 70.2921, 39.8042],  # O_ada (26843 / 31817), item 68-pre, CUDA kernel
            667: [90.6285, 93.7091, 84.2891, 66.8559, 36.7551]}
@@ -83,9 +89,17 @@ def word(deltas, gaps):
     return r, 'partly'
 
 
-def problems(ap_rows):
+def problems(ap_rows, pair='n2k'):
     by = {(r['row'], r['seed']): r for r in ap_rows}
     out = []
+    ada = ADA_LOGGED if pair == 'n2k' else ADA_LOGGED_N2W
+    if pair == 'n2w':
+        for s in (666, 667):
+            r = by.get(('O', s))
+            if r is None:
+                out.append(f'O_s{s} not scored')
+            elif not r.get('reproduced'):
+                out.append(f'O_s{s} pooled {r["pooled"]["bev"]:.4f} does not reproduce its logged {r["logged_bev"]}')
     for name in ('own', 'share'):
         for s in SEEDS:
             r = by.get((name, s))
@@ -95,33 +109,36 @@ def problems(ap_rows):
                 out.append(f'{name}_s{s} pooled {r["pooled"]["bev"]:.4f} does not reproduce its logged {r["logged_bev"]}')
     for s in SEEDS:
         r = by.get(('own', s))
-        if r is not None and r.get('logged_bev') is not None and abs(r['logged_bev'] - ADA_LOGGED[s]) > ADA_TOL:
-            out.append(f'own_s{s} {r["logged_bev"]} is not 41a\'s BN + AdaBN {ADA_LOGGED[s]} (identity, tolerance {ADA_TOL})')
+        if r is not None and r.get('logged_bev') is not None and abs(r['logged_bev'] - ada[s]) > ADA_TOL:
+            out.append(f'own_s{s} {r["logged_bev"]} is not 41a\'s BN + AdaBN {ada[s]} (identity, tolerance {ADA_TOL})')
     return out
 
 
-def readings(shares, ap):
+def readings(shares, ap, pair='n2k'):
     d, pw = premise(shares)
     rows = ap['rows']
-    bad = problems(rows)
-    out = dict(premise=dict(diff_tgt_minus_src=d, word=pw), problems=bad)
+    bad = problems(rows, pair)
+    out = dict(pair=pair, premise=dict(diff_tgt_minus_src=d, word=pw), problems=bad)
     if bad:
         return dict(out, H='not read')
     by = {(r['row'], r['seed']): r for r in rows}
     ring = lambda name, s: [x['bev'] for x in by[(name, s)]['rings']]  # noqa: E731
+    o_far = O_FAR if pair == 'n2k' else sum(_m(ring('O', s), FAR) for s in (666, 667)) / 2
     deltas = [_m(ring('share', s), FAR) - _m(ring('own', s), FAR) for s in SEEDS]
-    gaps = [O_FAR - _m(ring('own', s), FAR) for s in SEEDS]
+    gaps = [o_far - _m(ring('own', s), FAR) for s in SEEDS]
     r, w = word(deltas, gaps)
     desc = {}
     for key, idx in (('near', NEAR), ('beyond_40', BEYOND)):
         desc[key] = [_m(ring('share', s), idx) - _m(ring('own', s), idx) for s in SEEDS]
     desc['pooled_bev'] = [by[('share', s)]['pooled']['bev'] - by[('own', s)]['pooled']['bev'] for s in SEEDS]
     desc['pooled_3d'] = [by[('share', s)]['pooled']['3d'] - by[('own', s)]['pooled']['3d'] for s in SEEDS]
-    return dict(out, H=w, R=r, delta_far=deltas, gap_far=gaps, O_far=O_FAR, descriptive=desc)
+    return dict(out, H=w, R=r, delta_far=deltas, gap_far=gaps, O_far=o_far, descriptive=desc)
 
 
 def report(shares, ap, r):
-    out = ['item 75: the empty-BEV-cell share hypothesis (nuScenes -> KITTI)', '', '(a) mean empty share (std over frames)']
+    out = ['item 75%s: the empty-BEV-cell share hypothesis (nuScenes -> %s)' % (('', 'KITTI') if r.get('pair', 'n2k') == 'n2k'
+                                                                              else ('b', 'Waymo')),
+           '', '(a) mean empty share (std over frames)']
     sets = shares['sets']
     keys = list(next(iter(sets.values()))['resolutions']) + ['ring ' + k for k in next(iter(sets.values()))['rings']]
     out.append('%-14s' % 'set' + ''.join('%17s' % k for k in keys))
@@ -130,7 +147,7 @@ def report(shares, ap, r):
         out.append('%-14s' % name + ''.join('%10.4f (%.3f)' % (v['mean'], v['std']) for v in vals))
     p = r['premise']
     out.append(f'premise at {INPUT}: e(tgt_train) - e(src_aug) = {p["diff_tgt_minus_src"]:+.4f}: {p["word"]}')
-    out.append('\n(b) Car BEV moderate by ring (0-10 / 10-20 / 20-30 / 30-40 / 40-70.4 m), pooled BEV / 3D')
+    out.append('\n(b) Car BEV moderate by ring (0-10 / 10-20 / 20-30 / 30-40 / beyond 40 m), pooled BEV / 3D')
     for row in ap['rows']:
         out.append('%-6s s%d %s | %.2f / %.2f | logged %s reproduced %s' % (
             row['row'], row['seed'], ' / '.join('%6.2f' % x['bev'] for x in row['rings']), row['pooled']['bev'],
@@ -154,9 +171,15 @@ def main(argv):
         for x in rows:
             print(x['row'], x['seed'], x['status'], x.get('logged_bev'), x.get('wandb'))
         return 0 if rows and all(x['status'] == 'ok' for x in rows) else 1
+    pair = 'n2k'
+    if '--pair' in argv:
+        i = argv.index('--pair'); pair = argv[i + 1]; argv = argv[:i] + argv[i + 2:]
+        if pair not in ('n2k', 'n2w'):
+            print(__doc__)
+            return 2
     if len(argv) in (4, 5) and argv[1] == 'read':
         shares, ap = json.load(open(argv[2])), json.load(open(argv[3]))
-        r = readings(shares, ap)
+        r = readings(shares, ap, pair)
         print(report(shares, ap, r))
         if len(argv) == 5:
             Path(argv[4]).write_text(json.dumps(r, indent=1))
