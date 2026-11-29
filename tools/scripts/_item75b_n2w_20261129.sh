@@ -7,7 +7,7 @@
 #   (b) per seed 666-668 on 41a's BN checkpoints: share-mixed AdaBN at the own share (= plain AdaBN; identity against item
 #       74a's 43.9216 / 39.2409 / 42.5475) and at src_aug's share, then Waymo val (every 5th frame, KITTI metric);
 #   then item 50's Waymo rings for those rows and the Waymo oracle's two rows (O_s666: 26398 scored by 27179; O_s667:
-#   31624), and analysis/item75_read.py --pair n2w.
+#   31624, which is in fact seed 666 at 2 x 3: the label is a row name), and analysis/item75_read.py --pair n2w.
 # Output /home/koyama/data/item75b/. Do not edit while a job runs it.
 #   bash scripts/_item75b_n2w_20261129.sh
 set -u

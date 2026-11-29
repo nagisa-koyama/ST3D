@@ -8,7 +8,8 @@ before any number). Analysis: KITTI val labels score only.
 Item 75b (the pre-declared second pair, nuScenes -> Waymo, user 2026-11-29 「1, 2実施」): the same readings with `--pair n2w`.
 There the rings are item 50's Waymo rings (analysis/item75_waymo_rings.py), the identity is against item 74a's BN + AdaBN
 (43.9216 / 39.2409 / 42.5475), and O_far comes from the Waymo oracle rows `O_s666` (26398 scored by 27179) and `O_s667`
-(31624, 2 x 3 per-GPU BN) in the same AP file, which must reproduce their logged values too.
+(31624, 2 x 3 per-GPU BN) in the same AP file, which must reproduce their logged values too. `O_s667` is only a label:
+31624 ran at seed 666 (O2's seed 667 is 31811), so O_far is the mean of two seed-666 runs at two layouts.
 
 (a) The premise, at the BEV input map (188 x 188): "the shares differ" if |e(src_aug) - e(tgt_train)| >= 0.05, else "the
     shares do not differ" (e = the mean empty share; src_aug = nuScenes train as the source's BatchNorm saw it, tgt_train =
