@@ -20,7 +20,10 @@ UDA-legal: an architecture fixed a priori. Tests: tests/test_norm_swap.py.
 unchanged): the BEV GroupNorms become ConeGroupNorm. A frame whose batch_dict carries `norm_cone` (a dataset with
 NORM_STATS_CONE: pcdet/datasets/norm_cone.py; flash) takes its statistics over the BEV cells whose centre lies in its cone, then
 normalizes every cell with them; a frame without one is plain GroupNorm. The sparse layers are unchanged (a flash frame's
-active voxels lie in its field of view). Tests: tests/test_norm_swap_cone.py.
+active voxels lie in its field of view). In TRAINING a batch without `norm_cone` raises (a source config missing
+NORM_STATS_CONE would otherwise train plain GN unnoticed); in evaluation it falls back to plain GN (a 360 deg target). The first
+forward with cones prints each map's per-frame headings and masked-cell shares (the smoke's check). Tests:
+tests/test_norm_swap_cone.py.
 """
 import math
 
@@ -113,8 +116,10 @@ class _Cone:
     """Each frame's cone for one forward pass (batch_dict['norm_cone'], (B, 8): fov, heading, point-cloud range; fov 0 = no
     cone), set by a forward pre-hook on the detector. The BEV masks are built once per map size within a forward."""
 
+    REPORTS = 2                                               # map sizes printed on the first forward with cones
+
     def __init__(self):
-        self.params, self.cache = None, {}
+        self.params, self.cache, self.reported = None, {}, 0
 
     def pre_hook(self, module, args):
         bd = args[0] if args else None
@@ -140,6 +145,11 @@ class _Cone:
                     m[i] = cone_mask(h, w, p[i, 2:8].tolist(), fov, float(p[i, 1]), device)
                     if not bool(m[i].any()):
                         raise ValueError('norm_cone: the cone selects no cell of a %dx%d map (frame %d)' % (h, w, i))
+            if self.reported < self.REPORTS:
+                self.reported += 1
+                print('norm_cone: %dx%d map, %d frames, headings %s, masked-cell shares %s'
+                      % (h, w, b, [round(float(v), 1) for v in p[:, 1]],
+                         [round(float(v), 4) for v in m.reshape(b, -1).float().mean(1)]), flush=True)
             self.cache[key] = m.reshape(b, h * w, 1).to(torch.float64)
         return self.cache[key]
 
@@ -158,6 +168,9 @@ class ConeGroupNorm(torch.nn.GroupNorm):
         B, C, H, W = x.shape
         wts = self._cone[0].weights(B, H, W, x.device)
         if wts is None:
+            if self.training:
+                raise RuntimeError('ConeGroupNorm (NORM_SWAP.CONE_STATS) in training on a batch without norm_cone: the '
+                                   'training dataset config needs NORM_STATS_CONE: True')
             return super().forward(x)
         G = self.num_groups
         wts = wts.to(x.dtype)

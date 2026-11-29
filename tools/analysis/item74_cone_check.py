@@ -2,7 +2,7 @@
 flash frames take the dense normalization statistics inside the scoring cone). It must pass before any GPU row uses the key.
 CPU only, labels unused.
 
-    python3 analysis/item74_cone_check.py [--frames 40] [--out /home/koyama/data/item74/cone_check]
+    python3 analysis/item74_cone_check.py [--frames 40] [--out /home/koyama/data/item74/cone_check] [--disable a,b] [--radius R] [--pair_tol T]
 
 On flash, from P_f->P_s's source config (centerpoint-pandaset-flash2spin-115ep.yaml, whose augmentor flips along x and y,
 rotates by up to 45 deg and scales):
@@ -16,6 +16,15 @@ rotates by up to 45 deg and scales):
 The first gate (>= 99 % of the points in the tracked cone, every frame) failed in 37542 on 12 of 40 training frames AND on 9
 of 40 unaugmented val frames (min 0.958 in both), where no tracking is involved: some flash frames hold up to 4 % of their
 points outside the 60 deg scoring cone about the origin, so the gate tested the data, not the tracking.
+The rerun 37543 failed on 1 of 40 training frames (frame 1501: 0.9691 tracked against 0.9562 unaugmented, |diff| 0.0129 >
+0.01), with 0.0 of any frame's points in the opposite cone. The flash augmentor has no gt_sampling (active: object scaling,
+world flip, rotation, scaling), so a higher share after augmentation points at the crop: the square POINT_CLOUD_RANGE keeps a
+different set of far points (75.2-106 m) once the frame is rotated, and world scaling moves points across it and the z cut.
+Diagnosis (fixed 2026-11-29 ~14:55 JST, before it ran; T05 item 74b): `--disable random_world_scaling,random_object_scaling
+--radius 75.2 --pair_tol 0.001`. With only flip and rotation left (the two operations that move the cone axis; scaling moves no
+angle) and the shares taken over points within 75.2 m of the origin (inside the square at any rotation, so neither frame's crop
+removes them), the tracked and unaugmented shares are of the same points and must agree to 0.001 on every frame (the rest of
+the gate as above). Tracking is confirmed only if that passes.
 Descriptive: the share of points in the masked cells of the two BEV map sizes (stride 8 and 4), augmented against the same
 frames unaugmented (cell centres cut the cone's edge), and the spread of the tracked headings.
 Tests of the pieces: tests/test_norm_swap_cone.py.
@@ -55,6 +64,10 @@ def in_cone(xy, fov, heading):
     return (np.abs(np.arctan2(yr, xr)) < math.radians(fov) / 2) & (xr > 0)
 
 
+def near(xy, radius):
+    return xy if radius is None else xy[np.hypot(xy[:, 0], xy[:, 1]) < radius]
+
+
 def cell_share(xy, pcr, hw, fov, heading):
     h, w = hw
     m = cone_mask(h, w, pcr, fov, heading).numpy()
@@ -74,10 +87,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--frames', type=int, default=40)
     ap.add_argument('--out', default='/home/koyama/data/item74/cone_check')
+    ap.add_argument('--disable', default='', help='comma-separated augmentations added to DISABLE_AUG_LIST (diagnosis)')
+    ap.add_argument('--radius', type=float, default=None, help='shares over points within this xy radius only (diagnosis)')
+    ap.add_argument('--pair_tol', type=float, default=PAIR_TOL)
     args = ap.parse_args()
+    disabled = [a for a in args.disable.split(',') if a]
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
     with contextlib.redirect_stdout(io.StringIO()):
         cfg = cfg_from_yaml_file(CFG, EasyDict())
+    if disabled:
+        aug = cfg.DATA_CONFIG.DATA_AUGMENTOR
+        names = [a['NAME'] for a in aug.AUG_CONFIG_LIST]
+        assert all(d in names for d in disabled), (disabled, names)
+        aug.DISABLE_AUG_LIST = list(aug.get('DISABLE_AUG_LIST', None) or []) + disabled
     plain_cfg = copy.deepcopy(cfg.DATA_CONFIG)
     cone_cfg = copy.deepcopy(cfg.DATA_CONFIG); cone_cfg.NORM_STATS_CONE = True
     fov, heading0 = float(cone_cfg.EVAL_FOV_DEGREE), float(cone_cfg.get('EVAL_FOV_HEADING', 0.0))
@@ -104,15 +126,15 @@ def main():
         f, h = float(d1['norm_cone'][0]), float(d1['norm_cone'][1])
         if abs(f - fov) > 1e-4 or not np.allclose(d1['norm_cone'][2:], pcr, atol=1e-4):
             fails.append(f'train frame {i}: norm_cone {d1["norm_cone"].tolist()}')
-        xy = d1['points'][:, :2]
+        xy = near(d1['points'][:, :2], args.radius)
         share = float(in_cone(xy, fov, h).mean())
         opposite = float(in_cone(xy, fov, h + 180.0).mean())
         np.random.seed(1000 + k); dn = ds_noaug[int(i)]
         hn = float(dn['norm_cone'][1])
-        share_unaug = float(in_cone(dn['points'][:, :2], fov, hn).mean())
+        share_unaug = float(in_cone(near(dn['points'][:, :2], args.radius), fov, hn).mean())
         if abs(hn - heading0) > 1e-6:
             fails.append(f'train frame {i} without augmentation: heading {hn}')
-        if abs(share - share_unaug) > PAIR_TOL:
+        if abs(share - share_unaug) > args.pair_tol:
             fails.append(f'train frame {i}: {share:.4f} in the tracked cone (heading {h:.1f}) against {share_unaug:.4f} '
                          f'unaugmented')
         if opposite > OPPOSITE_MAX:
@@ -123,7 +145,7 @@ def main():
     for k, i in enumerate(np.linspace(0, len(ds_eval) - 1, args.frames).astype(int)):
         d = ds_eval[int(i)]
         h = float(d['norm_cone'][1])
-        xy = d['points'][:, :2]
+        xy = near(d['points'][:, :2], args.radius)
         share = float(in_cone(xy, fov, h).mean())
         if abs(h - heading0) > 1e-6:
             fails.append(f'val frame {i}: heading {h} instead of {heading0}')
@@ -131,7 +153,7 @@ def main():
                          cell_share=[cell_share(xy, pcr, hw, fov, h) for hw in maps]))
     tr = [r for r in rows if r['split'] == 'train']; va = [r for r in rows if r['split'] == 'val']
     hs = np.array([r['heading'] for r in tr])
-    summary = dict(config=CFG, fov=fov, heading0=heading0, maps=maps, frames=args.frames, fails=fails,
+    summary = dict(config=CFG, disabled=disabled, radius=args.radius, pair_tol=args.pair_tol, fov=fov, heading0=heading0, maps=maps, frames=args.frames, fails=fails,
                    train_point_share_min=min(r['point_share'] for r in tr), val_point_share_min=min(r['point_share'] for r in va),
                    train_pair_diff_max=max(abs(r['point_share'] - r['point_share_unaugmented']) for r in tr),
                    train_opposite_max=max(r['point_share_opposite'] for r in tr),

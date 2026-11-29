@@ -65,9 +65,13 @@ def test_without_a_cone_it_is_torch_group_norm():
     torch.manual_seed(0)
     x = torch.randn(3, 64, 9, 11, dtype=torch.float64) * 2 + 1
     m, _ = _cgn(32, 64, None)
+    m.eval()                                                             # evaluation on a 360 deg target
     ref = torch.nn.GroupNorm(32, 64, eps=1e-3).double()
     ref.load_state_dict(m.state_dict())
     assert torch.allclose(m(x), ref(x), atol=1e-12)
+    m.train()                                                            # training without norm_cone: refused
+    with pytest.raises(RuntimeError, match='NORM_STATS_CONE'):
+        m(x)
     assert set(m.state_dict()) == set(torch.nn.GroupNorm(32, 64).state_dict())
     m0, _ = _cgn(32, 64, _params([(0.0, 0.0)] * 3))                     # fov 0 on every frame: no cone either
     m0.load_state_dict(m.state_dict())
@@ -104,6 +108,17 @@ def test_cells_outside_the_cone_do_not_move_the_statistics():
     assert torch.allclose(m(x)[:, :, mask], m(x2)[:, :, mask], atol=1e-10)
 
 
+def test_first_forward_with_cones_reports_headings_and_shares(capsys):
+    m, _ = _cgn(4, 8, _params([(60.0, 0.0), (60.0, 135.0)]))
+    m(torch.randn(2, 8, 40, 40, dtype=torch.float64))
+    m(torch.randn(2, 8, 20, 20, dtype=torch.float64))
+    m(torch.randn(2, 8, 10, 10, dtype=torch.float64))                   # a third map size: not printed
+    lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith('norm_cone:')]
+    assert len(lines) == 2 and lines[0].startswith('norm_cone: 40x40 map, 2 frames, headings [0.0, 135.0]')
+    share = float(ns.cone_mask(40, 40, PCR, 60.0, 0.0).double().mean())
+    assert ('%s' % round(share, 4)) in lines[0]
+
+
 def test_gradients_flow_and_an_empty_cone_raises():
     x = torch.randn(2, 8, 12, 12, dtype=torch.float64, requires_grad=True)
     m, _ = _cgn(4, 8, _params([(60.0, 0.0), (60.0, 90.0)]))
@@ -135,11 +150,16 @@ def test_installer_cone_stats_is_opt_in():
     assert n == 2 and isinstance(det.b[1], ns.ConeGroupNorm) and isinstance(det.a[1], ns.SparseGroupNorm)
     assert set(det.state_dict()) == set(plain.state_dict())
     det.double(); plain.double(); plain.load_state_dict(det.state_dict())
+    det.eval(); plain.eval()
     x = torch.randn(2, 3, 16, 16, dtype=torch.float64)
     assert torch.allclose(det({'x': x}), plain({'x': x}), atol=1e-10)                         # no norm_cone: identical
     y = det({'x': x, 'norm_cone': _params([(60.0, 0.0)] * 2)})                                # the pre-hook sets it
     assert not torch.allclose(y, plain({'x': x}), atol=1e-6)
     assert torch.allclose(det({'x': x}), plain({'x': x}), atol=1e-10)                         # and resets it
+    det.train()
+    det({'x': x, 'norm_cone': _params([(60.0, 0.0)] * 2)})                                    # training with cones runs
+    with pytest.raises(RuntimeError, match='NORM_STATS_CONE'):                                # and without them stops
+        det({'x': x})
     with pytest.raises(ValueError):
         ns.install_norm_swap(_Det(), {'TYPE': 'layer', 'CONE_STATS': True})
 
