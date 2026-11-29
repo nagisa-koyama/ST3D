@@ -1,0 +1,7 @@
+# Item 74a (experiments_md 20261003_05 §5 item 74, design fixed 2026-11-29 10:31 JST, before any number): the Waymo val
+# evaluation twin of item 68's centerpoint-item68-nuscenes-ln.yaml, i.e. centerpoint-sourceonly-nuscenes2waymo.yaml
+# (byte-identical to the nuScenes source config except DATA_CONFIG_TAR) with the same normalization swap (per-element
+# LayerNorm over channels). Evaluation only: it scores item 68's epoch-20 LN checkpoints on Waymo val.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes2waymo.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}
