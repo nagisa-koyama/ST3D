@@ -8,9 +8,14 @@ On flash, from P_f->P_s's source config (centerpoint-pandaset-flash2spin-115ep.y
 rotates by up to 45 deg and scales):
 1. identity: with and without NORM_STATS_CONE at the same numpy seed, each training frame's points and voxels are bitwise equal
    (the probe leaves nothing behind and draws no random number);
-2. tracking: in every augmented training frame >= 99 % of the points lie in the cone that `norm_cone` reports (the point test
-   of extract_fov_gt; PandarGT's points are 99 % within +-29.6 deg of the axis, per da_pandaset_flash_dataset.yaml);
-3. evaluation frames (flash val, no augmentation) report heading EVAL_FOV_HEADING exactly, and pass the same point test.
+2. tracking, paired (gate revised 2026-11-29 11:52 JST after job 37542 failed the first gate, see below): in every augmented
+   training frame the share of points in the cone that `norm_cone` reports (the point test of extract_fov_gt) is within 0.01
+   of the same frame's share loaded without augmentation (heading EVAL_FOV_HEADING), and at most 0.02 of the points lie in the
+   opposite cone (heading + 180), which a missed flip would fill;
+3. evaluation frames (flash val, no augmentation) report heading EVAL_FOV_HEADING exactly.
+The first gate (>= 99 % of the points in the tracked cone, every frame) failed in 37542 on 12 of 40 training frames AND on 9
+of 40 unaugmented val frames (min 0.958 in both), where no tracking is involved: some flash frames hold up to 4 % of their
+points outside the 60 deg scoring cone about the origin, so the gate tested the data, not the tracking.
 Descriptive: the share of points in the masked cells of the two BEV map sizes (stride 8 and 4), augmented against the same
 frames unaugmented (cell centres cut the cone's edge), and the spread of the tracked headings.
 Tests of the pieces: tests/test_norm_swap_cone.py.
@@ -38,7 +43,8 @@ from pcdet.models.model_utils.norm_swap import cone_mask  # noqa: E402
 from pcdet.utils import common_utils  # noqa: E402
 
 CFG = 'cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml'
-POINT_GATE = 0.99
+PAIR_TOL = 0.01
+OPPOSITE_MAX = 0.02
 logger = common_utils.create_logger()
 
 
@@ -78,6 +84,8 @@ def main():
     ds_plain = build(plain_cfg, cfg.CLASS_NAMES, True)
     ds_cone = build(cone_cfg, cfg.CLASS_NAMES, True)
     ds_eval = build(cone_cfg, cfg.CLASS_NAMES, False)
+    ds_noaug = build(cone_cfg, cfg.CLASS_NAMES, True)
+    ds_noaug.data_augmentor.data_augmentor_queue = []
     pcr = [float(v) for v in ds_cone.point_cloud_range]
     gx, gy = int(ds_cone.grid_size[0]), int(ds_cone.grid_size[1])
     maps = [(gy // 8, gx // 8), (gy // 4, gx // 4)]
@@ -98,9 +106,19 @@ def main():
             fails.append(f'train frame {i}: norm_cone {d1["norm_cone"].tolist()}')
         xy = d1['points'][:, :2]
         share = float(in_cone(xy, fov, h).mean())
-        if share < POINT_GATE:
-            fails.append(f'train frame {i}: {share:.4f} of the points in the tracked cone (heading {h:.1f})')
+        opposite = float(in_cone(xy, fov, h + 180.0).mean())
+        np.random.seed(1000 + k); dn = ds_noaug[int(i)]
+        hn = float(dn['norm_cone'][1])
+        share_unaug = float(in_cone(dn['points'][:, :2], fov, hn).mean())
+        if abs(hn - heading0) > 1e-6:
+            fails.append(f'train frame {i} without augmentation: heading {hn}')
+        if abs(share - share_unaug) > PAIR_TOL:
+            fails.append(f'train frame {i}: {share:.4f} in the tracked cone (heading {h:.1f}) against {share_unaug:.4f} '
+                         f'unaugmented')
+        if opposite > OPPOSITE_MAX:
+            fails.append(f'train frame {i}: {opposite:.4f} of the points in the opposite cone (heading {h:.1f})')
         rows.append(dict(split='train', index=int(i), heading=h, points=int(len(xy)), point_share=share,
+                         point_share_unaugmented=share_unaug, point_share_opposite=opposite,
                          cell_share=[cell_share(xy, pcr, hw, fov, h) for hw in maps]))
     for k, i in enumerate(np.linspace(0, len(ds_eval) - 1, args.frames).astype(int)):
         d = ds_eval[int(i)]
@@ -109,14 +127,14 @@ def main():
         share = float(in_cone(xy, fov, h).mean())
         if abs(h - heading0) > 1e-6:
             fails.append(f'val frame {i}: heading {h} instead of {heading0}')
-        if share < POINT_GATE:
-            fails.append(f'val frame {i}: {share:.4f} of the points in the cone')
         rows.append(dict(split='val', index=int(i), heading=h, points=int(len(xy)), point_share=share,
                          cell_share=[cell_share(xy, pcr, hw, fov, h) for hw in maps]))
     tr = [r for r in rows if r['split'] == 'train']; va = [r for r in rows if r['split'] == 'val']
     hs = np.array([r['heading'] for r in tr])
     summary = dict(config=CFG, fov=fov, heading0=heading0, maps=maps, frames=args.frames, fails=fails,
                    train_point_share_min=min(r['point_share'] for r in tr), val_point_share_min=min(r['point_share'] for r in va),
+                   train_pair_diff_max=max(abs(r['point_share'] - r['point_share_unaugmented']) for r in tr),
+                   train_opposite_max=max(r['point_share_opposite'] for r in tr),
                    train_cell_share_mean=[float(np.mean([r['cell_share'][m] for r in tr])) for m in range(2)],
                    val_cell_share_mean=[float(np.mean([r['cell_share'][m] for r in va])) for m in range(2)],
                    heading_backward=int((np.abs(hs) > 90).sum()), heading_std=float(hs.std()),
