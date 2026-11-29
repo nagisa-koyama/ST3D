@@ -1,0 +1,6 @@
+# Item 74b (experiments_md 20261003_05 §5 item 74b; user 2026-11-29 「1をまずはN1で複数ペアに」, then "A" ~14:30 JST: LN + GN
+# now, L->N and P_f->P_s first; design fixed before any number), UDA-LEGAL source-only row, one seed (666):
+# EVAL-ONLY source check: the P_f->P_s LN row's checkpoint on PandarGT val in the cone (centerpoint-pandaset-flash2flash.yaml, as R1's 81.75 / 81.50, rule A).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}
