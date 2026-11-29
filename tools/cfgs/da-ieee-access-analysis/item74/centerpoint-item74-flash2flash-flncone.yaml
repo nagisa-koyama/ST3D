@@ -1,0 +1,11 @@
+# Item 74c (experiments_md 20261003_05 §5 item 74c; user 2026-11-29 「frame-LNも実施できる？」, then 「1で、74bのGNコーン版の次に」:
+# frame-LN at seed 666 on N->K, L->N and P_f->P_s; design fixed before any number), UDA-LEGAL source-only row. frame-LN = GroupNorm
+# with ONE group (Wu & He 2018 LN): per frame, statistics over every channel of every active voxel / BEV cell (not item 68 LN).
+# EVAL-ONLY source check: the P_f->P_s frame-LN-cone row's checkpoint on PandarGT val in the cone (flash2flash, rule A).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml
+MODEL:
+    NORM_SWAP: {TYPE: group, MAX_GROUPS: 1, CONE_STATS: True}
+DATA_CONFIG:
+    NORM_STATS_CONE: True
+DATA_CONFIG_TAR:
+    NORM_STATS_CONE: True

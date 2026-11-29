@@ -1,0 +1,7 @@
+# Item 74c (experiments_md 20261003_05 §5 item 74c; user 2026-11-29 「frame-LNも実施できる？」, then 「1で、74bのGNコーン版の次に」:
+# frame-LN at seed 666 on N->K, L->N and P_f->P_s; design fixed before any number), UDA-LEGAL source-only row. frame-LN = GroupNorm
+# with ONE group (Wu & He 2018 LN): per frame, statistics over every channel of every active voxel / BEV cell (not item 68 LN).
+# EVAL-ONLY: the N->K frame-LN row's checkpoint on KITTI val (centerpoint-sourceonly-nuscenes2kitti.yaml, as item 68's twins).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes2kitti.yaml
+MODEL:
+    NORM_SWAP: {TYPE: group, MAX_GROUPS: 1}

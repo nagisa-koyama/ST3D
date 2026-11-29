@@ -1,0 +1,11 @@
+# Item 74c (experiments_md 20261003_05 §5 item 74c; user 2026-11-29 「frame-LNも実施できる？」, then 「1で、74bのGNコーン版の次に」:
+# frame-LN at seed 666 on N->K, L->N and P_f->P_s; design fixed before any number), UDA-LEGAL source-only row. frame-LN = GroupNorm
+# with ONE group (Wu & He 2018 LN): per frame, statistics over every channel of every active voxel / BEV cell (not item 68 LN).
+# PandarGT (flash) -> Pandar64 (spin) control (B1 R1, as 29328 / 29603: 115 epochs, 1 GPU x 6); the BEV layers take each FLASH
+# frame's statistics inside its scoring cone, tracked through the augmentor (user decision 2026-11-29 ~11:10 JST, which covers
+# GN's G variants); spin target frames take plain statistics.
+_BASE_CONFIG_: cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml
+MODEL:
+    NORM_SWAP: {TYPE: group, MAX_GROUPS: 1, CONE_STATS: True}
+DATA_CONFIG:
+    NORM_STATS_CONE: True
