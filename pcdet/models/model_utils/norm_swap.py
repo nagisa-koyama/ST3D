@@ -15,7 +15,15 @@ Every BatchNorm1d / BatchNorm2d is replaced at build time (pcdet/models/__init__
   forward hook, as range_bn's positions), on BEV maps over every cell (torch.nn.GroupNorm). Per-channel gamma / beta.
 gamma = 1, beta = 0 at initialization (a fresh model). Single GPU or DDP alike: nothing is synchronised, nothing is running.
 UDA-legal: an architecture fixed a priori. Tests: tests/test_norm_swap.py.
+
+`CONE_STATS: True` (`group` only; experiments_md 20261003_05 §5 item 74b, user decision 2026-11-29 ~11:10 JST, absent =
+unchanged): the BEV GroupNorms become ConeGroupNorm. A frame whose batch_dict carries `norm_cone` (a dataset with
+NORM_STATS_CONE: pcdet/datasets/norm_cone.py; flash) takes its statistics over the BEV cells whose centre lies in its cone, then
+normalizes every cell with them; a frame without one is plain GroupNorm. The sparse layers are unchanged (a flash frame's
+active voxels lie in its field of view). Tests: tests/test_norm_swap_cone.py.
 """
+import math
+
 import torch
 import torch.nn.functional as F
 
@@ -86,6 +94,81 @@ class SparseGroupNorm(torch.nn.Module):
         return y * self.weight + self.bias
 
 
+def cone_mask(h, w, pc_range, fov_degree, heading_degree, device=None):
+    """(h, w) bool over a BEV map laid out as spconv's dense() lays it out (rows y, columns x, spanning pc_range): True where
+    the cell centre lies in the cone of full angle `fov_degree` about the axis at `heading_degree` (counter-clockwise from +x),
+    apex at the origin, forward half. The same test as pcdet/utils/adabn_masked.bev_cone_mask (and extract_fov_gt), computed
+    on `device`."""
+    x0, y0, _, x1, y1, _ = [float(v) for v in pc_range]
+    xs = x0 + (torch.arange(w, dtype=torch.float64, device=device) + 0.5) * (x1 - x0) / w
+    ys = y0 + (torch.arange(h, dtype=torch.float64, device=device) + 0.5) * (y1 - y0) / h
+    yy, xx = torch.meshgrid(ys, xs, indexing='ij')
+    a = -math.radians(heading_degree)
+    xr = xx * math.cos(a) - yy * math.sin(a)
+    yr = xx * math.sin(a) + yy * math.cos(a)
+    return (torch.atan2(yr, xr).abs() < math.radians(fov_degree) / 2.0) & (xr > 0)
+
+
+class _Cone:
+    """Each frame's cone for one forward pass (batch_dict['norm_cone'], (B, 8): fov, heading, point-cloud range; fov 0 = no
+    cone), set by a forward pre-hook on the detector. The BEV masks are built once per map size within a forward."""
+
+    def __init__(self):
+        self.params, self.cache = None, {}
+
+    def pre_hook(self, module, args):
+        bd = args[0] if args else None
+        p = bd.get('norm_cone', None) if isinstance(bd, dict) else None
+        if p is not None and not torch.is_tensor(p):
+            p = torch.as_tensor(p)
+        self.params, self.cache = p, {}
+
+    def weights(self, b, h, w, device):
+        """(B, h * w, 1) float64 weights (1 inside the frame's cone, or everywhere for a frame without one), or None if no
+        frame of the batch has a cone."""
+        p = self.params
+        if p is None:
+            return None
+        if p.dim() != 2 or p.shape[0] != b or p.shape[1] != 8:
+            raise RuntimeError('norm_cone of shape %s for a batch of %d frames' % (tuple(p.shape), b))
+        key = (h, w, str(device))
+        if key not in self.cache:
+            m = torch.ones(b, h, w, dtype=torch.bool, device=device)
+            for i in range(b):
+                fov = float(p[i, 0])
+                if fov > 0:
+                    m[i] = cone_mask(h, w, p[i, 2:8].tolist(), fov, float(p[i, 1]), device)
+                    if not bool(m[i].any()):
+                        raise ValueError('norm_cone: the cone selects no cell of a %dx%d map (frame %d)' % (h, w, i))
+            self.cache[key] = m.reshape(b, h * w, 1).to(torch.float64)
+        return self.cache[key]
+
+
+class ConeGroupNorm(torch.nn.GroupNorm):
+    """torch.nn.GroupNorm on (B, C, H, W) whose statistics, for a frame with a cone, are taken over that cone's cells only;
+    every cell is normalized with them. Same parameters and state-dict keys as torch.nn.GroupNorm."""
+
+    def __init__(self, num_groups, num_channels, cone, eps=1e-5):
+        super().__init__(num_groups, num_channels, eps=eps, affine=True)
+        self._cone = [cone]                                   # shared, not a submodule
+
+    def forward(self, x):
+        if x.dim() != 4:
+            return super().forward(x)
+        B, C, H, W = x.shape
+        wts = self._cone[0].weights(B, H, W, x.device)
+        if wts is None:
+            return super().forward(x)
+        G = self.num_groups
+        wts = wts.to(x.dtype)
+        cnt = wts.sum(1) * (C // G)                                                           # (B, 1)
+        mean = torch.bmm(x.reshape(B, C, H * W), wts).view(B, G, C // G).sum(-1) / cnt        # (B, G)
+        xc = x.reshape(B, G, C // G, H * W) - mean[:, :, None, None]
+        var = torch.bmm((xc * xc).reshape(B, C, H * W), wts).view(B, G, C // G).sum(-1) / cnt
+        y = (xc / torch.sqrt(var[:, :, None, None] + self.eps)).reshape(B, C, H, W)
+        return y * self.weight[:, None, None] + self.bias[:, None, None]
+
+
 def norm_swap_layers(model):
     return [(n, m) for n, m in model.named_modules() if isinstance(m, (ElementLayerNorm, SparseGroupNorm,
                                                                         torch.nn.GroupNorm))]
@@ -96,6 +179,12 @@ def install_norm_swap(model, cfg):
     kind = cfg['TYPE']
     assert kind in ('layer', 'group'), kind
     max_groups = int(cfg.get('MAX_GROUPS', 32))
+    cone = None
+    if cfg.get('CONE_STATS', False):
+        if kind != 'group':
+            raise ValueError('NORM_SWAP.CONE_STATS needs TYPE group (LayerNorm is per element: no element set to choose)')
+        cone = _Cone()
+        model._norm_cone_hook = model.register_forward_pre_hook(cone.pre_hook)
     rows = _Rows()
     if kind == 'group':
         import spconv.pytorch as spconv
@@ -108,6 +197,8 @@ def install_norm_swap(model, cfg):
             new = ElementLayerNorm(C, eps)
         elif isinstance(bn, torch.nn.BatchNorm1d):
             new = SparseGroupNorm(min(max_groups, C), C, rows, eps)
+        elif cone is not None:
+            new = ConeGroupNorm(min(max_groups, C), C, cone, eps=eps)
         else:
             new = torch.nn.GroupNorm(min(max_groups, C), C, eps=eps, affine=True)
         new.to(bn.weight.device)

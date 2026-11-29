@@ -10,6 +10,7 @@ from .processor.point_feature_encoder import PointFeatureEncoder
 from ..utils import beam_downsample_utils, common_utils, box_utils, level_utils, self_training_utils
 from ..ops.roiaware_pool3d import roiaware_pool3d_utils
 from ..utils.ontology_mapping import get_ontology_mapping
+from . import norm_cone
 
 
 class DatasetTemplate(torch_data.Dataset):
@@ -494,6 +495,11 @@ class DatasetTemplate(torch_data.Dataset):
         """
         # print("data_dict[gt_names] in the beginning of prepare_data", data_dict['gt_names'])
 
+        # NORM_STATS_CONE (experiments_md T05 §5 item 74b; absent = unchanged): the frame's scoring cone for the normalization
+        # layers' statistics (norm_cone.py), its axis tracked through the augmentor below.
+        cone = norm_cone.cone_of(self.dataset_cfg)
+        cone_heading = None if cone is None else cone[1]
+
         # EVAL_OSENS2 (ANALYSIS, evaluation only; absent = unchanged): one perturbation of the evaluation cloud's points
         # (pitch, background / foreground thinning, ground removal) for the target-oracle sensitivity analysis OSENS-2
         # (experiments_md 20261025_03; osens2_utils.py). Here, before the class filter, every box the loader keeps is
@@ -602,7 +608,11 @@ class DatasetTemplate(torch_data.Dataset):
                 from .augmentor import row_extrusion
                 aug_input = row_extrusion.apply_in_loader(aug_input, self.dataset_cfg.ROW_EXTRUSION)
 
+            if cone is not None:
+                aug_input['points'] = norm_cone.add_probe(aug_input['points'], cone_heading)
             data_dict = self.data_augmentor.forward(data_dict=aug_input)
+            if cone is not None:
+                data_dict['points'], cone_heading = norm_cone.pop_probe(data_dict['points'])
 
         if data_dict.get('gt_boxes', None) is not None:
             if ignore_other_classes:
@@ -648,6 +658,8 @@ class DatasetTemplate(torch_data.Dataset):
         data_dict = self.data_processor.forward(
             data_dict=data_dict
         )
+        if cone is not None:
+            data_dict['norm_cone'] = norm_cone.params(cone[0], cone_heading, self.point_cloud_range)
 
         # if self.training and len(data_dict['gt_boxes']) == 0:
         #     new_index = np.random.randint(self.__len__())
