@@ -98,3 +98,28 @@ def test_result_dirs_match_across_container_prefixes():
     ev[0]['result_dir'] = '/root/ST3D/output/x/a/b/c/d/epoch_115/val/fs34_OP'
     e, how = m.pick(ev, epoch='115', result_dir='/home/koyama/code/ST3D/output/x/a/b/c/d/epoch_115/val/fs34_OP')
     assert e is not None and how == 'named'
+
+
+def test_gt_capture_accepts_positional_and_keyword_calls():
+    import types
+
+    def official(gt_annos, dt_annos, current_classes, PR_detail_dict=None):
+        return 'scored', {}
+    ke = types.SimpleNamespace(get_official_eval_result=official)
+    assert m.capture_official_gt(ke, lambda: ke.get_official_eval_result(['g'], ['d'], ['Car'])) == ['g']  # KITTI
+    # Lyft / nuScenes / PandaSet / Waymo call by keyword; the first version's capture raised TypeError here (job 37677)
+    assert m.capture_official_gt(ke, lambda: ke.get_official_eval_result(
+        gt_annos=['g2'], dt_annos=['d'], current_classes=['Car'])) == ['g2']
+    assert ke.get_official_eval_result is official
+
+
+def test_one_failed_capture_is_recorded_not_raised(tmp_path, monkeypatch):
+    log = tmp_path / 'error_1_x.txt'
+    log.write_text('[INFO]  cfg_file                 cfgs/x.yaml\n')
+
+    def boom(*a):
+        raise TypeError('missing classes')
+    monkeypatch.setattr(m, 'capture_gt', boom)
+    e = dict(target='Lyft-40', group='oracle', row='O', seed=666, log_files=[str(log)], result_pkl='r.pkl')
+    out = m.gt_counts([e], [], official=None)
+    assert out['Lyft-40']['how'].startswith('capture failed')

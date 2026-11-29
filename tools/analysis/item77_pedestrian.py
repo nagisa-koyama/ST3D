@@ -3,8 +3,8 @@ Pedestrian の結果は知っておきたい。箱スケールは保留でいい
 read-out of the existing factor-swap and method rows. ANALYSIS (target labels score only). CPU only, from stored logs and
 predictions; nothing is trained.
 
-    python3 analysis/item77_pedestrian.py read MANIFEST.json OUT.json      # in the container (PandaSet rows rescore)
-    python3 analysis/item77_pedestrian.py gt MANIFEST.json GT.json         # Pedestrian GT counts per target
+    python3 analysis/item77_pedestrian.py run MANIFEST.json OUTDIR      # in the container (PandaSet rows rescore)
+    python3 analysis/item77_pedestrian.py finish MANIFEST.json OUTDIR   # GT counts, terms, report from OUTDIR's saved rows
 
 Per manifest entry (built first, from T05 / the ledger / the supplement's comments):
 - log rows (KITTI, Waymo, Lyft, nuScenes targets): the evaluation is the span of the row's error log from a
@@ -245,6 +245,29 @@ def terms(rows):
     return out
 
 
+def capture_official_gt(kitti_eval, evaluate):
+    """Run evaluate() with kitti_eval.get_official_eval_result replaced by a capture that raises, and return the GT annos
+    it was given. KITTI calls the evaluator positionally; Lyft, nuScenes, PandaSet and Waymo call it by keyword
+    (gt_annos=, dt_annos=, current_classes=), which the first version did not accept (job 37677)."""
+    got = {}
+
+    class _Got(Exception):
+        pass
+
+    def grab(*a, **k):
+        got['gt'] = k['gt_annos'] if 'gt_annos' in k else a[0]
+        raise _Got()
+    orig = kitti_eval.get_official_eval_result
+    kitti_eval.get_official_eval_result = grab
+    try:
+        evaluate()
+    except _Got:
+        pass
+    finally:
+        kitti_eval.get_official_eval_result = orig
+    return got.get('gt')
+
+
 def capture_gt(cfg_file, result_pkl):
     """The GT annos the target's own KITTI-metric evaluation passes to the official evaluator (captured, not scored)."""
     import pickle
@@ -260,23 +283,8 @@ def capture_gt(cfg_file, result_pkl):
     ds, _, _ = build_dataloader(dataset_cfg=dcfg, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False, workers=0,
                                 logger=common_utils.create_logger(), training=False, model_ontology=onto)
     dets = pickle.load(open(host(result_pkl), 'rb'))
-    got = {}
-
-    class _Got(Exception):
-        pass
-
-    def grab(gt_annos, dt_annos, classes, *a, **k):
-        got['gt'] = gt_annos
-        raise _Got()
-    orig = kitti_eval.get_official_eval_result
-    kitti_eval.get_official_eval_result = grab
-    try:
-        ds.evaluation(dets, [n.split(':')[-1] for n in cfg.CLASS_NAMES], eval_metric='kitti', output_path=None)
-    except _Got:
-        pass
-    finally:
-        kitti_eval.get_official_eval_result = orig
-    return got.get('gt')
+    names = [n.split(':')[-1] for n in cfg.CLASS_NAMES]
+    return capture_official_gt(kitti_eval, lambda: ds.evaluation(dets, names, eval_metric='kitti', output_path=None))
 
 
 def gt_counts(entries, rows, official):
@@ -293,9 +301,12 @@ def gt_counts(entries, rows, official):
         if not cfgs:
             out[t] = dict(how='no cfg_file in %s' % e['log_files'])
             continue
-        gt = capture_gt(cfgs[0], e['result_pkl'])
-        out[t] = dict(pedestrian=n_valid(official, gt, 1), car=n_valid(official, gt, 0), frames=len(gt),
-                      how='captured from %s (%s)' % (cfgs[0], e.get('eval_job')))
+        try:
+            gt = capture_gt(cfgs[0], e['result_pkl'])
+            out[t] = dict(pedestrian=n_valid(official, gt, 1), car=n_valid(official, gt, 0), frames=len(gt),
+                          how='captured from %s (%s)' % (cfgs[0], e.get('eval_job')))
+        except Exception as exc:  # one target's capture must not cost the other targets' counts or the report
+            out[t] = dict(how='capture failed (%s): %r' % (cfgs[0], exc))
     return out
 
 
@@ -322,19 +333,26 @@ def report(rows, tm, gts):
     return '\n'.join(out)
 
 
+RAW = 'item77_rows_raw.json'
+
+
 def main(argv):
-    if len(argv) == 4 and argv[1] == 'run':
+    if len(argv) == 4 and argv[1] in ('run', 'finish'):
         sys.path.insert(0, str(TOOLS)); sys.path.insert(0, str(TOOLS / 'analysis'))
         import _init_path  # noqa: F401  (before any pcdet import)
         entries = json.load(open(argv[2]))
         entries = entries['entries'] if isinstance(entries, dict) else entries
         outdir = Path(argv[3]); outdir.mkdir(parents=True, exist_ok=True)
         cache, rows = {}, []
-        for e in entries:
+        if argv[1] == 'finish':  # GT counts, terms and the report from the rows a previous `run` saved
+            rows = json.load(open(outdir / RAW))
+        for e in (entries if argv[1] == 'run' else []):
             r = dict(read_entry(e, cache), key=key(e), in_design_list=e.get('in_item77_design_list'), notes=e.get('notes'))
             rows.append(r)
             print('%-9s %-10s %-8s s%-4s %-12s car %s ped %s' % (r['target'], r.get('group'), r['key'], r.get('seed'),
                                                                  r['status'], r.get('car'), r.get('ped')), flush=True)
+        if argv[1] == 'run':  # saved before the GT step, so a failure there does not cost the reading
+            (outdir / RAW).write_text(json.dumps(rows, indent=1, default=str))
         sys.path.insert(0, str(TOOLS / 'analysis'))
         import kitti_eval_cpu
         official = cache.get('official') or kitti_eval_cpu.load_official_eval()
