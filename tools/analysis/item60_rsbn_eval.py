@@ -56,6 +56,15 @@ def parse_args():
     return p.parse_args()
 
 
+def trim_infos(dataset, n):
+    """Keep the first `n` infos of the dataset the evaluation reads GT from: `kitti_infos` on KITTI, `infos` on Waymo (item
+    71b; the smoke path read `kitti_infos` only and raised AttributeError on any other dataset). Returns the count kept."""
+    attr = next((a for a in ('kitti_infos', 'infos') if hasattr(dataset, a)), None)
+    assert attr is not None, 'trim_infos: %s has neither kitti_infos nor infos' % type(dataset).__name__
+    setattr(dataset, attr, getattr(dataset, attr)[:n])
+    return len(getattr(dataset, attr))
+
+
 def key_mismatch(model_keys, ckpt_keys):
     return sorted(set(model_keys) ^ set(ckpt_keys))
 
@@ -85,8 +94,7 @@ def main():
         dataset_cfg=eval_block, class_names=cfg.CLASS_NAMES, batch_size=args.batch_size,
         dist=False, workers=args.workers, logger=logger, training=False, model_ontology=ontology, use_subset=args.smoke)
     if args.smoke:                                            # the Subset holds frames 0-15; the evaluation reads GT from infos
-        test_set.kitti_infos = test_set.kitti_infos[:len(test_loader.dataset)]
-        logger.info('[rsbn] SMOKE: %d frames' % len(test_set.kitti_infos))
+        logger.info('[rsbn] SMOKE: %d frames' % trim_infos(test_set, len(test_loader.dataset)))
     model = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=test_set)
     ck = torch.load(args.ckpt, map_location='cpu')
     bad = key_mismatch(model.state_dict().keys(), ck['model_state'].keys())
