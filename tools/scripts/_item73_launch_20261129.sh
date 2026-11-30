@@ -54,6 +54,8 @@ for R in "$@"; do
   C=$(cfg_of $R); CFG=${C%%|*}; WHAT=${C#*|}
   REF="R1 (29328 / 29603)"; [ $R = im ] && REF="O^i at the same seed"
   NOTE="$H: $WHAT. Seed $S. Term = AP($REF) - AP(this row) at seed $S, Car BEV R40 IoU 0.7 on unperturbed flash val in the cone, rule A (CPU successor)."
+  # O^i has no term of its own: it is row 8's reference (37841, seed 666, went in with the line above; T05 notes it)
+  [ $R = oi ] && NOTE="$H: $WHAT. Seed $S. No term of its own: the reference of row 8's swap (term = AP(O^i) - AP(im) at seed $S), Car BEV R40 IoU 0.7 on unperturbed flash val in the cone, rule A (CPU successor)."
   ID=$(EST_H=12 WANDB_NOTES="$NOTE" scripts/submit.sh --partition=a6000_ada,a6000 --gres=gpu:1 --cpus-per-task=10 \
        --mem=150G --time=1-06:00:00 --exclude=node03 --job-name=i73$R${S#66} \
        scripts/run_sourceonly_2gpu.sh $CFG 20261129_item73 i73_${R}_s$S --seed $S < /dev/null | tee /dev/stderr | jid)
