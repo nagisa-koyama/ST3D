@@ -46,6 +46,17 @@ def _stats(m):
     return m.running_mean, m.running_var
 
 
+def with_point_cone_crop(dataset_cfg, fov_degree, heading_degree):
+    """A copy of a PandaSet dataset block whose loader keeps only the points inside the cone (POINT_CONE_CROP,
+    pandaset_dataset.cone_point_mask; experiments_md 20261003_05 §5 item 79). Analysis: the statistics of a cone-only
+    input. Any other dataset raises, as its loader would ignore the key silently."""
+    if dataset_cfg.get('DATASET', None) != 'PandasetDataset':
+        raise ValueError('POINT_CONE_CROP is implemented for PandasetDataset only, not %r' % dataset_cfg.get('DATASET'))
+    block = copy.deepcopy(dataset_cfg)
+    block.POINT_CONE_CROP = {'DEGREE': float(fov_degree), 'HEADING': float(heading_degree)}
+    return block
+
+
 def train_split_stats_loader(dataset_cfg, class_names, model_ontology, frames, batch_size, workers, logger=None):
     """Eval-mode loader over `frames` strided frames of the block's TRAIN split (no augmentation)."""
     from pcdet.datasets import __all__ as DATASETS  # local: pcdet.datasets imports this package

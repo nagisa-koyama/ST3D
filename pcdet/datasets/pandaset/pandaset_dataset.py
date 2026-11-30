@@ -66,6 +66,23 @@ def fov_mask(boxes, fov_degree, heading_degree):
                                           fov_degree, heading_degree)
 
 
+def cone_point_mask(points, fov_degree, heading_degree=0.0):
+    """Which points fall inside the forward cone of `fov_degree` about `heading_degree`, by the same test as
+    DatasetTemplate.extract_fov_gt (the cone every PandarGT-cone evaluation scores in): rotate by -heading, keep
+    |atan2(y, x)| < fov / 2 and x > 0. A cone of 360 degrees or more keeps every point (the identity setting)."""
+    points = np.asarray(points)
+    if fov_degree >= 360.0:
+        return np.ones(len(points), dtype=bool)
+    if len(points) == 0:
+        return np.zeros(0, dtype=bool)
+    a = -heading_degree / 180.0 * np.pi
+    x, y = points[:, 0].astype(np.float64), points[:, 1].astype(np.float64)
+    # common_utils.rotate_points_along_z by angle a: x' = x cos a - y sin a, y' = x sin a + y cos a
+    xr = x * np.cos(a) - y * np.sin(a)
+    yr = x * np.sin(a) + y * np.cos(a)
+    return (np.abs(np.arctan2(yr, xr)) < fov_degree / 180.0 * np.pi / 2) & (xr > 0)
+
+
 def filter_annos_to_fov(annos, box_key, keys, fov_degree, heading_degree):
     """Restrict each anno's per-box arrays to the cone. Returns (kept, total)."""
     kept = total = 0
@@ -196,6 +213,12 @@ class PandasetDataset(DatasetTemplate):
         points = self._get_points_with_sweeps(info, pose)
         if self.dataset_cfg.get('SHIFT_COOR', None):
             points[:, 0:3] += np.array(self.dataset_cfg.SHIFT_COOR, dtype=np.float32)
+        # POINT_CONE_CROP (ANALYSIS, opt-in, absent = unchanged; experiments_md 20261003_05 §5 item 79): keep only the
+        # points inside the cone {DEGREE, HEADING}, by the test the cone evaluations use, about the shifted origin as the
+        # boxes' cone test is. Set by analysis/adabn_eval.py --stats_point_crop on its statistics loader only.
+        crop = self.dataset_cfg.get('POINT_CONE_CROP', None)
+        if crop is not None:
+            points = points[cone_point_mask(points, float(crop['DEGREE']), float(crop.get('HEADING', 0.0)))]
 
         boxes, labels, zrot_world_to_ego = self._get_annotations(info, pose)
         if self.dataset_cfg.get('SHIFT_COOR', None):
