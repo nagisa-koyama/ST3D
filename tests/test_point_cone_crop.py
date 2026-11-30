@@ -83,6 +83,32 @@ def test_helper_copies_and_refuses_other_datasets():
         adabn_utils.with_point_cone_crop(EasyDict(DATASET='KittiDataset'), 60, 0)
 
 
+def test_stats_loader_gives_the_dataset_a_logger(monkeypatch):
+    """Job 37781 died in DatasetTemplate.__init__ (logger.info on None) when the crop check built the statistics loader
+    without a logger; train_split_stats_loader now supplies one."""
+    import pcdet.datasets as dsets
+    seen = {}
+
+    class Rec:
+        def __init__(self, dataset_cfg, class_names, root_path, training, logger, model_ontology):
+            seen['logger'] = logger
+            logger.info('constructed')                    # what DatasetTemplate.__init__ does
+
+        def __len__(self):
+            return 10
+
+        def __getitem__(self, i):
+            return i
+
+        def collate_batch(self, b):
+            return b
+
+    monkeypatch.setitem(dsets.__all__, 'RecDataset', Rec)
+    blk = EasyDict(DATASET='RecDataset', DATA_SPLIT={'train': 'train', 'test': 'val'})
+    dl = adabn_utils.train_split_stats_loader(blk, ['Car'], None, 4, 1, 0)
+    assert seen['logger'] is not None and len(dl.dataset) == 4
+
+
 @pytest.mark.parametrize('extra', [['--stats', 'none'], ['--stats', 'target', '--bev_mask', 'cone'],
                                    ['--stats', 'target', '--layers', 'x']])
 def test_adabn_eval_guards_the_flag(extra):

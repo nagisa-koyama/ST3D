@@ -41,7 +41,9 @@ def main():
     block = cfg.DATA_CONFIG_TAR
     fov, heading = float(block.EVAL_FOV_DEGREE), float(block.get('EVAL_FOV_HEADING', 0.0))
     onto = cfg.get('EVAL_ONTOLOGY', None) or cfg.get('ONTOLOGY', None)  # as adabn_eval.py
-    mk = lambda b: adabn_utils.train_split_stats_loader(b, cfg.CLASS_NAMES, onto, FRAMES, 1, 0).dataset
+    from pcdet.utils import common_utils
+    logger = common_utils.create_logger()
+    mk = lambda b: adabn_utils.train_split_stats_loader(b, cfg.CLASS_NAMES, onto, FRAMES, 1, 0, logger).dataset
     base = mk(block)
     ident = mk(adabn_utils.with_point_cone_crop(block, 360.0, heading))
     crop = mk(adabn_utils.with_point_cone_crop(block, fov, heading))

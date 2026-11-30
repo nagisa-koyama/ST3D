@@ -60,6 +60,9 @@ def with_point_cone_crop(dataset_cfg, fov_degree, heading_degree):
 def train_split_stats_loader(dataset_cfg, class_names, model_ontology, frames, batch_size, workers, logger=None):
     """Eval-mode loader over `frames` strided frames of the block's TRAIN split (no augmentation)."""
     from pcdet.datasets import __all__ as DATASETS  # local: pcdet.datasets imports this package
+    if logger is None:  # DatasetTemplate.__init__ logs through it unconditionally (item 79's check job 37781 died here)
+        import logging
+        logger = logging.getLogger(__name__)
     block = copy.deepcopy(dataset_cfg)
     block.DATA_SPLIT['test'] = block.DATA_SPLIT['train']
     if 'INFO_PATH' in block:  # Waymo has none: its infos follow DATA_SPLIT (per-sequence pickles)
