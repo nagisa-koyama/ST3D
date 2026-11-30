@@ -71,8 +71,9 @@ def parse_args():
     p.add_argument('--bev_mask_heading', type=float, default=None, help='cone heading; default EVAL_FOV_HEADING or 0')
     p.add_argument('--stats_point_crop', choices=['none', 'cone'], default='none',
                    help='cone: the statistics loader keeps only the target TRAIN points inside the cone (the same cone '
-                        'as --bev_mask, PandaSet only; T05 item 79); every BN is re-estimated as in plain AdaBN; the '
-                        'evaluation input is unchanged')
+                        'as --bev_mask, PandaSet only; T05 item 79); every BN is re-estimated as in plain AdaBN, or with '
+                        '--bev_mask cone each BatchNorm2d over the cone cells (T05 item 80); the evaluation input is '
+                        'unchanged')
     p.add_argument('--set', dest='set_cfgs', default=None, nargs=argparse.REMAINDER)
     return p.parse_args()
 
@@ -115,8 +116,9 @@ def main():
     epoch_id = ''.join(c for c in Path(args.ckpt).stem if c.isdigit()) or 'no_number'
     if args.bev_mask != 'none' and (args.stats != 'target' or args.layers):
         raise SystemExit('--bev_mask needs --stats target and every layer (no --layers)')
-    if args.stats_point_crop != 'none' and (args.stats != 'target' or args.layers or args.bev_mask != 'none'):
-        raise SystemExit('--stats_point_crop needs --stats target, every layer and no --bev_mask')
+    # with --bev_mask cone too (item 80's crop + mask arm): the cropped loader feeds the masked re-estimation
+    if args.stats_point_crop != 'none' and (args.stats != 'target' or args.layers):
+        raise SystemExit('--stats_point_crop needs --stats target and every layer (no --layers)')
     tag = args.eval_tag or (f'stats_{args.stats}_mix{args.mix:g}_n{args.stats_frames}'
                             + (f'_layers-{args.layers_name}' if args.layers else '')
                             + (f'_bev{args.bev_mask}' if args.bev_mask != 'none' else '')

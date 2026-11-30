@@ -109,8 +109,7 @@ def test_stats_loader_gives_the_dataset_a_logger(monkeypatch):
     assert seen['logger'] is not None and len(dl.dataset) == 4
 
 
-@pytest.mark.parametrize('extra', [['--stats', 'none'], ['--stats', 'target', '--bev_mask', 'cone'],
-                                   ['--stats', 'target', '--layers', 'x']])
+@pytest.mark.parametrize('extra', [['--stats', 'none'], ['--stats', 'source'], ['--stats', 'target', '--layers', 'x']])
 def test_adabn_eval_guards_the_flag(extra):
     cmd = [sys.executable, 'analysis/adabn_eval.py', '--cfg_file',
            'cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml', '--ckpt', '/nonexistent.pth',

@@ -1,0 +1,11 @@
+# Item 80 (experiments_md 20261003_05 §5 item 80; user 2026-11-30 「GN-cone は学習のときから視野内の統計で正規化している ->これを
+# AdaBNですることはできないだろうか」, then 2 seeds approved; design fixed before any number), ANALYSIS row (designed after item
+# 79), UDA-legal in operation: source labels only, the cone is PandarGT's published field of view.
+# PandarGT (flash) -> Pandar64 (spin) BN control (B1 R1, as 29328 / 29603: 115 epochs, 1 GPU x 6) with every BatchNorm2d taking
+# its TRAINING statistics over each flash frame's scoring cone (GN-cone's cell set, tracked through the augmentor); the
+# running statistics therefore describe content cells only, as item 79's AdaBN-cone re-estimates them on Pandar64.
+_BASE_CONFIG_: cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml
+MODEL:
+    BN_CONE: True
+DATA_CONFIG:
+    NORM_STATS_CONE: True

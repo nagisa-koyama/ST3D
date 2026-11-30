@@ -31,6 +31,14 @@ def build_network(model_cfg, num_class, dataset):
         from .model_utils.norm_swap import install_norm_swap
         model.n_norm_swap = install_norm_swap(model, model_cfg.NORM_SWAP)
         print('[norm_swap] %s: %d BatchNorm layers replaced' % (dict(model_cfg.NORM_SWAP), model.n_norm_swap), flush=True)
+    # MODEL.BN_CONE (ANALYSIS, experiments_md 20261003_05 §5 item 80; absent = unchanged): every BatchNorm2d takes its training
+    # statistics over the source cone's BEV cells (pcdet/models/model_utils/bn_cone.py); evaluation is plain BatchNorm.
+    if model_cfg.get('BN_CONE', False):
+        if model_cfg.get('NORM_SWAP', None) or model_cfg.get('RANGE_BN', None):
+            raise ValueError('MODEL.BN_CONE cannot be combined with NORM_SWAP or RANGE_BN')
+        from .model_utils.bn_cone import install_bn_cone
+        model.n_bn_cone = install_bn_cone(model, dataset)
+        print('[bn_cone] %d BatchNorm2d layers -> ConeBatchNorm2d' % model.n_bn_cone, flush=True)
     return model
 
 

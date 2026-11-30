@@ -17,4 +17,6 @@ def sync_bn_conflicts(cfg):
         out.append('MODEL.RANGE_BN: per-range statistics are per process; single GPU only')
     if model.get('NORM_SWAP', None):
         out.append('MODEL.NORM_SWAP: no BatchNorm is left to synchronize')
+    if model.get('BN_CONE', False):
+        out.append('MODEL.BN_CONE: SyncBatchNorm would replace ConeBatchNorm2d and drop the cone statistics')
     return out
