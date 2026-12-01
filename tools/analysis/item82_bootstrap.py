@@ -79,7 +79,8 @@ CELLS = [
     ('rest', 'AdaBN density O - C1', ADA, 'A:O', 'A:C1'),
     ('rest', 'AdaBN lines R2 - R1', ['KITTI'], 'A:R2', 'A:R1'),
 ]
-DROPPED = {('background O - R9', 'Lyft-64'), ('background O - R9', 'Lyft-40')}   # by Car's matched cut (Table S1)
+DROPPED = {('background O - R9', 'Lyft-64'), ('background O - R9', 'Lyft-40'),   # by Car's matched cut (Table S1)
+           ('background O - R9', 'KITTI')}   # item 81a-K (2026-12-02): +6.59 / +5.56 at both seeds; marked, never read
 
 
 def host(path):

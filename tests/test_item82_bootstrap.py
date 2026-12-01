@@ -148,3 +148,9 @@ def test_gate_amended_to_option_a():
     assert m.gate_status(59.37, 59.37, 59.48)[0].startswith('GATE FAILED')   # beyond 0.10
     assert m.gate_status(70.0, 70.1, 70.0)[0].startswith('FrameSteps')
     assert m.gate_status(70.0, 70.0, None)[0].startswith('GATE FAILED')
+
+
+def test_kitti_background_is_marked_dropped():
+    """Item 81a-K: the matched cut drops KITTI's background row (R9_cut - O_cut +6.59 / +5.56), as on Lyft-64 and Lyft-40."""
+    assert ('background O - R9', 'KITTI') in m.DROPPED
+    assert {t for lab, t in m.DROPPED if lab == 'background O - R9'} == {'KITTI', 'Lyft-64', 'Lyft-40'}
