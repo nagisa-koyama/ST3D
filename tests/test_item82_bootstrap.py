@@ -154,3 +154,21 @@ def test_kitti_background_is_marked_dropped():
     """Item 81a-K: the matched cut drops KITTI's background row (R9_cut - O_cut +6.59 / +5.56), as on Lyft-64 and Lyft-40."""
     assert ('background O - R9', 'KITTI') in m.DROPPED
     assert {t for lab, t in m.DROPPED if lab == 'background O - R9'} == {'KITTI', 'Lyft-64', 'Lyft-40'}
+
+
+def test_rows_not_read_follows_each_rows_own_file(tmp_path, monkeypatch):
+    """After a `rows` rerun, a row rescored to 'ok' must not be listed as not read because the first pass's per-target
+    status file (rows_status_KITTI.json, sorted after rows_status.json) still holds its old gate failure (37977 / 37978)."""
+    import json
+    monkeypatch.setattr(m, 'CELLS', [])
+    (tmp_path / 'rows').mkdir()
+    k_ok, k_bad = ('KITTI', 'L', 666), ('KITTI', 'R5', 666)
+    np.savez(m.row_file(tmp_path, k_ok), ap_f=np.zeros(1), ap_s=np.zeros(1), meta=json.dumps(dict(status='ok')))
+    np.savez(m.row_file(tmp_path, k_bad), ap_f=np.zeros(0), ap_s=np.zeros(0),
+             meta=json.dumps(dict(status='GATE FAILED: 80.9 vs recorded 80.7')))
+    (tmp_path / 'rows_status.json').write_text(json.dumps(dict(status={'KITTI|L|666': 'ok'})))
+    (tmp_path / 'rows_status_KITTI.json').write_text(json.dumps(dict(status={
+        'KITTI|L|666': 'GATE FAILED: 68.1053 vs recorded 68.09', 'KITTI|R5|666': 'GATE FAILED: 80.9 vs recorded 80.7'})))
+    m.cmd_cells(tmp_path)
+    text = (tmp_path / 'item82_read.txt').read_text()
+    assert 'KITTI|L|666' not in text and 'KITTI|R5|666: GATE FAILED' in text

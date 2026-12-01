@@ -599,6 +599,14 @@ def cmd_cells(outdir):
     if st.get('cells_without_rows'):
         lines += ['', 'cells with no stored predictions in the manifests (a GPU evaluation would be needed):']
         lines += ['    %s | %s (%s - %s)' % tuple(x) for x in st['cells_without_rows']]
+    # A row's own file holds its current status. The status files only name the rows: a `rows` rerun writes
+    # rows_status.json, which sorts BEFORE the first pass's rows_status_<TARGET>.json ('.' < '_'), so merging the files
+    # let stale first-pass statuses overwrite the rerun's (24 rows read as gate failures after the option-A rerun 37977).
+    for key in list(st['status']):
+        t, r, s = key.split('|')
+        f = row_file(outdir, (t, r, int(s)))
+        if f.exists():
+            st['status'][key] = json.loads(str(np.load(f)['meta']))['status']
     bad = {k: v for k, v in st.get('status', {}).items() if v != 'ok'}
     if bad:
         lines += ['', 'rows not read:'] + ['    %s: %s' % kv for kv in sorted(bad.items())]
