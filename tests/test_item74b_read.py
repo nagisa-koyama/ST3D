@@ -19,8 +19,10 @@ def summary(pair, ln=30.0, gn=35.0, src_ln=60.0, src_gn=61.0, pc=None, ada=(29.0
               f'src_LN_s666 {src_ln} 1.0 0 wsl {swapped}', f'src_GN_s666 {src_gn} 1.0 0 wsg {swapped}']
     if pair == 'pf2ps':
         lines += [f'BN_ada_s666 {ada[0]} 1.0 0 wa6 NA', f'BN_ada_s667 {ada[1]} 1.0 0 wa7 NA']
-    else:
+    elif pair == 'l2n':
         lines += [f'src_BN_s666 {src_bn[0]} 1.0 0 wb6 NA', f'src_BN_s667 {src_bn[1]} 1.0 0 wb7 NA']
+    else:
+        lines += [f'src_BN_s666 {src_bn[0]} 1.0 0 wb6 NA']
     return m.parse(lines)
 
 
@@ -94,6 +96,18 @@ TWINS = [  # (twin, control, NORM_SWAP, the dataset blocks that gain NORM_STATS_
     ('flash2spin-gncone', 'cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml', GNC, ('DATA_CONFIG',)),
     ('flash2flash-ln', 'cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml', LN, ()),
     ('flash2flash-gncone', 'cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml', GNC, ('DATA_CONFIG', 'DATA_CONFIG_TAR')),
+    # item 74d
+    ('waymo2nuscenes-ln', 'cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml', LN, ()),
+    ('waymo2nuscenes-gn', 'cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml', GN, ()),
+    ('waymo2waymo-ln', 'cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml', LN, ()),
+    ('waymo2waymo-gn', 'cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml', GN, ()),
+    ('spin2flash-ln', 'cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml', LN, ()),
+    ('spin2flash-gn', 'cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml', GN, ()),
+    ('spin2flash-gncone', 'cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml', GNC, ('DATA_CONFIG_TAR',)),
+    ('pandaset2nuscenes-ln', 'cfgs/da-ieee-access/centerpoint-sourceonly-pandaset.yaml', LN, ()),
+    ('pandaset2nuscenes-gn', 'cfgs/da-ieee-access/centerpoint-sourceonly-pandaset.yaml', GN, ()),
+    ('spin2spin-ln', 'cfgs/da-ieee-access/centerpoint-pandaset-spin2spin.yaml', LN, ()),
+    ('spin2spin-gn', 'cfgs/da-ieee-access/centerpoint-pandaset-spin2spin.yaml', GN, ()),
 ]
 
 
@@ -129,3 +143,42 @@ def test_the_cone_rows_track_the_flash_cone_and_the_spin_target_has_none(load):
     assert norm_cone.cone_of(tr.DATA_CONFIG_TAR) is None and tr.DATA_CONFIG_TAR.LIDAR_DEVICE == 0
     ev = load(f'{D}/centerpoint-item74-flash2flash-gncone.yaml')
     assert norm_cone.cone_of(ev.DATA_CONFIG_TAR) == (60.0, 0.0) and ev.DATA_CONFIG_TAR.LIDAR_DEVICE == 1
+
+
+# ---- item 74d -------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('pair', ['w2n', 'p2n', 'ps2pf'])
+def test_74d_pairs_read_one_seed_references(pair):
+    p = m.PAIRS[pair]
+    r = m.readings(pair, summary(pair, ln=p['none'][0] + 5.0, gn=p['ada'][0] - 1.0, src_ln=58.9, src_gn=59.0,
+                                 src_bn=(62.0,)))
+    assert r['problems'] == []
+    assert r['refs']['BN_none'] == pytest.approx(p['none'][0]) and r['refs']['BN_ada'] == pytest.approx(p['ada'][0])
+    assert r['refs']['BN_source'] == pytest.approx(62.0)
+    assert r['arms']['LN']['H_none'] == 'LN beats BN' and r['arms']['GN']['H_ada'] == 'level'
+    assert r['arms']['LN']['source'] == 'source flag' and r['arms']['GN']['source'] == 'no source flag'   # 58.9 < 59.0
+    rows = summary(pair); rows['pc_ada']['bev'] = p['ada'][0] + 0.06
+    assert m.readings(pair, rows)['problems']                                         # the AdaBN design value too
+    rows = summary(pair); del rows['src_BN_s666']
+    assert 'src_BN_s666 not scored' in m.readings(pair, rows)['problems']
+
+
+def test_74d_eval_twins_keep_the_training_rows_model(load):
+    """The eval-only twins build the training row's model (same MODEL up to CONE_STATS, so its checkpoint loads)."""
+    for row, twins in (('waymo2nuscenes', ('waymo2waymo',)), ('spin2flash', ('pandaset2nuscenes', 'spin2spin'))):
+        for arm in ('ln', 'gn'):
+            tr = load(f'{D}/centerpoint-item74-{row}-{arm}.yaml')
+            for t in twins:
+                assert load(f'{D}/centerpoint-item74-{t}-{arm}.yaml').MODEL == tr.MODEL, (t, arm)
+    tr, ev = load(f'{D}/centerpoint-item74-spin2flash-gn.yaml'), load(f'{D}/centerpoint-item74-spin2flash-gncone.yaml')
+    m_ev = dict(ev.MODEL); m_ev['NORM_SWAP'] = {k: v for k, v in ev.MODEL.NORM_SWAP.items() if k != 'CONE_STATS'}
+    assert m_ev == dict(tr.MODEL)
+
+
+def test_74d_cone_only_on_the_flash_target(load):
+    from pcdet.datasets import norm_cone
+    tr = load(f'{D}/centerpoint-item74-spin2flash-gn.yaml')
+    assert norm_cone.cone_of(tr.DATA_CONFIG) is None and tr.DATA_CONFIG.LIDAR_DEVICE == 0
+    ev = load(f'{D}/centerpoint-item74-spin2flash-gncone.yaml')
+    assert norm_cone.cone_of(ev.DATA_CONFIG_TAR) == (60.0, 0.0) and ev.DATA_CONFIG_TAR.LIDAR_DEVICE == 1
+    assert norm_cone.cone_of(ev.DATA_CONFIG) is None

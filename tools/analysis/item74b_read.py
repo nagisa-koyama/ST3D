@@ -3,7 +3,12 @@
 source of two more pairs at one seed (666), against the pair's BN source-only control without and with full AdaBN.
 UDA-LEGAL rows; target labels are read for evaluation only.
 
-    python3 analysis/item74b_read.py <l2n|pf2ps> SUMMARY.txt [READINGS.json]
+    python3 analysis/item74b_read.py <l2n|pf2ps|w2n|p2n|ps2pf> SUMMARY.txt [READINGS.json]
+
+Item 74d (the user 2026-12-02 「2 and 3」; design fixed before any number) adds w2n, p2n and ps2pf with the same words: one
+seed for every reference (the controls 26398, 26533, 26389), the procedure check on both the unadapted and the AdaBN design
+value, and the source reference re-scored in the successor (scripts/_item74d_eval_20261202.sh). p2n and ps2pf read the SAME
+LN / GN rows (trained once on Pandar64: the two controls share their source recipe), each against its own control.
 
 SUMMARY.txt has one line per evaluation, "label bev 3d exit wandb swapped", written by scripts/_item74b_eval_20261129.sh
 (PandaSet rows: rule-A Car BEV / 3D in PandarGT's cone, from analysis/pandaset_eval_protocols.py).
@@ -41,6 +46,15 @@ PAIRS = {
     'l2n': dict(none=(23.1743, 25.0452), ada=(28.9313, 28.2161), pc={'pc_none': 23.1743, 'pc_ada': 28.9313},
                 src_bn=None, src_rows=('src_BN_s666', 'src_BN_s667')),
     'pf2ps': dict(none=(79.66, 79.35), ada=None, pc={'pc_none': 79.66}, src_bn=(81.75, 81.50), src_rows=()),
+    # Item 74d. W->N: 26398 in-run epoch 7 (node03, a6000_ada); full AdaBN a5dmw4mn (in job 27595, a6000_ada). P_s->N: 26533
+    # re-scored on a6000_ada (in 28053; in-run 27.3203 on rtx8000) and its full AdaBN (28053). P_s->P_f: 26389 without and
+    # with full AdaBN, rule A in PandarGT's cone (item 45's 33098, rescore_ruleA.txt).
+    'w2n': dict(none=(27.6665,), ada=(27.9361,), pc={'pc_none': 27.6665, 'pc_ada': 27.9361}, src_bn=None,
+                src_rows=('src_BN_s666',)),
+    'p2n': dict(none=(27.3189,), ada=(24.8355,), pc={'pc_none': 27.3189, 'pc_ada': 24.8355}, src_bn=None,
+                src_rows=('src_BN_s666',)),
+    'ps2pf': dict(none=(71.99,), ada=(68.54,), pc={'pc_none': 71.99, 'pc_ada': 68.54}, src_bn=None,
+                  src_rows=('src_BN_s666',)),
 }
 ADA_ROWS = ('BN_ada_s666', 'BN_ada_s667')
 
