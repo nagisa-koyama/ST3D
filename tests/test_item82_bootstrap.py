@@ -138,3 +138,13 @@ def test_row_keys():
     assert m.row_key({'row': 'O2', 'group': 'adabn'}) == 'A:O'
     assert m.row_key({'row': 'Oi (intensity oracle)', 'group': 'intensity'}) == 'Oi'
     assert m.row_key({'key': 'R6', 'row': 'whatever', 'group': 'scale'}) == 'R6'
+
+
+def test_gate_amended_to_option_a():
+    assert m.gate_status(68.1053, 68.1053, 68.09) == ('ok', 0.0153)          # flagged, read
+    assert m.gate_status(80.33, 80.33, 80.33) == ('ok', None)
+    assert m.gate_status(80.34, 80.34, 80.33)[1] is None                     # 0.01: not flagged
+    assert m.gate_status(59.38, 59.38, 59.48)[0] == 'ok'                     # 0.10 is inside
+    assert m.gate_status(59.37, 59.37, 59.48)[0].startswith('GATE FAILED')   # beyond 0.10
+    assert m.gate_status(70.0, 70.1, 70.0)[0].startswith('FrameSteps')
+    assert m.gate_status(70.0, 70.0, None)[0].startswith('GATE FAILED')

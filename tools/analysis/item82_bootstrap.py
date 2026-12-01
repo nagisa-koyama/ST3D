@@ -42,7 +42,8 @@ import _init_path  # noqa: F401,E402  (the live repo's pcdet, not the image's st
 
 B = 1000
 SEED = 20261202
-GATE = 0.01
+GATE = 0.10           # amended 2026-12-02 (T05 item 82, the user's option A): read within 0.10 AP of the recorded value
+FLAG = 0.01           # ... and flag a row whose CPU value is more than 0.01 off (the CPU IoU op, item 38; rounding)
 CAR = 0
 METRIC_BEV = 1
 MIN_OVERLAP = 0.7
@@ -152,6 +153,19 @@ class FrameSteps:
             for i in range(len(thresholds)):
                 prec[i] = np.max(prec[i:])
         return float(np.sum(prec[1:]) / 40 * 100)
+
+
+def gate_status(full, official, recorded):
+    """(status, flag): 'ok' if the per-frame AP equals eval_class within 1e-6 and the recorded value within GATE; flag =
+    full - recorded when that difference exceeds FLAG, else None."""
+    if abs(full - official) > 1e-6:
+        return 'FrameSteps %.6f != eval_class %.6f' % (full, official), None
+    if recorded is None:
+        return 'GATE FAILED: no recorded value', None
+    d = full - float(recorded)
+    if abs(d) > GATE + 1e-9:   # the recorded values have two decimals: 80.34 - 80.33 is 0.010000000000005 in floats
+        return 'GATE FAILED: %.4f vs recorded %s' % (full, recorded), None
+    return 'ok', (round(d, 4) if abs(d) > FLAG + 1e-9 else None)
 
 
 def official_ap(gt_annos, dt_annos, official, cls=CAR, difficulty=DIFFICULTY, metric=METRIC_BEV):
@@ -417,8 +431,10 @@ def cmd_rows(outdir, manifests, item73, only=None):
     for k in todo:
         f = row_file(outdir, k)
         if f.exists():
-            status[k] = json.loads(str(np.load(f)['meta']))['status']
-            continue
+            st = json.loads(str(np.load(f)['meta']))['status']
+            if not st.startswith('GATE FAILED'):   # rows cached under the old 0.01 gate are scored again
+                status[k] = st
+                continue
         e = entries[k]
         try:
             e = dict(e, result_pkl=result_pkl_of(e))
@@ -436,12 +452,7 @@ def cmd_rows(outdir, manifests, item73, only=None):
             full = fs.ap()
             off = official_ap(g, d, official)
             meta.update(how=how, full=full, official=off, n_frames=fs.n, n_gt=int(fs.n_valid.sum()))
-            if abs(full - off) > 1e-6:
-                meta['status'] = 'FrameSteps %.6f != eval_class %.6f' % (full, off)
-            elif meta['recorded'] is None or abs(full - float(meta['recorded'])) > GATE:
-                meta['status'] = 'GATE FAILED: %.4f vs recorded %s' % (full, meta['recorded'])
-            else:
-                meta['status'] = 'ok'
+            meta['status'], meta['flag'] = gate_status(full, off, meta['recorded'])
             if meta['status'] == 'ok':
                 ref = frames_of.setdefault(k[0], fkeys)
                 if ref != fkeys:
@@ -459,8 +470,9 @@ def cmd_rows(outdir, manifests, item73, only=None):
             meta['status'] = 'ERROR %s: %s' % (type(exc).__name__, exc)
             np.savez(f, ap_f=np.zeros(0), ap_s=np.zeros(0), meta=json.dumps(meta))
         status[k] = meta['status']
-        print('%-9s %-6s s%d %s %s' % (k[0], k[1], k[2], ('%.2f' % meta['full']) if 'full' in meta else '-',
-                                       meta['status']), flush=True)
+        print('%-9s %-6s s%d %s %s%s' % (k[0], k[1], k[2], ('%.2f' % meta['full']) if 'full' in meta else '-',
+                                         meta['status'], ' (flag %+.4f)' % meta['flag'] if meta.get('flag') else ''),
+              flush=True)
     missing = [(c[1], t, a, b) for c in CELLS for t in c[2] for a, b in [(c[3], c[4])]
                if not any((t, a, s) in entries and (t, b, s) in entries for s in (666, 667))]
     (Path(outdir) / ('rows_status%s.json' % ('_' + only if only else ''))).write_text(json.dumps(dict(
@@ -513,7 +525,7 @@ def load_row(outdir, k):
 
 
 def cell(outdir, t, a, b):
-    per, f_iv, s_iv, tf, ts, notes = {}, {}, {}, {}, {}, []
+    per, rec, f_iv, s_iv, tf, ts, notes = {}, {}, {}, {}, {}, {}, []
     for s in (666, 667):
         A, Bm = load_row(outdir, (t, a, s)), load_row(outdir, (t, b, s))
         if A is None or Bm is None:
@@ -523,12 +535,17 @@ def cell(outdir, t, a, b):
                                                               if r['meta']['status'] != 'ok')))
             continue
         per[s] = A['meta']['full'] - Bm['meta']['full']
+        rec[s] = float(A['meta']['recorded']) - float(Bm['meta']['recorded'])
+        for r in (A, Bm):
+            if r['meta'].get('flag'):
+                notes.append('flag: %s s%d CPU %.2f vs recorded %s (%+.4f)' % (
+                    r['meta']['key'], s, r['meta']['full'], r['meta']['recorded'], r['meta']['flag']))
         tf[s] = A['ap_f'] - Bm['ap_f']
         f_iv[s] = interval(tf[s])
         if len(A['ap_s']) and len(Bm['ap_s']):
             ts[s] = A['ap_s'] - Bm['ap_s']
             s_iv[s] = interval(ts[s])
-    out = dict(per=per, frame=f_iv, seq=s_iv, notes=notes)
+    out = dict(per=per, recorded=rec, frame=f_iv, seq=s_iv, notes=notes)
     if len(tf) == 2:
         out['mean'] = sum(per.values()) / 2
         out['mean_frame'] = interval((tf[666] + tf[667]) / 2)
@@ -566,7 +583,10 @@ def cmd_cells(outdir):
                     sz, st = words(*c['mean_seq'])
                     p += ' | seq %s %s, %s' % (fmt_iv(c['mean_seq']), sz, st)
                 parts.append(p)
-            lines.append('[%s] %s | %s | table rule: %s' % (order, label, t, tw))
+            flagged = any(n.startswith('flag:') for n in c['notes'])
+            lines.append('[%s] %s | %s | table rule: %s%s' % (order, label, t, tw, (
+                ' | Table S1 term (recorded) %s' % ' / '.join('s%d %+.2f' % (s, v) for s, v in c['recorded'].items()))
+                if flagged else ''))
             lines += ['    ' + p for p in parts + c['notes']]
             res.append(dict(order=order, label=label, target=t, table=tw, **{
                 k: ({str(s): v for s, v in c[k].items()} if isinstance(c[k], dict) else c[k]) for k in c}))
