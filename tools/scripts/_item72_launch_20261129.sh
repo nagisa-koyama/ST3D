@@ -21,7 +21,8 @@ RS=/home/koyama/data/item72/rulea
 jid() { sed -n 's/^submitted job \([0-9]*\):.*/\1/p'; }
 ROW=${1:?usage: _item72_launch_20261129.sh <kO|kI|wO|wI|pO|pI> <seed> [check_job]}
 S=${2:?seed}
-case $S in 666|667) ;; *) echo "seed must be 666 or 667" >&2; exit 2;; esac
+case $S in 666|667) ;; 668) case $ROW in kO|kI) ;; *) echo "seed 668 is KITTI's third seed only (kO / kI)" >&2; exit 2;; esac;;
+  *) echo "seed must be 666 or 667 (668 for kO / kI)" >&2; exit 2;; esac
 DEP=(); [ -n "${3:-}" ] && DEP=(--dependency=afterok:$3 --kill-on-invalid-dep=yes)
 H="Item 72 (T05 §5, design fixed 2026-11-29 00:15 JST; user approved 2026-11-29), labelled ANALYSIS, Fig. 1's intensity row"
 SYNC=(--sync_bn --ddp_sampler_seed)
@@ -46,6 +47,7 @@ N=1; case $ROW in p*) N=2;; esac
 Q=$(squeue -u koyama -h | wc -l)
 [ $((Q + N)) -le 18 ] || { echo "only $((18 - Q)) submissions left under 18, need $N" >&2; exit 2; }
 NOTE="$H: $WHAT. Seed $S. Term = O^i - swap at seed $S, Car BEV R40 IoU 0.7 on the target's unperturbed val; detected if the two-seed mean is >= 2 AP with one sign at both seeds."
+[ $S = 668 ] && NOTE="$H: $WHAT. Seed 668, KITTI's third seed (user via the paper session 2026-12-02; T05 item 72, 668 extension). Term = O^i - swap at seed 668; three-seed reading: detected if the mean is >= 2 AP with one sign at all three seeds, sign only if the terms differ by more than 3."
 ID=$(EST_H=$EST WANDB_NOTES="$NOTE" scripts/submit.sh --partition=a100,a6000_ada,a6000,rtx8000 --gres=gpu:$G \
      --cpus-per-task=$C --mem=$M --time=$TL --exclude=node03 --job-name=i72$ROW${S#66} ${DEP[@]+"${DEP[@]}"} \
      scripts/run_sourceonly_2gpu.sh $CFG 20261129_item72 i72_${ROW}_s$S --seed $S ${X[@]+"${X[@]}"} < /dev/null | tee /dev/stderr | jid)
