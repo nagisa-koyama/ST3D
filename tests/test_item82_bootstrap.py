@@ -172,3 +172,25 @@ def test_rows_not_read_follows_each_rows_own_file(tmp_path, monkeypatch):
     m.cmd_cells(tmp_path)
     text = (tmp_path / 'item82_read.txt').read_text()
     assert 'KITTI|L|666' not in text and 'KITTI|R5|666: GATE FAILED' in text
+
+
+def test_seeds_mean_extends_the_two_seed_cell(tmp_path):
+    """Three-seed extension (T05 item 82, KITTI intensity at 668): on seeds 666 / 667 it equals cell(); on three seeds the
+    interval is the percentile interval of the per-draw mean of the three paired terms."""
+    import json
+    rng = np.random.default_rng(0)
+    (tmp_path / 'rows').mkdir()
+    arr = {}
+    for key in ('Oi', 'IM'):
+        for s in (666, 667, 668):
+            ap_f = rng.normal(80 if key == 'Oi' else 65, 1, 50)
+            arr[(key, s)] = ap_f
+            meta = dict(status='ok', full=float(ap_f.mean()), recorded=float(ap_f.mean()), key=key, flag=None)
+            np.savez(m.row_file(tmp_path, ('KITTI', key, s)), ap_f=ap_f, ap_s=np.zeros(0), meta=json.dumps(meta))
+    two = m.seeds_mean(tmp_path, 'KITTI', 'Oi', 'IM', (666, 667))
+    c = m.cell(tmp_path, 'KITTI', 'Oi', 'IM')
+    assert two['mean'] == pytest.approx(c['mean']) and two['mean_frame'] == pytest.approx(c['mean_frame'])
+    three = m.seeds_mean(tmp_path, 'KITTI', 'Oi', 'IM', (666, 667, 668))
+    d = sum(arr[('Oi', s)] - arr[('IM', s)] for s in (666, 667, 668)) / 3
+    assert three['mean_frame'] == pytest.approx(tuple(np.percentile(d, [2.5, 97.5])))
+    assert 'mean' not in m.seeds_mean(tmp_path, 'KITTI', 'Oi', 'IM', (666, 667, 669))

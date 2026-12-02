@@ -4,6 +4,8 @@ frames for Table S1's factor-swap terms. ANALYSIS (target labels score only). CP
 
     python3 analysis/item82_bootstrap.py rows OUTDIR MANIFEST.json [MANIFEST.json ...] [--item73] [--only TARGET]
     python3 analysis/item82_bootstrap.py cells OUTDIR
+    python3 analysis/item82_bootstrap.py rows OUTDIR MANIFEST.json --seeds 666,667,668 [--only TARGET]
+    python3 analysis/item82_bootstrap.py seeds OUTDIR TARGET KEY_A KEY_B 666,667,668   (one term, the k-seed mean)
 
 `rows` scores every row a cell needs (rows already in OUTDIR/rows are kept) and writes, per row, the full-set Car BEV
 AP_R40 at IoU 0.7 and its value on B = 1,000 frame resamples and B sequence resamples. `cells` reads the terms.
@@ -376,11 +378,11 @@ def load_entries(manifests, item73=False):
     return out, dup
 
 
-def needed(entries):
+def needed(entries, seeds=(666, 667)):
     keys = set()
     for _, _, targets, a, b in CELLS:
         for t in targets:
-            for s in (666, 667):
+            for s in seeds:
                 if (t, a, s) in entries and (t, b, s) in entries:
                     keys |= {(t, a, s), (t, b, s)}
     return sorted(keys)
@@ -418,13 +420,13 @@ def row_file(outdir, k):
     return Path(outdir) / 'rows' / ('%s__%s__%d.npz' % (k[0], k[1].replace(':', '_'), k[2]))
 
 
-def cmd_rows(outdir, manifests, item73, only=None):
+def cmd_rows(outdir, manifests, item73, only=None, seeds=(666, 667)):
     from kitti_eval_cpu import load_official_eval
     official = load_official_eval()
     entries, dup = load_entries(manifests, item73)
     (Path(outdir) / 'rows').mkdir(parents=True, exist_ok=True)
     print('entries %d, duplicates skipped %d' % (len(entries), len(dup)), flush=True)
-    todo = [k for k in needed(entries) if (only is None or k[0] == only)]
+    todo = [k for k in needed(entries, seeds) if (only is None or k[0] == only)]
     todo.sort(key=lambda k: (k[0], _cfg_or_empty(entries[k]), k[1], k[2]))   # rows of one config share a dataset
     frames_of = {}
     cache = {}
@@ -555,6 +557,35 @@ def cell(outdir, t, a, b):
     return out
 
 
+def seeds_mean(outdir, t, a, b, seeds):
+    """One term over any set of seeds (T05 item 82, extended 2026-12-02 for KITTI's intensity at three seeds): per seed
+    the full-set term and its frame (and sequence) interval, and the interval of the k-seed mean, each draw paired across
+    rows and seeds (the draws depend only on the evaluation set, so every row of a target shares them)."""
+    out = dict(per={}, frame={}, seq={}, notes=[])
+    tf, ts = {}, {}
+    for s in seeds:
+        A, Bm = load_row(outdir, (t, a, s)), load_row(outdir, (t, b, s))
+        if A is None or Bm is None or 'ap_f' not in A or 'ap_f' not in Bm:
+            out['notes'].append('s%d not read' % s)
+            continue
+        out['per'][s] = A['meta']['full'] - Bm['meta']['full']
+        for r in (A, Bm):
+            if r['meta'].get('flag'):
+                out['notes'].append('flag: %s s%d CPU %.2f vs recorded %s (%+.4f)' % (
+                    r['meta']['key'], s, r['meta']['full'], r['meta']['recorded'], r['meta']['flag']))
+        tf[s] = A['ap_f'] - Bm['ap_f']
+        out['frame'][s] = interval(tf[s])
+        if len(A['ap_s']) and len(Bm['ap_s']):
+            ts[s] = A['ap_s'] - Bm['ap_s']
+            out['seq'][s] = interval(ts[s])
+    if len(tf) == len(seeds):
+        out['mean'] = sum(out['per'].values()) / len(seeds)
+        out['mean_frame'] = interval(sum(tf.values()) / len(seeds))
+        if len(ts) == len(seeds):
+            out['mean_seq'] = interval(sum(ts.values()) / len(seeds))
+    return out
+
+
 def fmt_iv(iv):
     return '[%+.2f, %+.2f]' % iv
 
@@ -623,7 +654,23 @@ def main(argv):
         item73 = '--item73' in args
         only = args[args.index('--only') + 1] if '--only' in args else None
         mans = [x for x in args if x.endswith('.json')]
-        return cmd_rows(argv[2], mans, item73, only)
+        seeds = tuple(int(x) for x in args[args.index('--seeds') + 1].split(',')) if '--seeds' in args else (666, 667)
+        return cmd_rows(argv[2], mans, item73, only, seeds)
+    if len(argv) == 7 and argv[1] == 'seeds':
+        seeds = tuple(int(x) for x in argv[6].split(','))
+        r = seeds_mean(argv[2], argv[3], argv[4], argv[5], seeds)
+        print('%s %s - %s, seeds %s; B = %d, seed %d; 95%% percentile intervals' % (argv[3], argv[4], argv[5], argv[6], B,
+                                                                                  SEED))
+        for s in seeds:
+            if s in r['per']:
+                print('  s%d %+.2f  frame %s%s' % (s, r['per'][s], fmt_iv(r['frame'][s]),
+                                                  ('  sequence %s' % fmt_iv(r['seq'][s])) if s in r['seq'] else ''))
+        if 'mean' in r:
+            print('  mean of %d seeds %+.2f  frame %s%s' % (len(seeds), r['mean'], fmt_iv(r['mean_frame']),
+                                                           ('  sequence %s' % fmt_iv(r['mean_seq'])) if 'mean_seq' in r else ''))
+        for n in r['notes']:
+            print('  ' + n)
+        return 0 if 'mean' in r else 1
     if len(argv) == 3 and argv[1] == 'cells':
         return cmd_cells(argv[2])
     print(__doc__)
