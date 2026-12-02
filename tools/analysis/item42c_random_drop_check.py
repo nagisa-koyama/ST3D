@@ -70,6 +70,11 @@ TARGETS = {
                    r7=A + 'factorswap-lyft64/centerpoint-factorswap-lyft64-r7-labelrange.yaml',
                    r7r=A + 'factorswap-lyft64/centerpoint-factorswap-lyft64-r7r-labelrandom.yaml', jobs=(32083, 32127),
                    stats=('/home/koyama/data/factorswap_lyft/stats_lyft64.json', 'kept_share_of_target_cars')),
+    # Item 88 (experiments_md 20261003_05 §5; opt-in by --target): PandarGT (flash), item 73's oracle R1 and R7.
+    'pandargt': dict(oracle='cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml',
+                     r7=A + 'item73/centerpoint-item73-r7-labelrange.yaml',
+                     r7r=A + 'item73/centerpoint-item73-r7r-labelrandom.yaml', jobs=(37831, 37865),
+                     stats=('/home/koyama/data/item73/stats.json', 'kept_share_of_pandargt_cars')),
 }
 P = 'DATA_CONFIG.TRAIN_FACTOR_SWAP.'
 IDENTITY_FRAMES = 48

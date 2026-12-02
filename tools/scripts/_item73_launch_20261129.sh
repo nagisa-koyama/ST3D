@@ -5,6 +5,7 @@
 #   c1 RANGE_KEEP density | p LATTICE_THIN | l LATTICE_COUNT | r5 pitch | r6 box scale (seed 666 only unless R6_SEED667=1:
 #   the design adds 667 only if |term| >= 2) | r7 labelled range | r9 background halved | oi O^i (x, y, z, intensity
 #   oracle, flash2flash-xyzi) | im the intensity swap on O^i (nuscenes2pandagt_rings)
+#   r7r (item 88, T05 §5): the random label-drop twin of r7, as item 42c
 # Every row: R1's recipe (115 epochs, 1 GPU, total batch 6 via the launcher, 10 CPUs, 150G as 29328), --seed, in-run
 # evaluation on unperturbed flash val (in the cone), a6000_ada / a6000 only (the procedure check's GPU generation),
 # node03 excluded. One rule-A CPU successor per call (afterany on that call's rows): flash, in the cone.
@@ -28,6 +29,7 @@ cfg_of() {
     r5) echo "$D/centerpoint-item73-r5-pitch.yaml|row 4, pitch: item 34a's nuScenes-minus-PandaSet slope about the fitted origin";;
     r6) echo "$D/centerpoint-item73-r6-labelsize.yaml|row 5, box scale: GT_DIM_SCALE Car 1.0135 / Pedestrian 0.8833";;
     r7) echo "$D/centerpoint-item73-r7-labelrange.yaml|row 6, labelled range: Car GT_IGNORE_BY_RANGE to nuScenes' in-cone histogram";;
+    r7r) echo "$D/centerpoint-item73-r7r-labelrandom.yaml|item 88, R7r: Car GT_IGNORE_RANDOM at R7's kept share 0.0990 (count part O - R7r, range selectivity R7r - R7)";;
     r9) echo "$D/centerpoint-item73-r9-bg050.yaml|row 7, background halved: REGION_THIN background KEEP 0.5";;
     oi) echo "cfgs/da-ieee-access/centerpoint-pandaset-flash2flash-xyzi.yaml|row 8 oracle O^i: R1's recipe with intensity on both sides";;
     im) echo "$D/centerpoint-item73-imap.yaml|row 8 swap: O^i's recipe with training intensity mapped onto nuScenes' per ring (nuscenes2pandagt_rings)";;
