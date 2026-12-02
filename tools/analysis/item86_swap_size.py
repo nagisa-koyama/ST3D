@@ -58,7 +58,7 @@ ROWS = {
 SCORED = {'Pandar64': 'whole', 'PandarGT': 'cone'}
 # (target, row, kind, region): (recorded value, tolerance)
 CHECKS = {('PandarGT', 'R7', 'car', 'cone'): (0.099, 0.02), ('Pandar64', 'R7', 'car', 'whole'): (0.448, 0.03)}
-# Amended 2026-12-02 ~12:20 JST from the smoke (38026), before any number of the measurement: a RANGE_KEEP row's total kept
+# Amended 2026-12-02 12:09 JST from the smoke (38026), before any number of the measurement: a RANGE_KEEP row's total kept
 # fraction depends on the frames' range mix, so PandarGT C1 is checked per bin against its RATE (item 73's stats.json,
 # the config's values) and its total against what those rates give on the frames read.
 RATE_CHECKS = {('PandarGT', 'C1'): dict(kind='pts', region='cone', rel=0.10, total_abs=0.005,
