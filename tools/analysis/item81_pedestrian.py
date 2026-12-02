@@ -25,7 +25,8 @@ import item77_pedestrian as i77  # noqa: E402
 CUT = 2.0
 FLOORS = {'KITTI': 2.02, 'Waymo': 0.55, 'Pandar64': 1.74, 'Lyft-40': 1.81, 'Lyft-64': 2.09, 'PandarGT': 0.95}
 I73 = Path('/home/koyama/data/item73')
-ROW_KEYS = {'c1': 'C1', 'p': 'P', 'l': 'L', 'r5': 'R5', 'r6': 'R6', 'r7': 'R7', 'r9': 'R9', 'oi': 'Oi', 'im': 'IM'}
+ROW_KEYS = {'c1': 'C1', 'p': 'P', 'l': 'L', 'r5': 'R5', 'r6': 'R6', 'r7': 'R7', 'r9': 'R9', 'oi': 'Oi', 'im': 'IM',
+            'r7r': 'R7r'}  # r7r: item 88's Car-only twin; no Pedestrian term reads it, but its rule-A file sits beside the others
 TERMS_73 = [('density O - C1', 'O', 'C1'), ('lattice L - P', 'L', 'P'), ('lattice thinning C1 - P', 'C1', 'P'),
             ('C1 - L', 'C1', 'L'), ('pitch O - R5', 'O', 'R5'), ('box scale O - R6', 'O', 'R6'),
             ('labelled range O - R7', 'O', 'R7'), ('background O - R9', 'O', 'R9'), ('intensity O^i - im', 'Oi', 'IM')]

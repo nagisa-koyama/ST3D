@@ -76,3 +76,14 @@ def test_entries_73_from_item73_files(tmp_path, monkeypatch):
     got = {(e['key'], e['seed']): e['recorded_car_bev'] for e in E}
     assert got == {('O', 666): 81.75, ('R7', 667): 66.0, ('R9', 667): 81.0}
     assert all(e['target'] == 'PandarGT' and 'rule_A' in e['regime'] for e in E)
+
+
+def test_every_item73_launcher_row_has_a_row_key():
+    """entries_73 globs every rule-A file of item 73's directory and looks each row up in ROW_KEYS, so a row added to the
+    launcher (item 88's r7r, 2026-12-02) must be there too, or re-running 81b raises KeyError on that row's file."""
+    import re as _re
+    sh = (Path(__file__).resolve().parents[1] / 'tools' / 'scripts' / '_item73_launch_20261129.sh').read_text()
+    body = sh.split('cfg_of() {', 1)[1].split('\n}', 1)[0]
+    rows = _re.findall(r'^\s+([a-z0-9]+)\)\s+echo', body, flags=_re.M)
+    assert 'r7r' in rows and 'r6' in rows
+    assert set(rows) <= set(m.ROW_KEYS), set(rows) - set(m.ROW_KEYS)
