@@ -23,8 +23,9 @@ fraction is below Pandar64's. If both density (C1, points) and label range (R7, 
 the two targets are consistent with "a larger swap, a larger term"; otherwise the manuscript does not attribute
 PandarGT's larger terms to the swap size. Two targets cannot show a trend. P's kept fraction of points is printed
 beside (the lattice term compares L and P at equal count, so it has no reading here).
-Procedure checks (else that row is not read): PandarGT C1 in the cone 0.090 within 0.01 and R7 in the cone 0.099 within
-0.02 (item 73's stats.json); Pandar64 R7 whole 0.448 within 0.03 (its config header); Pandar64 C1's installed
+Procedure checks (else that row is not read): PandarGT C1 in the cone, per bin within 10 % of its RATE and in total within
+0.005 of what the rates give on the frames read (amended from 0.090 within 0.01 after the smoke, before any measured
+number); PandarGT R7 in the cone 0.099 within 0.02 (item 73's stats.json); Pandar64 R7 whole 0.448 within 0.03 (its config header); Pandar64 C1's installed
 histograms 100,679 / 24,719 points per frame within 1 % (job 28041's log). Tests: tests/test_item86_swap_size.py.
 """
 import argparse
@@ -56,8 +57,12 @@ ROWS = {
 }
 SCORED = {'Pandar64': 'whole', 'PandarGT': 'cone'}
 # (target, row, kind, region): (recorded value, tolerance)
-CHECKS = {('PandarGT', 'C1', 'pts', 'cone'): (0.090, 0.01), ('PandarGT', 'R7', 'car', 'cone'): (0.099, 0.02),
-          ('Pandar64', 'R7', 'car', 'whole'): (0.448, 0.03)}
+CHECKS = {('PandarGT', 'R7', 'car', 'cone'): (0.099, 0.02), ('Pandar64', 'R7', 'car', 'whole'): (0.448, 0.03)}
+# Amended 2026-12-02 ~12:20 JST from the smoke (38026), before any number of the measurement: a RANGE_KEEP row's total kept
+# fraction depends on the frames' range mix, so PandarGT C1 is checked per bin against its RATE (item 73's stats.json,
+# the config's values) and its total against what those rates give on the frames read.
+RATE_CHECKS = {('PandarGT', 'C1'): dict(kind='pts', region='cone', rel=0.10, total_abs=0.005,
+                                        rate=[0.440, 0.034, 0.023, 0.016, 0.012, 0.0096, 0.010, 0.0072])}
 HOOK_CHECKS = {('Pandar64', 'C1'): (100679.0, 24719.0, 0.01)}
 STEPS = (('density', 'C1', 'pts'), ('label range', 'R7', 'car'))
 # Car BEV terms per seed (s666, s667), as recorded: Table S1 (Pandar64) and item 73 (PandarGT)
@@ -111,6 +116,20 @@ def problems_of(res):
         if got is None or abs(got - want) > tol:
             out.setdefault((t, r), []).append('%s %s %s kept in %s %s against %.3f (tolerance %.2f)' % (
                 t, r, kind, reg, 'NA' if got is None else '%.4f' % got, want, tol))
+    for (t, r), c in RATE_CHECKS.items():
+        if t not in res or r not in res[t]['rows']:
+            out.setdefault((t, r), []).append('%s %s not measured' % (t, r))
+            continue
+        tot, per = kept(res[t]['rows'][r], res[t]['rows']['O'], c['kind'], c['region'])
+        o = np.asarray(res[t]['rows']['O'][c['kind']][c['region']], float)
+        want = float((np.asarray(c['rate']) * o).sum() / o.sum()) if o.sum() > 0 else None
+        if tot is None or want is None or abs(tot - want) > c['total_abs']:
+            out.setdefault((t, r), []).append('%s %s total kept %s against %s from the rates on these frames' % (
+                t, r, 'NA' if tot is None else '%.4f' % tot, 'NA' if want is None else '%.4f' % want))
+        bad = [b for b, (k, q) in enumerate(zip(per, c['rate'])) if k is None or abs(k / q - 1) > c['rel']]
+        if bad:
+            out.setdefault((t, r), []).append('%s %s kept off its rate by more than %.0f %% in bins %s' % (
+                t, r, 100 * c['rel'], bad))
     for (t, r), (src, tgt, rel) in HOOK_CHECKS.items():
         h = res.get(t, {}).get('hooks', {}).get(r)
         if not h:
