@@ -2,7 +2,8 @@
 # experiments_md 20261003_05 §5 item 94 launcher (approved by this session's user 2026-12-03, 「承認、旧行に合わせる」):
 #   cuts        GPU job scripts/_item94_cuts_20261203.sh (1 GPU), then scripts/_item94_cut_checks_20261203.sh as a CPU job
 #               afterok; records "<GPU job> checks <CPU job>" in /home/koyama/data/item94/cuts and refuses a second submission
-#   row <seed>  the retrained L->N row: 27594's recipe with the label-free cuts, init and frozen teacher ldb35c2o epoch 30,
+#   row <seed>  the retrained L->N row: 27594's recipe with the label-free cuts (rule B measured on the teacher as trained,
+#               the user's option B of 2026-12-03; rule A), init and frozen teacher ldb35c2o epoch 30,
 #               2 GPUs x 3, per-GPU BN (DSNorm), seed 666 or 667, no --ddp_sampler_seed (as 28304). Refuses until
 #               /home/koyama/data/item94/cuts_ok exists (written by hand after reading the checks) and the config carries no
 #               CUTS PENDING; records the job in /home/koyama/data/item94/row_s<seed>
@@ -41,7 +42,7 @@ case ${1:-} in
     C=(scripts/submit.sh --partition=a6000_ada,a6000 --gres=gpu:2 --cpus-per-task=16 --mem=150G --time=16:00:00
        --exclude=node03 --job-name=i94l2n$S scripts/run_sourceonly_2gpu.sh $CFG 20261203_item94
        st3d_dsbn_adabnteacher_labelfreecuts_lyft2nuscenes_s$S --pretrained_model $CK --pretrained_model_teacher $CK --seed $S)
-    NOTE="Item 94 (T05 §5): L->N method row retrained with the label-free cuts (rule B / rule A) from the same full-AdaBN teacher ldb35c2o ep30; otherwise 27594's recipe; seed $S, read against $OLD at the same seed; no --ddp_sampler_seed, as 28304 (this session's user, 2026-12-03)"
+    NOTE="Item 94 (T05 §5): L->N method row retrained with the paper's label-free cuts from the same full-AdaBN teacher ldb35c2o ep30: SCORE rule B on Lyft val with the teacher as trained (user 2026-12-03, option B, for one rule across the paper) 0.226 / 0.33 / 0.35 (Car raised to its NEG), NEG rule A 0.226 / 0.248 / 0.232; otherwise 27594's recipe; seed $S, read against $OLD at the same seed; no --ddp_sampler_seed, as 28304"
     if [ "${DRY:-0}" = 1 ]; then echo "WANDB_NOTES=\"$NOTE\" ${C[*]}"; exit 0; fi
     [ -e $OUT/cuts_ok ] || { echo "$OUT/cuts_ok missing: read the cut checks first" >&2; exit 1; }
     [ -e $CFG ] || { echo "$CFG missing" >&2; exit 1; }

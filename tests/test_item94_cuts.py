@@ -70,3 +70,17 @@ def test_row_launcher_matches_the_old_rows():
         assert '--seed %d' % seed in out and 'read against %s' % old in out
         assert '--ddp_sampler_seed' not in out.replace('no --ddp_sampler_seed', '') and '--sync_bn' not in out
         assert '--gres=gpu:2' in out and 'run-20260924_111041-ldb35c2o/files/ckpt/checkpoint_epoch_30.pth' in out
+
+
+def test_row_config_is_27594s_but_the_cuts():
+    """The retrained row resolves to 27594's config except the two cut lists (and its TAG); rule A's step 6 raised Car's
+    as-trained rule-B cut 0.13 to its NEG_THRESH."""
+    new = 'cfgs/da-ieee-access/centerpoint-st3d-dsbn-adabnteacher-labelfreecuts-lyft2nuscenes.yaml'
+    a, b = resolved(new, 'SELF_TRAIN'), resolved(ROW, 'SELF_TRAIN')
+    assert a['SCORE_THRESH'] == [0.226, 0.33, 0.35] and a['NEG_THRESH'] == [0.226, 0.248, 0.232]
+    assert all(s >= n for s, n in zip(a['SCORE_THRESH'], a['NEG_THRESH']))
+    for d in (a, b):
+        d.pop('SCORE_THRESH'), d.pop('NEG_THRESH')
+    assert a == b
+    for block in ('MODEL', 'DATA_CONFIGS', 'DATA_CONFIG_TAR', 'OPTIMIZATION', 'CLASS_NAMES', 'ONTOLOGY'):
+        assert resolved(new, block) == resolved(ROW, block), block
