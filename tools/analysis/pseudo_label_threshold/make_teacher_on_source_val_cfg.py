@@ -13,6 +13,11 @@ spell out. Resolving both files with the repo's own loader and dumping the resul
         --cfg_file cfgs/da-ieee-access/centerpoint-foreground-lyft2nuscenes.yaml \
         --dataset_cfg cfgs/da-ieee-access/da_lyft_dataset.yaml \
         --out analysis/pseudo_label_threshold/cfgs/teacher_on_lyft_val.yaml
+
+--source_from CFG (in place of --dataset_cfg) takes the dataset block from the RESOLVED DATA_CONFIG of CFG, the config the
+teacher was trained with, so the teacher sees its training input (point features, SHIFT_COOR, processors) on the source's
+val split. The student config can split its source differently: the item 93 Lyft student has two Lyft blocks with
+SHIFT_COOR 1.87 / 2.04, while its teacher 37557 trained on one block at 1.87 (experiments_md 20261003_05 §5 item 93).
 """
 import argparse
 import sys
@@ -37,7 +42,9 @@ def plain(o):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--cfg_file', required=True)
-    ap.add_argument('--dataset_cfg', required=True)
+    ap.add_argument('--dataset_cfg', default=None)
+    ap.add_argument('--source_from', default=None,
+                    help="the teacher's training config: its resolved DATA_CONFIG is the dataset block (no --dataset_cfg)")
     ap.add_argument('--out', required=True)
     ap.add_argument('--split', choices=['train', 'val'], default='val',
                     help="which split of --dataset_cfg the generator's (training=True) loader reads")
@@ -46,8 +53,13 @@ def main():
                          'e.g. "MAX_SWEEPS: 15" or an INFO_PATH for accumulated infos')
     args = ap.parse_args()
 
+    assert (args.dataset_cfg is None) != (args.source_from is None), 'give exactly one of --dataset_cfg, --source_from'
     full = cfg_from_yaml_file(args.cfg_file, EasyDict())
-    ds = cfg_from_yaml_file(args.dataset_cfg, EasyDict())
+    if args.source_from:
+        ds = cfg_from_yaml_file(args.source_from, EasyDict()).DATA_CONFIG
+        args.dataset_cfg = 'the resolved DATA_CONFIG of %s' % args.source_from
+    else:
+        ds = cfg_from_yaml_file(args.dataset_cfg, EasyDict())
     if args.override:
         for k, v in yaml.safe_load(args.override).items():
             ds[k] = v

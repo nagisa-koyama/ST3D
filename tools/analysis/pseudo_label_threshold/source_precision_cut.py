@@ -24,15 +24,23 @@ count balance is no longer the Car rule. `--classes` selects the classes (defaul
 With `--dataset waymo` the ground truth is Waymo val (`annos`: Vehicle -> Car, Pedestrian, Cyclist; >= 1 point by
 `num_points_in_gt`; boxes `gt_boxes_lidar`, vehicle frame, the frame the Waymo loader serves) and frames are keyed by
 `frame_id`. Everything else - range, matching, grid, the cut rule - is the same code.
+
+With `--dataset lyft` (a Lyft-source teacher, experiments_md 20261003_05 §5 item 93) the ground truth is Lyft val
+(`gt_names` car / pedestrian / bicycle, the nuScenes names above and Lyft's own map to the model classes; boxes
+`gt_boxes`, the lidar frame, centre z). Lyft infos carry no point count, so ">= 1 lidar point" is counted here on the
+keyframe cloud the loader reads at MAX_SWEEPS 1 (`<lyft root>/<lidar_path>`, x y z of the 5-column .bin), the analogue of
+nuScenes' `num_lidar_pts`. Frames are keyed by the lidar_path stem, as the Lyft loader keys them.
 """
 import argparse
 import pickle
+from pathlib import Path
 
 import numpy as np
 
 ALL_CLASSES = {1: ('Car', 'car'), 2: ('Pedestrian', 'pedestrian'), 3: ('Cyclist', 'bicycle')}  # model index, nuScenes name
 WAYMO_NAMES = {'Car': 'Vehicle', 'Pedestrian': 'Pedestrian', 'Cyclist': 'Cyclist'}
 WAYMO_VAL_INFOS = '../data/waymo/waymo_infos_val.pkl'
+LYFT_ROOT = str(Path(__file__).resolve().parents[3] / 'data' / 'lyft' / 'trainval')
 RANGE, MATCH_DIST, P_STAR, MIN_KEPT = 75.2, 1.0, 0.50, 50
 GRID = np.round(np.arange(0.10, 0.951, 0.01), 2)
 
@@ -41,8 +49,25 @@ def frame_id(info):
     return info['lidar_path'].split('/')[-1][:-4]
 
 
-def gt_of(info, dataset):
+def points_in_boxes(pts, boxes):
+    """Points of pts (M, >=3) inside each box (N, >=7: x, y, z centre, dx, dy, dz, heading), per box."""
+    out = np.zeros(len(boxes), int)
+    for i, b in enumerate(np.asarray(boxes, dtype=np.float64)):
+        d = pts[:, :3] - b[:3]
+        r = 0.5 * np.hypot(b[3], b[4])
+        d = d[(np.abs(d[:, 0]) <= r) & (np.abs(d[:, 1]) <= r)]
+        c, s = np.cos(b[6]), np.sin(b[6])
+        lx, ly = d[:, 0] * c + d[:, 1] * s, -d[:, 0] * s + d[:, 1] * c
+        out[i] = int(((np.abs(lx) <= b[3] / 2) & (np.abs(ly) <= b[4] / 2) & (np.abs(d[:, 2]) <= b[5] / 2)).sum())
+    return out
+
+
+def gt_of(info, dataset, lyft_root=LYFT_ROOT):
     """(frame key, names, boxes, points per box) in the source's own vocabulary."""
+    if dataset == 'lyft':
+        names, boxes = np.asarray(info['gt_names']), np.asarray(info['gt_boxes']).reshape(-1, 7)
+        pts = np.fromfile(str(Path(lyft_root) / info['lidar_path']), dtype=np.float32).reshape(-1, 5)
+        return frame_id(info), names, boxes, points_in_boxes(pts, boxes)
     if dataset == 'waymo':
         a = info['annos']
         return (info['frame_id'], np.asarray(a['name']), np.asarray(a['gt_boxes_lidar']).reshape(-1, 7),
@@ -72,8 +97,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('ps_label')
     ap.add_argument('--infos', default=None,
-                    help='source val infos (default: nuScenes 10-sweep val, or Waymo val with --dataset waymo)')
-    ap.add_argument('--dataset', choices=['nuscenes', 'waymo'], default='nuscenes')
+                    help='source val infos (default: nuScenes 10-sweep val, Waymo val with --dataset waymo, '
+                         'Lyft val with --dataset lyft)')
+    ap.add_argument('--dataset', choices=['nuscenes', 'waymo', 'lyft'], default='nuscenes')
+    ap.add_argument('--lyft_root', default=LYFT_ROOT, help='Lyft trainval root (lidar_path is relative to it)')
     ap.add_argument('--classes', nargs='+', default=['Car', 'Pedestrian', 'Cyclist'])
     ap.add_argument('--extra_ps', nargs='*', default=[],
                     help='further ps_label files merged in (e.g. per-platform passes at different sweep counts)')
@@ -81,6 +108,8 @@ def main():
     CLASSES = {k: v for k, v in ALL_CLASSES.items() if v[0] in args.classes}
     if args.dataset == 'waymo':
         CLASSES = {k: (v[0], WAYMO_NAMES[v[0]]) for k, v in CLASSES.items()}
+    if args.infos is None and args.dataset == 'lyft':
+        args.infos = str(Path(args.lyft_root) / 'lyft_infos_val.pkl')
     if args.infos is None:
         args.infos = WAYMO_VAL_INFOS if args.dataset == 'waymo' else \
             '../data/nuscenes/v1.0-trainval/nuscenes_infos_10sweeps_val.pkl'
@@ -93,7 +122,9 @@ def main():
     rows = {c: [] for c in CLASSES}  # (score, matched)
     used_frames = 0
     for info in infos:
-        fid, names, gtb, npts = gt_of(info, args.dataset)
+        if args.dataset == 'lyft' and frame_id(info) not in ps:   # skip the cloud read
+            continue
+        fid, names, gtb, npts = gt_of(info, args.dataset, args.lyft_root)
         if fid not in ps:
             continue
         used_frames += 1
