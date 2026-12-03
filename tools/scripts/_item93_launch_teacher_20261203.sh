@@ -34,7 +34,8 @@ CMD=(scripts/submit.sh --partition=a6000_ada,a6000 --gres=gpu:1 --cpus-per-task=
 if [ "${DRY:-0}" = 1 ]; then echo "$ENV WANDB_NOTES=\"$NOTE\" ${CMD[*]}"; exit 0; fi
 [ -e $OUT/$N ] && { echo "$OUT/$N exists: $N already submitted ($(cat $OUT/$N))" >&2; exit 1; }
 Q=$(squeue -u koyama -h | wc -l)
-[ $((Q + 2)) -le 18 ] || { echo "only $((18 - Q)) submissions left under 18, need 2" >&2; exit 2; }
+NS=2; case $N in t_w2n|t_p2n) NS=1;; esac                        # the row, plus a successor where one exists
+[ $((Q + NS)) -le 18 ] || { echo "only $((18 - Q)) submissions left under 18, need $NS" >&2; exit 2; }
 G=$(squeue -u koyama -h -o "%b %l" | awk '$1 ~ /gpu/ { n = split($2, t, ":"); if ($2 ~ /-/ || (n == 3 && t[1] + 0 >= 12)) c++ } END { print c + 0 }')
 [ $((G + 1)) -le 12 ] || { echo "$G long GPU jobs in the queue; one more exceeds 12" >&2; exit 2; }
 mkdir -p $OUT
