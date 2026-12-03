@@ -1,0 +1,34 @@
+# Item 95 (experiments_md 20261003_05 §5 item 95), arm B / T scoring config: P_s->N's source-only evaluation config
+# (da-ieee-access/centerpoint-sourceonly-pandaset, the config item 84 scored 26533 / 32124 with) plus RAW intensity on both
+# sides (PandaSet's reader /255, nuScenes raw / 255), nothing else changed, as centerpoint-xi-waymo2nuscenes is to
+# centerpoint-sourceonly-waymo. Scores item 72's Pandar64 rows trained with intensity (O^i: raw; swap: intensity mapped onto
+# nuScenes' per-range-ring distribution in training) on nuScenes val. Evaluation only.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-pandaset.yaml
+DATA_CONFIG:
+  POINT_FEATURE_ENCODING:
+    encoding_type: absolute_coordinates_encoding
+    used_feature_list:
+    - x
+    - y
+    - z
+    - intensity
+    src_feature_list:
+    - x
+    - y
+    - z
+    - intensity
+DATA_CONFIG_TAR:
+  POINT_FEATURE_ENCODING:
+    encoding_type: absolute_coordinates_encoding
+    used_feature_list:
+    - x
+    - y
+    - z
+    - intensity
+    src_feature_list:
+    - x
+    - y
+    - z
+    - intensity
+    - timestamp
+  INTENSITY_SCALE: 255.0
