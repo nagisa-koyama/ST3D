@@ -3,11 +3,13 @@
 # STAGE 3 STUDENT (L->N): 27594's recipe without DSNorm and the AdaBN teacher (its base, centerpoint-st3d-lyft2nuscenes; 30 epochs) with every BN replaced by per-element LayerNorm in the student and the teacher.
 # Stage 3b as is; stage 3a is the same command plus --set SELF_TRAIN.TAR.LOSS_WEIGHT 0.0 (item 46's E twin).
 # Init and teacher: the pair's stage 1+2 LN teacher (--pretrained_model and --pretrained_model_teacher), 1 GPU x 6, seed 666.
-# CUTS PENDING: SCORE_THRESH (rule B on the LN teacher's labelled SOURCE val) and NEG_THRESH (rule A on its target TRAIN
-# pseudo-labels) are inherited from the reference row until the cut pass for the LN teacher replaces this line and them.
+# Cuts (final, 2026-12-03): rule B on the LN teacher's labelled SOURCE val (Lyft val through 37557's own source block) and
+# rule A on its nuScenes TRAIN pseudo-labels, both from the GPU passes 38232 and the CPU job 38234 (27594 used count balance).
 _BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-st3d-lyft2nuscenes.yaml
 MODEL:
     NORM_SWAP: {TYPE: layer}
 SELF_TRAIN:
+    SCORE_THRESH: [0.14, 0.35, 0.37]   # rule B for LN teacher 37557 epoch 30 (job 38234: Lyft val, >= 1 point on the keyframe cloud); none raised by rule A step 6
+    NEG_THRESH: [0.105, 0.109, 0.096]   # job 38234: rule A on the teacher's nuScenes TRAIN pseudo-labels (floor 0.0001; plateau modes 0.068 / 0.068 / 0.053)
     MODEL_TEACHER:
         NORM_SWAP: {TYPE: layer}
