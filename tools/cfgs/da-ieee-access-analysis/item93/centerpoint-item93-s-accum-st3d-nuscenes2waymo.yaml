@@ -1,0 +1,86 @@
+# Item 93 (experiments_md 20261003_05 §5 item 93; paper session's request 2026-12-03, this session's user approved all seven
+# pairs; design fixed 2026-12-03 13:09 JST before any row), ANALYSIS: the per-factor remedies stacked.
+# STAGE 3 STUDENT (N->W): 27704's pseudo-labelling recipe (centerpoint-gblobs-accum-legaldepth-st3d-nuscenes2waymo, copied
+# below) WITHOUT GBlobs (MeanVFE in the student and the teacher, as T_acc and 27566) and with every BN replaced by
+# per-element LayerNorm in the student and the teacher; 20 epochs.
+# Stage 3b as is; stage 3a is the same command plus --set SELF_TRAIN.TAR.LOSS_WEIGHT 0.0 (item 46's E twin).
+# Init and teacher: T_acc (centerpoint-item93-t-accum-nuscenes2kitti, as 27471 taught 27704), 1 GPU x 6, seed 666.
+# CUTS PENDING: SCORE_THRESH (rule B on T_acc's labelled SOURCE val, shared with N->K) and NEG_THRESH (rule A on T_acc's
+# Waymo TRAIN pseudo-labels, SAMPLED_INTERVAL 10) are 27704's until the cut pass for T_acc replaces this line and them.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-legaldepth-nuscenes2waymo.yaml
+
+MODEL:
+    NORM_SWAP: {TYPE: layer}
+
+DATA_CONFIG_TAR:
+    USE_PSEUDO_LABEL: True
+    SAMPLED_INTERVAL: {'train': 10, 'test': 5}
+
+SELF_TRAIN:
+  SCORE_THRESH: [0.18, 0.32, 0.38]   # rule B for teacher 27471 (job 27608, labelled SOURCE val: 0.17 / 0.32 / 0.38), Car raised to its NEG_THRESH by rule A step 6
+  NEG_THRESH: [0.180, 0.207, 0.153]   # job 27699: rule A on teacher 27471's Waymo TRAIN pseudo-labels (SAMPLED_INTERVAL 10, floor 0.0001; plateau modes 0.107 / 0.107 / 0.085)
+  MODEL_TEACHER:
+    VFE: {NAME: MeanVFE}
+    NORM_SWAP: {TYPE: layer}
+    CLASS_NAMES: [Car, Pedestrian, Cyclist]
+    ONTOLOGY: kitti
+    NAME: CenterPoint
+    BACKBONE_3D: {NAME: VoxelResBackBone8x}
+    MAP_TO_BEV: {NAME: HeightCompression, NUM_BEV_FEATURES: 256}
+    BACKBONE_2D:
+      NAME: BaseBEVBackbone
+      LAYER_NUMS: [5]
+      LAYER_STRIDES: [1]
+      NUM_FILTERS: [128]
+      UPSAMPLE_STRIDES: [2]
+      NUM_UPSAMPLE_FILTERS: [256]
+    DENSE_HEAD:
+      NAME: CenterHead
+      CLASS_AGNOSTIC: false
+      CLASS_NAMES_EACH_HEAD:
+      - [Car, Pedestrian, Cyclist]
+      SHARED_CONV_CHANNEL: 64
+      USE_BIAS_BEFORE_NORM: true
+      NUM_HM_CONV: 2
+      SEPARATE_HEAD_CFG:
+        HEAD_ORDER: [center, center_z, dim, rot]
+        HEAD_DICT:
+          center: {out_channels: 2, num_conv: 2}
+          center_z: {out_channels: 1, num_conv: 2}
+          dim: {out_channels: 3, num_conv: 2}
+          rot: {out_channels: 2, num_conv: 2}
+      TARGET_ASSIGNER_CONFIG: {FEATURE_MAP_STRIDE: 4, NUM_MAX_OBJS: 500, GAUSSIAN_OVERLAP: 0.1, MIN_RADIUS: 2}
+      LOSS_CONFIG:
+        LOSS_WEIGHTS:
+          cls_weight: 1.0
+          loc_weight: 2.0
+          code_weights: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      POST_PROCESSING:
+        SCORE_THRESH: 0.0001
+        POST_CENTER_LIMIT_RANGE: [-75.2, -75.2, -2, 75.2, 75.2, 4]
+        MAX_OBJ_PER_SAMPLE: 500
+        NMS_CONFIG: {NMS_TYPE: nms_gpu, NMS_THRESH: 0.5, NMS_PRE_MAXSIZE: 4096, NMS_POST_MAXSIZE: 500}
+    POST_PROCESSING:
+      RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+      SCORE_THRESH: 0.0001
+      OUTPUT_RAW_SCORE: false
+      EVAL_METRIC: kitti
+      NMS_CONFIG: {MULTI_CLASSES_NMS: false, NMS_TYPE: nms_gpu, NMS_THRESH: 0.5, NMS_PRE_MAXSIZE: 4096, NMS_POST_MAXSIZE: 500}
+  EPOCH_FOLLOWS: source
+  UPDATE_PSEUDO_LABEL: [0]
+  UPDATE_PSEUDO_LABEL_INTERVAL: 2
+  FROZEN_TEACHER_SINGLE_PASS: true
+  INIT_PS: None
+  SRC: {USE_DATA: true, USE_GRAD: true, LOSS_WEIGHT: 1.0, BACKWARD_TOGETHER: true}
+  TAR: {USE_DATA: true, LOSS_WEIGHT: 1.0, BACKWARD_TOGETHER: true}
+  PROG_AUG:
+    ENABLED: true
+    UPDATE_AUG: [5, 10, 15]
+    SCALE: 1.1
+  MEMORY_ENSEMBLE:
+    ENABLED: true
+    NAME: nms_ensemble
+    IOU_THRESH: 0.1
+    NMS_CONFIG: {NMS_TYPE: nms_gpu, MULTI_CLASSES_NMS: false, NMS_PRE_MAXSIZE: 512, NMS_POST_MAXSIZE: 100, NMS_THRESH: 0.1}
+    MEMORY_VOTING: {ENABLED: true, IGNORE_THRESH: 2, RM_THRESH: 3}
+

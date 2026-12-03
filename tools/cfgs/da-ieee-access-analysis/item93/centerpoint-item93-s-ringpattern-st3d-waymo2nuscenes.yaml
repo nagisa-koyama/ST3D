@@ -1,0 +1,13 @@
+# Item 93 (experiments_md 20261003_05 §5 item 93; paper session's request 2026-12-03, this session's user approved all seven
+# pairs; design fixed 2026-12-03 13:09 JST before any row), ANALYSIS: the per-factor remedies stacked.
+# STAGE 3 STUDENT (W->N): A3's recipe (29334; scan-pattern thinning, 7 epochs) with every BN replaced by per-element LayerNorm in the student and the teacher.
+# Stage 3b as is; stage 3a is the same command plus --set SELF_TRAIN.TAR.LOSS_WEIGHT 0.0 (item 46's E twin).
+# Init and teacher: the pair's stage 1+2 LN teacher (--pretrained_model and --pretrained_model_teacher), 1 GPU x 6, seed 666.
+# CUTS PENDING: SCORE_THRESH (rule B on the LN teacher's labelled SOURCE val) and NEG_THRESH (rule A on its target TRAIN
+# pseudo-labels) are inherited from the reference row until the cut pass for the LN teacher replaces this line and them.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-ringpattern-st3d-waymo2nuscenes.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}
+SELF_TRAIN:
+    MODEL_TEACHER:
+        NORM_SWAP: {TYPE: layer}

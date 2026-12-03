@@ -1,0 +1,6 @@
+# Item 93 (experiments_md 20261003_05 §5 item 93; paper session's request 2026-12-03, this session's user approved all seven
+# pairs; design fixed 2026-12-03 13:09 JST before any row), ANALYSIS: the per-factor remedies stacked.
+# EVALUATION TWIN of T_acc on Waymo val (N->W): the Waymo-target copy of 27468's recipe (as 27590 scored 27468) + LayerNorm. Never trained.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-legaldepth-nuscenes2waymo.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}
