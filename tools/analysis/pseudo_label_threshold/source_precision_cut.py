@@ -62,11 +62,18 @@ def points_in_boxes(pts, boxes):
     return out
 
 
+def lyft_keyframe_points(path):
+    """The keyframe cloud as LyftDataset.get_lidar_with_sweeps reads it: float32 records of 5, a trailing partial record
+    dropped (some Lyft files end mid-record; item 93's first L->N rule-B job 38233 died on one)."""
+    pts = np.fromfile(str(path), dtype=np.float32)
+    return pts[: pts.shape[0] - pts.shape[0] % 5].reshape(-1, 5)
+
+
 def gt_of(info, dataset, lyft_root=LYFT_ROOT):
     """(frame key, names, boxes, points per box) in the source's own vocabulary."""
     if dataset == 'lyft':
         names, boxes = np.asarray(info['gt_names']), np.asarray(info['gt_boxes']).reshape(-1, 7)
-        pts = np.fromfile(str(Path(lyft_root) / info['lidar_path']), dtype=np.float32).reshape(-1, 5)
+        pts = lyft_keyframe_points(Path(lyft_root) / info['lidar_path'])
         return frame_id(info), names, boxes, points_in_boxes(pts, boxes)
     if dataset == 'waymo':
         a = info['annos']

@@ -37,6 +37,27 @@ def test_lyft_gt_counts_points_on_the_keyframe_cloud(tmp_path):
     assert npts.tolist() == [2, 0]                   # the pedestrian has no point: rule B drops it
 
 
+def test_lyft_cloud_with_a_partial_record_reads_as_the_loader_reads_it(tmp_path):
+    """A Lyft file whose float count is not a multiple of 5 (job 38233 died on one with reshape(-1, 5)): the trailing
+    partial record is dropped, exactly as LyftDataset.get_lidar_with_sweeps does, and the boxes are still counted."""
+    import types
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import _init_path  # noqa: F401
+    from pcdet.datasets.lyft.lyft_dataset import LyftDataset
+    (tmp_path / 'lidar').mkdir()
+    cloud = np.zeros((4, 5), np.float32)
+    cloud[:, :3] = [[1.0, 1.0, 0.0], [1.2, 0.9, 0.1], [30.0, 0.0, 0.0], [0.8, 1.1, -0.2]]
+    np.concatenate([cloud.ravel(), np.float32([7.0, 8.0, 9.0])]).tofile(tmp_path / 'lidar' / 'host-a_lidar1_8.bin')
+    info = {'lidar_path': 'lidar/host-a_lidar1_8.bin', 'gt_names': ['car'],
+            'gt_boxes': np.array([[1.0, 1.0, 0.0, 4.0, 2.0, 1.5, 0.0]])}
+    _, _, _, npts = spc.gt_of(info, 'lyft', str(tmp_path))
+    assert npts.tolist() == [3]
+    fake = types.SimpleNamespace(infos=[info], root_path=tmp_path, _sweep_compensator=None)
+    loader = LyftDataset.get_lidar_with_sweeps(fake, 0, max_sweeps=1)
+    ours = spc.lyft_keyframe_points(tmp_path / info['lidar_path'])
+    assert np.array_equal(loader[:, :4], ours[:, :4]) and loader.shape[0] == 4
+
+
 def test_source_from_flat_config_is_the_teacher_input_on_val(tmp_path):
     """The Lyft student splits its source in two blocks (SHIFT_COOR 1.87 / 2.04); the flat config must carry the
     teacher's single training block (37557's config) on Lyft val, with the student's LN teacher model."""
