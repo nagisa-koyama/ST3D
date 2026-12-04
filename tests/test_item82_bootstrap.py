@@ -194,3 +194,12 @@ def test_seeds_mean_extends_the_two_seed_cell(tmp_path):
     d = sum(arr[('Oi', s)] - arr[('IM', s)] for s in (666, 667, 668)) / 3
     assert three['mean_frame'] == pytest.approx(tuple(np.percentile(d, [2.5, 97.5])))
     assert 'mean' not in m.seeds_mean(tmp_path, 'KITTI', 'Oi', 'IM', (666, 667, 669))
+
+
+def test_pandargt_r7r_cells_need_its_rows():
+    """Item 96 (item 88's PandarGT split): the count part O - R7r and the selectivity R7r - R7 are cells on PandarGT, so
+    `rows` scores R7r there (needed() lists a row only if some cell names its target)."""
+    cells = {lab: tg for _, lab, tg, _, _ in m.CELLS}
+    assert 'PandarGT' in cells['range twin O - R7r'] and 'PandarGT' in cells['range selectivity R7r - R7']
+    E = {(t, k, s): {} for t in ('PandarGT',) for k in ('O', 'R7', 'R7r', 'R6') for s in (666, 667)}
+    assert ('PandarGT', 'R7r', 666) in m.needed(E) and ('PandarGT', 'R7r', 667) in m.needed(E)

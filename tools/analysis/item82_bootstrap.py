@@ -61,8 +61,8 @@ ADA = ['KITTI', 'Waymo', 'Pandar64', 'Lyft-40']
 CELLS = [
     ('middle', 'pitch O - R5', ALL6, 'O', 'R5'),
     ('middle', 'range O - R7', ALL6, 'O', 'R7'),
-    ('middle', 'range twin O - R7r', ['Waymo', 'Pandar64', 'Lyft-64'], 'O', 'R7r'),
-    ('middle', 'range selectivity R7r - R7', ['Waymo', 'Pandar64', 'Lyft-64'], 'R7r', 'R7'),
+    ('middle', 'range twin O - R7r', ['Waymo', 'Pandar64', 'Lyft-64', 'PandarGT'], 'O', 'R7r'),   # PandarGT: item 88 (T05 item 96)
+    ('middle', 'range selectivity R7r - R7', ['Waymo', 'Pandar64', 'Lyft-64', 'PandarGT'], 'R7r', 'R7'),
     ('middle', 'background O - R9', ALL6, 'O', 'R9'),
     ('middle', 'intensity Oi - IM', ['KITTI', 'Waymo', 'Pandar64', 'PandarGT'], 'Oi', 'IM'),
     ('lattice/density', 'density O - C1', ALL6, 'O', 'C1'),
