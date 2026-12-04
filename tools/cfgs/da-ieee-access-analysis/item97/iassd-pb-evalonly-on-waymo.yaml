@@ -8,7 +8,8 @@
 #  - DATA_CONFIG_TAR's budget is rule PB's eval value: the smallest multiple of 4,096 >= the 99th percentile of the in-range
 #    point count entering the budget step on 1,000 strided frames of the TARGET's TRAIN split (here Waymo TRAIN), in
 #    evaluation mode (analysis/iassd_pb_budget_census.py --block DATA_CONFIG_TAR --split train). Val never sets a value.
-#    BUDGET PENDING: the value below is a placeholder until the census job writes the rule's value here.
+#    Census job 38335 (2026-12-04): P99 179,760.6 on 1,000 strided Waymo TRAIN frames -> 180,224 (val, described only:
+#    P99 179,300.1; 0.5% of val frames subsampled at 180,224). /home/koyama/data/item97/census_twin_DATA_CONFIG_TAR_*.json
 # Evaluate on ONE GPU (a 2-GPU Waymo eval dies on the NCCL timeout). Label-free: point counts of unlabelled TRAIN clouds.
 DATA_CONFIG:
     _BASE_CONFIG_: cfgs/da-ieee-access/da_waymo_dataset.yaml
