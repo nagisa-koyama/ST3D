@@ -70,3 +70,20 @@ def test_procedure_check():
     out = m.read(_log(vals, check=21.40))                 # 0.37 below 21.77
     assert out['check']['ok'] is False and out['problems'] == ['procedure check FAILED: 21.40 against 21.77 +- 0.30']
     assert 'NOTHING OF ITEM 97 IS READ' in m.report(out)
+
+
+def test_a_later_job_fills_only_missing_scorings():
+    vals = [((62.0, 48.0), (1, 1))] * 5
+    L = _log(vals)
+    cut = L.index('[2026-12-04 21:00:01,000  test.py 302  INFO]  eval_tag         i97_W_C1_s667_30880_r1')
+    first = L[:cut - 1]                                   # first job stopped before C1 s667
+    later = _block('late0001', 'i97_W_C1_s667_30880_r1', (50.0, 40.0), (1, 1)) + \
+        _block('late0002', 'i97_W_C1_s667_30880_r2', (52.0, 42.0), (1, 1)) + \
+        _block('late0003', 'i97_W_O_s666_30417_r1', (10.0, 10.0), (1, 1))     # a duplicate tag must not replace job 1's
+    stub = ['wandb: Run data is saved locally in /x/run-20261204_230000-dead0001',
+            '[2026-12-04 23:00:01,000  test.py 302  INFO]  eval_tag         i97_W_C1_s667_30880_r1', 'killed']
+    out = m.read(first + stub + ['=== next job ==='] + later)   # job 1 logged the tag, then hit its time limit
+    assert out['problems'] == []
+    assert out['rows']['C1_s667']['scorings'][0][2] == 'late0001'
+    assert abs(out['rows']['C1_s667']['car'][0] - 51.0) < 1e-9
+    assert abs(out['rows']['O_s666']['car'][0] - 62.0) < 1e-9

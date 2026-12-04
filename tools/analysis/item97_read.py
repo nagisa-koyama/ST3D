@@ -1,7 +1,10 @@
 """Item 97, step 1 (experiments_md 20261003_05 §5 item 97; design fixed before any number): IA-SSD's W->N rows of rule PB
 scored on Waymo val, read as Waymo factor-swap terms. Reads the evaluation job's error log only (host python is enough).
 
-    python3 analysis/item97_read.py JOB [OUT_DIR]
+    python3 analysis/item97_read.py JOB[,JOB...] [OUT_DIR]
+
+Several jobs (comma-separated) are read in the order given; a tag found in an earlier job's log is never replaced by a later
+one (a later job only fills scorings the earlier ones lack, e.g. after a time limit).
 
 - Per scoring (eval tag i97_W_<row>_s<seed>_<job>_r<1|2>): Car BEV / 3D AP_R40 at IoU 0.7 and Pedestrian BEV / 3D at IoU
   0.5, Waymo val, KITTI metric, all objects (the three columns are equal; the first is taken). A row's value is the mean of
@@ -49,6 +52,8 @@ def blocks(lines):
             if s.endswith(hdr) and key not in res[tag]:
                 res[tag][key] = (float(lines[i + 2].split(':')[-1].split(',')[0]),
                                  float(lines[i + 3].split(':')[-1].split(',')[0]))
+                if key == 'car':
+                    res[tag]['wandb'] = wid       # the run that produced the values (a timed-out run may have logged the tag)
     return res
 
 
@@ -145,10 +150,12 @@ def main(argv):
     if len(argv) < 2:
         print(__doc__)
         return 2
-    job = argv[1]
-    err = sorted((TOOLS / 'logs').glob('error_%s_*.txt' % job))
-    assert len(err) == 1, err
-    out = read(open(err[0], errors='replace').read().replace('\r', '\n').split('\n'))
+    lines = []
+    for job in argv[1].split(','):
+        err = sorted((TOOLS / 'logs').glob('error_%s_*.txt' % job))
+        assert len(err) == 1, err
+        lines += open(err[0], errors='replace').read().replace('\r', '\n').split('\n') + ['=== next job ===']
+    out = read(lines)
     text = report(out)
     print(text, end='')
     if len(argv) > 2:
