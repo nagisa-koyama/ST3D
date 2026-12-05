@@ -15,6 +15,7 @@ import pstats
 import random
 import sys
 import time
+import traceback
 
 import numpy as np
 
@@ -79,4 +80,5 @@ if __name__ == '__main__':
         except Exception as e:                            # one config's failure must not lose the others
             failed += 1
             print('\n==== %s [%s]: FAILED %r' % (a[j], a[j + 1], e))
+            traceback.print_exc(file=sys.stdout)
     sys.exit(1 if failed else 0)
