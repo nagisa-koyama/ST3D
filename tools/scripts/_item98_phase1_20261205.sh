@@ -58,7 +58,8 @@ case $M in
       Q=$(squeue -u koyama -h | wc -l)
       [ $((Q + 3)) -le 18 ] || { echo "only $((18 - Q)) submissions left under 18, need 3" >&2; exit 2; }
       G=$(squeue -u koyama -h -o "%b %l" | awk '$1 ~ /gpu/ { n = split($2, t, ":"); if ($2 ~ /-/ || (n == 3 && t[1] + 0 >= 12)) c++ } END { print c + 0 }')
-      [ $((G + 1)) -le 12 ] || { echo "$G long GPU jobs in the queue; one more exceeds 12" >&2; exit 2; }
+      # LONG_CAP: 12 by the standing rule; 13 allowed by this session's user for item 93 and this phase (2026-12-05)
+      [ $((G + 1)) -le ${LONG_CAP:-12} ] || { echo "$G long GPU jobs in the queue; one more exceeds ${LONG_CAP:-12}" >&2; exit 2; }
     fi
     O=$(run "Item 98 phase 1 (c) (T05 §5 item 98; this session's user approved), ANALYSIS: the x4 IA-SSD Waymo oracle (rule PB 180,224, NPOINT_LIST x4), 2 GPUs x 3 sync BN, seed 666, 7 epochs; in-run eval nuScenes val (W->N control); gate = Waymo val after training against 60.92 / 46.77" \
         --partition=a6000_ada,a6000 --gres=gpu:2 --cpus-per-task=20 --mem=150G --time=${TIME_LIMIT:-1-00:00:00} --exclude=node03 \

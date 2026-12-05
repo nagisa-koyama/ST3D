@@ -47,7 +47,8 @@ singularity exec /home/koyama/code/singularity/st3d_cuda12_ubuntu2404.sif python
 Q=$(squeue -u koyama -h | wc -l)
 [ $((Q + 2)) -le 18 ] || { echo "only $((18 - Q)) submissions left under 18, need 2" >&2; exit 2; }
 G=$(squeue -u koyama -h -o "%b %l" | awk '$1 ~ /gpu/ { n = split($2, t, ":"); if ($2 ~ /-/ || (n == 3 && t[1] + 0 >= 12)) c++ } END { print c + 0 }')
-[ $((G + 2)) -le 12 ] || { echo "$G long GPU jobs in the queue; two more exceed 12" >&2; exit 2; }
+# LONG_CAP: 12 by the standing rule; 13 allowed by this session's user for item 93 and item 98 phase 1 (2026-12-05, T05 item 98)
+[ $((G + 2)) -le ${LONG_CAP:-12} ] || { echo "$G long GPU jobs in the queue; two more exceed ${LONG_CAP:-12}" >&2; exit 2; }
 jid() { sed -n 's/^submitted job \([0-9]*\):.*/\1/p'; }
 mapfile -t CB < <(cmd 3b); mapfile -t CA < <(cmd 3a)
 B=$(WANDB_NOTES="$NOTE; 3b (pseudo-label loss on)" "${CB[@]}" < /dev/null | tee /dev/stderr | jid)
