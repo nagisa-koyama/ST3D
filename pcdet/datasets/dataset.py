@@ -748,9 +748,27 @@ class DatasetTemplate(torch_data.Dataset):
         # spacing-matched selection (RING_PATTERN; experiments_md 20261005_01 §15.9).
         if self.beam_distill_cfg.get('STUDENT_ONLY', False):
             return _stream(student_points)
+        # TEACHER_BEAM_RATIO / TEACHER_BIN_RATIO (opt-in; absent = the teacher runs the UNTOUCHED cloud, as before): a
+        # LATER stage of the paper's progressive curriculum (Algorithm 1). There the teacher D_{j-1} is the previous
+        # stage's student, so it sees the previous stage's cloud: Waymo -> nuScenes stage 2 has the teacher on 64 -> 32
+        # rows (2, 1) and the student on 64 -> 16* (4, 2). Both masks come from the same ring labels and azimuths of the
+        # same augmented frame; the student must be a coarser decimation of the teacher's cloud (experiments_md
+        # 20261003_05 §5 item 102).
+        t_beam = self.beam_distill_cfg.get('TEACHER_BEAM_RATIO', None)
+        t_bin = self.beam_distill_cfg.get('TEACHER_BIN_RATIO', None)
+        if t_beam is None and t_bin is None:
+            teacher_points = data_dict['points']
+        else:
+            t_beam, t_bin = t_beam or 1, t_bin or 1
+            assert beam_ratio % t_beam == 0 and bin_ratio % t_bin == 0 and (beam_ratio, bin_ratio) != (t_beam, t_bin), \
+                'TEACHER_BEAM_RATIO / TEACHER_BIN_RATIO (%d, %d) must divide the student\'s BEAM_RATIO / BIN_RATIO ' \
+                '(%d, %d) and differ from them: the student is the next, coarser stage of the teacher\'s cloud' % (
+                    t_beam, t_bin, beam_ratio, bin_ratio)
+            teacher_points = points[beam_downsample_utils.generate_mask(
+                phi, ring, self.beam_distill_cfg.NUM_BEAMS, beam_ratio=t_beam, bin_ratio=t_bin)]
         # Student first, so that if the pair is ever logged the order matches the loss's argument
-        # order. The teacher runs the UNTOUCHED cloud - it is the high-beam model.
-        return _stream(student_points), _stream(data_dict['points'])
+        # order. The teacher is the higher-beam stream.
+        return _stream(student_points), _stream(teacher_points)
 
     def _split_for_dts(self, data_dict):
         """(student, teacher) views of ONE augmented target frame for DTS (DTS_VIEWS; item 51 row D).

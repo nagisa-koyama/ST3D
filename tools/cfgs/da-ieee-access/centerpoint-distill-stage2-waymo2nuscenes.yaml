@@ -1,0 +1,26 @@
+# LiDAR Distillation (Wei et al., ECCV 2022) on Waymo -> nuScenes, STAGE 2 of the paper's progressive curriculum
+# (experiments_md 20261003_05 §5 item 102; user 2026-12-05 「2段目を論文通り流しましょう」). Stage 1 is job 27811
+# (centerpoint-distill-waymo2nuscenes, 64 -> 32 TOP rows, W&B 2ouy09uv, 28.18 / 12.16).
+#
+# Why a second stage: the paper's Eq. 2 sets the target's equivalent beam count from the vertical field of view,
+# B'_t = floor((20 / 40) x 32) = 16 (Waymo [-17.6, 2.4] deg, nuScenes [-30, 10] deg, its Table 2), so Algorithm 1 runs
+# n = floor(log2(64 / 16)) = 2 stages and halves the points per beam at the last one: 16* (Appendix A, Table 7).
+#
+#   - Student: TOP rows 64 -> 16 (BEAM_RATIO 4) and every other return within a kept row by azimuth (BIN_RATIO 2) = 16*.
+#   - Teacher: stage 1's model (27811 epoch 7), on stage 1's student cloud: TOP rows 64 -> 32, full azimuth
+#     (TEACHER_BEAM_RATIO 2, TEACHER_BIN_RATIO 1). Side lidars are in neither stream (no ring label), as in stage 1.
+#   - Student initialised from the same checkpoint (--pretrained_model), as the release's GETTING_STARTED commands do
+#     (--pretrained_model and the teacher both = the previous stage's model). Last epoch of stage 1, not a "best" one:
+#     choosing it on nuScenes val would be selection on target labels.
+#   - Everything else is stage 1's: DISTILL weight 1.0, mode 'gt' (the release uses 'roi', which needs proposals a
+#     one-stage detector does not make), 7 epochs, global batch 6 on 1 GPU, seed 666, shared gt_boxes.
+#
+# Legal: source labels and a source-trained teacher; the target enters only through nuScenes' published beam count and
+# vertical field of view (Eq. 2).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-distill-waymo2nuscenes.yaml
+DATA_CONFIG:
+    BEAM_DISTILL:
+        BEAM_RATIO: 4
+        BIN_RATIO: 2
+        TEACHER_BEAM_RATIO: 2
+        TEACHER_BIN_RATIO: 1
