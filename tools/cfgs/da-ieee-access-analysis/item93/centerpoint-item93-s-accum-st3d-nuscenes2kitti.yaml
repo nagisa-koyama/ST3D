@@ -3,11 +3,13 @@
 # STAGE 3 STUDENT (N->K): 27566's pseudo-labelling recipe (accumulation Boston 15 / Singapore 10, 20 epochs) with every BN replaced by per-element LayerNorm in the student and the teacher.
 # Stage 3b as is; stage 3a is the same command plus --set SELF_TRAIN.TAR.LOSS_WEIGHT 0.0 (item 46's E twin).
 # Init and teacher: the pair's stage 1+2 LN teacher (--pretrained_model and --pretrained_model_teacher), 1 GPU x 6, seed 666.
-# CUTS PENDING: SCORE_THRESH (rule B on the LN teacher's labelled SOURCE val) and NEG_THRESH (rule A on its target TRAIN
-# pseudo-labels) are inherited from the reference row until the cut pass for the LN teacher replaces this line and them.
+# Cuts (final, 2026-12-05): rule B on T_acc's labelled SOURCE val (nuScenes val through its accumulation) and rule A on its
+# KITTI TRAIN pseudo-labels, both from the GPU passes 38248 and the CPU job 38249 (T_acc = 38154, epoch 20).
 _BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-legaldepth-st3d-nuscenes2kitti.yaml
 MODEL:
     NORM_SWAP: {TYPE: layer}
 SELF_TRAIN:
+    SCORE_THRESH: [0.2, 0.37, 0.41]   # rule B for T_acc 38154 epoch 20 (job 38249: nuScenes val, 6,019 frames); none raised by rule A step 6
+    NEG_THRESH: [0.173, 0.193, 0.194]   # job 38249: rule A on T_acc's KITTI TRAIN pseudo-labels (floor 0.0001; plateau modes 0.107 / 0.107 / 0.133)
     MODEL_TEACHER:
         NORM_SWAP: {TYPE: layer}

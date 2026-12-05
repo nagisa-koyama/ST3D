@@ -5,8 +5,9 @@
 # per-element LayerNorm in the student and the teacher; 20 epochs.
 # Stage 3b as is; stage 3a is the same command plus --set SELF_TRAIN.TAR.LOSS_WEIGHT 0.0 (item 46's E twin).
 # Init and teacher: T_acc (centerpoint-item93-t-accum-nuscenes2kitti, as 27471 taught 27704), 1 GPU x 6, seed 666.
-# CUTS PENDING: SCORE_THRESH (rule B on T_acc's labelled SOURCE val, shared with N->K) and NEG_THRESH (rule A on T_acc's
-# Waymo TRAIN pseudo-labels, SAMPLED_INTERVAL 10) are 27704's until the cut pass for T_acc replaces this line and them.
+# Cuts (final, 2026-12-05): rule B on T_acc's labelled SOURCE val (shared with N->K) and rule A on its Waymo TRAIN
+# pseudo-labels (SAMPLED_INTERVAL 10), both from the GPU passes 38248 and the CPU job 38249 (T_acc = 38154, epoch 20);
+# 27704 used [0.18, 0.32, 0.38] / [0.180, 0.207, 0.153] from teacher 27471.
 _BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-legaldepth-nuscenes2waymo.yaml
 
 MODEL:
@@ -17,8 +18,8 @@ DATA_CONFIG_TAR:
     SAMPLED_INTERVAL: {'train': 10, 'test': 5}
 
 SELF_TRAIN:
-  SCORE_THRESH: [0.18, 0.32, 0.38]   # rule B for teacher 27471 (job 27608, labelled SOURCE val: 0.17 / 0.32 / 0.38), Car raised to its NEG_THRESH by rule A step 6
-  NEG_THRESH: [0.180, 0.207, 0.153]   # job 27699: rule A on teacher 27471's Waymo TRAIN pseudo-labels (SAMPLED_INTERVAL 10, floor 0.0001; plateau modes 0.107 / 0.107 / 0.085)
+  SCORE_THRESH: [0.212, 0.37, 0.41]   # rule B for T_acc 38154 epoch 20 (job 38249: 0.20 / 0.37 / 0.41), Car raised to its NEG_THRESH by rule A step 6
+  NEG_THRESH: [0.212, 0.246, 0.18]   # job 38249: rule A on T_acc's Waymo TRAIN pseudo-labels (SAMPLED_INTERVAL 10, floor 0.0001; plateau modes 0.107 / 0.133 / 0.107)
   MODEL_TEACHER:
     VFE: {NAME: MeanVFE}
     NORM_SWAP: {TYPE: layer}
