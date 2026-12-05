@@ -9,6 +9,7 @@ from tqdm import tqdm
 from ...ops.roiaware_pool3d import roiaware_pool3d_utils
 from ...utils import common_utils, box_utils, level_utils, self_training_utils, conf_calib_utils
 from ..dataset import DatasetTemplate
+from .. import loader_fast
 
 
 def distinct_real_sweeps(sweeps, anchor_lidar_path):
@@ -272,9 +273,12 @@ class NuScenesDataset(DatasetTemplate):
         in the cloud. OSENS-2 arm B (experiments_md 20261025_03): the oracle, trained with the removal, scored without."""
         return (not self.training) and bool(self.dataset_cfg.get('EVAL_KEEP_EGO_POINTS', False))
 
-    def get_sweep(self, sweep_info):
-        lidar_path = self.root_path / sweep_info['lidar_path']
-        points_sweep = np.fromfile(str(lidar_path), dtype=np.float32, count=-1).reshape([-1, 5])[:, :4]
+    def get_sweep(self, sweep_info, raw=None):
+        """`raw`: the sweep file's float32 contents when the caller has read it already (loader_fast.read_bins)."""
+        if raw is None:
+            lidar_path = self.root_path / sweep_info['lidar_path']
+            raw = np.fromfile(str(lidar_path), dtype=np.float32, count=-1)
+        points_sweep = raw.reshape([-1, 5])[:, :4]
         if not self._eval_keep_ego_points():
             points_sweep = self.remove_ego_points(points_sweep)
         points_sweep = points_sweep.T
@@ -433,8 +437,13 @@ class NuScenesDataset(DatasetTemplate):
         # behaviour is unchanged so that earlier rows reproduce.
         if (selection and selection.get('MODE', 'consecutive') == 'displacement') or self.dataset_cfg.get('DEDUP_SWEEPS', False):
             sweeps = distinct_real_sweeps(sweeps, info['lidar_path'])
-        for j, k in enumerate(select_sweep_indices(sweeps, max_sweeps, selection)):
-            points_sweep, times_sweep = self.get_sweep(sweeps[k])
+        ks = select_sweep_indices(sweeps, max_sweeps, selection)
+        # The selected sweep files read concurrently, then used in the same order (experiments_md 20261205_02 §5a: a cold
+        # NFS read is ~0.1 s per file, 10-22 files per accumulated sample). ST3D_LOADER_FAST=0 reads them one by one.
+        raws = loader_fast.read_bins([self.root_path / sweeps[k]['lidar_path'] for k in ks]) \
+            if loader_fast.enabled() else [None] * len(ks)
+        for j, k in enumerate(ks):
+            points_sweep, times_sweep = self.get_sweep(sweeps[k], raw=raws[j])
             if self._sweep_compensator is not None:
                 # get_sweep has ego-transformed these into the anchor frame; this additionally
                 # moves each tracked object's points onto that object's box in the anchor frame.
