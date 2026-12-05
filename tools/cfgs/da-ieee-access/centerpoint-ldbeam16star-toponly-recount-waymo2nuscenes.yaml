@@ -1,0 +1,22 @@
+# LD-data at the PUBLISHED W->N density: LiDAR Distillation's pseudo-low-beam data step alone at 16* (experiments_md
+# 20261003_05 §5 item 103; user 2026-12-05 「枠が空いてから投入」 to the 16* data-only row).
+#
+# 27937 (centerpoint-ldbeam-toponly-recount-waymo2nuscenes) is LD's data step at the paper's FIRST stage, 32 TOP rows at
+# full azimuth, far denser than nuScenes. The paper's Waymo -> nuScenes setting is 16* (Eq. 2: equivalent beams
+# floor(20 / 40 x 32) = 16; Algorithm 1: two stages, points per beam halved at the last). This config is 27937's with the
+# student cloud at 16*: TOP rows every 4th declared beam (BEAM_RATIO 4) and every other return within a kept row by
+# azimuth (BIN_RATIO 2), the student stream of stage 2 (38433, centerpoint-distill-stage2-waymo2nuscenes). Everything else
+# is 27937's: STUDENT_ONLY (no teacher, no DISTILL loss), side lidars excluded, positive boxes holding no point of the
+# student cloud dropped (drop_empty_gt_boxes MIN_POINTS 1, the recount of 27807), 7 epochs, 2 GPUs x 3, per-GPU BN.
+#
+# Against the lattice row 27807 / 27840 the one variable is which TOP rows are kept at about the same density: every 4th
+# row index with half the returns (LD) against the rows nearest nuScenes' 1.33 deg lattice with its azimuth step (ours).
+# Readings are fixed in item 103 before launch.
+#
+# Legal: source labels / calibration only; the target enters through nuScenes' published beam count and vertical field
+# of view (LD's Eq. 2).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-ldbeam-toponly-recount-waymo2nuscenes.yaml
+DATA_CONFIG:
+    BEAM_DISTILL:
+        BEAM_RATIO: 4
+        BIN_RATIO: 2
