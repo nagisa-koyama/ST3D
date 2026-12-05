@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# experiments_md 20261003_05 §5 item 93: submit one pair's stage 3 rows at seed 666, 1 GPU x 6 (global batch 6, the launcher's
-# --batch_size), init and frozen teacher = the pair's stage 1+2 LN teacher:
+# experiments_md 20261003_05 §5 item 93: submit one pair's stage 3 rows at seed 666, 2 GPUs x 3 (global batch 6, the launcher's
+# --batch_size; this session's user 2026-12-05 「s/stepが速い方を」 after the pace diagnosis 38386 / 38387: 0.88 s per step against
+# 2.44 at 1 GPU x 6; LayerNorm has no batch statistics, so the layouts are the same experiment; no --sync_bn, which NORM_SWAP
+# refuses), init and frozen teacher = the pair's stage 1+2 LN teacher:
 #   3b  the student config as it stands (pseudo-label loss on)
 #   3a  the same command plus --set SELF_TRAIN.TAR.LOSS_WEIGHT 0.0 (item 46's E twin)
 #     n2k, n2w: T_acc epoch 20 (20 ep)   w2n: W->N teacher epoch 7 (7 ep)   p2n: P_s->N teacher epoch 115 (115 ep)
@@ -29,9 +31,9 @@ esac
 [ -n "$TJ" ] || { echo "the $N teacher is not submitted yet" >&2; exit 1; }
 CK=$(bash analysis/ckpt_of_job.sh $TJ $EP) || { echo "no epoch-$EP checkpoint of teacher $TJ" >&2; exit 1; }
 CK=${CK/\/home\/koyama\/data/\/storage}
-NOTE="Item 93 (T05 §5; this session's user approved), ANALYSIS (the stack was composed after target-label results on these pairs): stage 3 of $N, teacher $TJ epoch $EP (LN, frozen, one pass), cuts rule B / rule A; seed 666, 1 GPU x 6, $EP ep, as $REF otherwise"
+NOTE="Item 93 (T05 §5; this session's user approved), ANALYSIS (the stack was composed after target-label results on these pairs): stage 3 of $N, teacher $TJ epoch $EP (LN, frozen, one pass), cuts rule B / rule A; seed 666, 2 GPUs x 3, $EP ep, as $REF otherwise"
 cmd() {  # 3a|3b
-  local c=(scripts/submit.sh --partition=a6000_ada,a6000 --gres=gpu:1 --cpus-per-task=10 --mem=150G --time=$T --exclude=node03
+  local c=(scripts/submit.sh --partition=a6000_ada,a6000 --gres=gpu:2 --cpus-per-task=20 --mem=150G --time=$T --exclude=node03
            --job-name=i93${N}$1 scripts/run_sourceonly_2gpu.sh $CFG 20261203_item93 i93_${N}_$1_s666
            --pretrained_model $CK --pretrained_model_teacher $CK --seed 666)
   [ $1 = 3a ] && c+=(--set SELF_TRAIN.TAR.LOSS_WEIGHT 0.0)
