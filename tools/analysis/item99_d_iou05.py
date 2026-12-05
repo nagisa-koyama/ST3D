@@ -99,6 +99,13 @@ def main():
         return sum(v) / len(v)
 
     for label, col, runs, ctrls, rec in IASSD:
+        if '--absolute' in sys.argv:
+            # The arms themselves (the manuscript session's request, 2026-12-05 22:10: tab:iassd printing control and run
+            # APs): BEV / 3D at IoU 0.7 and 0.5, each arm the mean of its two scorings, per seed.
+            for name, arms in (('run', runs), ('control', ctrls)):
+                out.append('  %s / %s: %s' % (label, name, ' ; '.join(
+                    'seed %d: %s' % (s + 1, ' '.join('%s %.2f' % (x, arm(p, col, x)) for x in KEYS))
+                    for s, p in enumerate(arms))))
         d = {x: [arm(r, col, x) - arm(c, col, x) for r, c in zip(runs, ctrls)] for x in KEYS}
         for got, want in zip(d['bev_0.7'], rec):
             if abs(got - want) > 0.011:
