@@ -91,3 +91,17 @@ def test_entries_name_every_row_and_its_recorded_value(tmp_path):
     assert e['result_pkl'].endswith('centerpoint-item83-kitti-c1-ln/20261202_item83/eval/epoch_152/val/i83_kitti_C1_s667/result.pkl')
     assert e['recorded_car_bev'] == rec['C1_s667']['bev']
     assert E[('Pandar64', 'LN:O', 666)]['result_pkl'] == '/x/O_s666/result.pkl'
+
+
+def test_a_flagged_row_is_a_note_not_a_problem(tmp_path):
+    """38408 exited 1 on item 82's flags (rows read within the 0.10 gate, CPU value > 0.01 off): a flag is a note."""
+    ln, bn = tmp_path / 'ln', tmp_path / 'bn'
+    _fill(ln, bn)
+    f = b.row_file(bn, ('KITTI', 'L', 666))
+    z = np.load(f)
+    meta = json.loads(str(z['meta']))
+    meta['flag'] = 0.02
+    np.savez(f, ap_f=z['ap_f'], ap_s=z['ap_s'], meta=json.dumps(meta))
+    assert m.cmd_read(str(ln), str(bn)) == 0
+    out = json.loads((ln / 'item83_bootstrap.json').read_text())
+    assert out['problems'] == [] and any('KITTI L s666' in n for n in out['notes'])

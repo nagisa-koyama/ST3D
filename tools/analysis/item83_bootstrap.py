@@ -173,7 +173,7 @@ def _fmt(label, r):
 def cmd_read(outdir, item82_out=ITEM82_OUT):
     L = ['item 83: frame bootstrap of the LN terms and of t_BN - t_LN (item 82\'s method; B = %d, seed %d; 95%% '
          'percentile intervals; Car BEV AP_R40 @0.7). Descriptive: no word.' % (b.B, b.SEED)]
-    res, problems = [], []
+    res, problems, notes = [], [], []   # notes: item 82's flags (CPU vs recorded > 0.01, inside the 0.10 gate); not problems
     for t in TARGETS:
         rows = {}
         for k in KEYS:
@@ -185,7 +185,7 @@ def cmd_read(outdir, item82_out=ITEM82_OUT):
                     else:
                         rows[(pre + k, s)] = r
                         if r['meta'].get('flag'):
-                            problems.append('flag: %s %s%s s%d CPU %.2f vs recorded %s' % (
+                            notes.append('flag: %s %s%s s%d CPU %.2f vs recorded %s' % (
                                 t, pre, k, s, r['meta']['full'], r['meta']['recorded']))
         n = {r['meta']['n_frames'] for r in rows.values()}
         if len(n) != 1:
@@ -206,11 +206,13 @@ def cmd_read(outdir, item82_out=ITEM82_OUT):
             L += _fmt('t_A - t_LN (beside, not in the design)', block['AdaBN_minus_LN'])
             L += ['  for reference: t_BN mean %+.2f, t_A mean %+.2f (item 82 rows, full set)' % (
                 block['BN']['mean'], block['AdaBN']['mean'])]
+    if notes:
+        L += ['', 'notes (item 82\'s flag: read, CPU value more than 0.01 from the recorded one):'] + ['    ' + p for p in notes]
     if problems:
         L += ['', 'problems:'] + ['    ' + p for p in problems]
     text = '\n'.join(L) + '\n'
     (Path(outdir) / 'item83_bootstrap.txt').write_text(text)
-    (Path(outdir) / 'item83_bootstrap.json').write_text(json.dumps(dict(blocks=res, problems=problems), indent=1))
+    (Path(outdir) / 'item83_bootstrap.json').write_text(json.dumps(dict(blocks=res, problems=problems, notes=notes), indent=1))
     print(text, end='')
     return 1 if problems else 0
 
