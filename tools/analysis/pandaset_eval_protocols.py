@@ -135,7 +135,19 @@ def ignore_mask(frame, protocol):
     raise ValueError(protocol)
 
 
-def score(gt, dets, cone, protocol, official, cls='Car'):
+def ap_at_loose_iou(result, cls='Car'):
+    """BEV and 3D AP_R40 (moderate column) of the official evaluator's SECOND overlap setting, read from its printed
+    result (its ret dict holds only the first): Car "AP_R40@0.70, 0.50, 0.50" (BEV and 3D at IoU 0.5), Pedestrian
+    "AP_R40@0.50, 0.25, 0.25". IoU 0.5 audit, experiments_md T05 §5 item 99."""
+    hdr = {'Car': 'Car AP_R40@0.70, 0.50, 0.50:', 'Pedestrian': 'Pedestrian AP_R40@0.50, 0.25, 0.25:'}[cls]
+    lines = [l.strip() for l in result.split('\n')]
+    i = lines.index(hdr)
+    bev, td = lines[i + 2], lines[i + 3]
+    assert bev.startswith('bev') and td.startswith('3d'), (bev, td)
+    return float(bev.split(':')[1].split(',')[1]), float(td.split(':')[1].split(',')[1])
+
+
+def score(gt, dets, cone, protocol, official, cls='Car', loose=False):
     from pcdet.datasets.pandaset.pandaset_dataset import fov_mask
     g_annos, d_annos = [], []
     for f, d in zip(gt, dets):
@@ -161,7 +173,9 @@ def score(gt, dets, cone, protocol, official, cls='Car'):
     kitti_utils.transform_annotations_to_kitti_format(g_annos, map_name_to_kitti=MAP, info_with_fakelidar=False)
     for g in g_annos:
         g['occluded'] = np.where(g.pop('ignore'), 3, 0)  # beyond every difficulty level: ignored
-    _, ap = official.get_official_eval_result(g_annos, d_annos, [cls])  # Car at IoU 0.7, Pedestrian at 0.5
+    res, ap = official.get_official_eval_result(g_annos, d_annos, [cls])  # Car at IoU 0.7, Pedestrian at 0.5
+    if loose:   # --iou05: the second overlap setting (Car IoU 0.5), from the printed result
+        return ap_at_loose_iou(res, cls)
     return ap[f'{cls}_bev/moderate_R40'], ap[f'{cls}_3d/moderate_R40']
 
 
@@ -172,6 +186,8 @@ def main():
     ap.add_argument('--cls', default='Car', choices=['Car', 'Pedestrian'])
     ap.add_argument('--rows_json', default=None, help='score these rows INSTEAD of the built-in list: a JSON list of '
                     '[label, result.pkl path, target device (0 spin / 1 flash), cone (true/false)]')
+    ap.add_argument('--iou05', action='store_true', help='also score each row at the second overlap setting (Car BEV / 3D '
+                    'at IoU 0.5), printed beside the IoU 0.7 cells (IoU 0.5 audit, T05 item 99)')
     args = ap.parse_args(); protocols = args.protocols
     rows = ROWS
     if args.rows_json:
@@ -191,7 +207,11 @@ def main():
             print(f'{label:48s} (no predictions yet: {path})'); continue
         dets = pickle.load(open(path, 'rb'))
         cells = [score(gts[device], dets, cone, p, official, args.cls) for p in protocols]
-        print(f'{label:48s} ' + ' '.join(f'{b:7.2f} / {t:6.2f}' for b, t in cells), flush=True)
+        line = f'{label:48s} ' + ' '.join(f'{b:7.2f} / {t:6.2f}' for b, t in cells)
+        if args.iou05:
+            loose = [score(gts[device], dets, cone, p, official, args.cls, loose=True) for p in protocols]
+            line += '   IoU 0.5: ' + ' '.join(f'{b:7.2f} / {t:6.2f}' for b, t in loose)
+        print(line, flush=True)
 
 
 if __name__ == '__main__':
