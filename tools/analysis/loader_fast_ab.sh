@@ -12,7 +12,7 @@
 #
 #   sbatch ... --gres=gpu:2 --cpus-per-task=<2 x production CPUs> analysis/loader_fast_ab.sh <cfg> <minutes> [train args]
 #
-# Writes /home/koyama/data/speedup/ab/<jobid>/{off,on}.log and prints one RESULT line per variant plus RATIO.
+# Writes /home/koyama/data/speedup/ab/<jobid>_<config>/{off,on}.log (one job may run several configs in turn) and prints one RESULT line per variant plus RATIO.
 set -u
 CFG=${1:?cfg}
 MINUTES=${2:?minutes}
@@ -20,9 +20,9 @@ EXTRA=("${@:3}")
 WARMUP_S=${WARMUP_S:-300}
 REPO=/home/koyama/code/ST3D
 SIF=/home/koyama/code/singularity/st3d_cuda12_ubuntu2404.sif
-OUT=/home/koyama/data/speedup/ab/${SLURM_JOB_ID}
-mkdir -p "$OUT"
 NAME=$(basename "$CFG" .yaml | sed 's/^centerpoint-//')
+OUT=/home/koyama/data/speedup/ab/${SLURM_JOB_ID}_${NAME}
+mkdir -p "$OUT"
 
 if [ -d "/local_cache/${SLURM_JOB_ID}" ] && [ -w "/local_cache/${SLURM_JOB_ID}" ]; then
     SCRATCH=/local_cache/${SLURM_JOB_ID}
