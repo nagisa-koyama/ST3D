@@ -27,7 +27,7 @@ chain() {  # train_job out_dir tag ; the gate evals (afterany) and the reader (C
   local E R
   E=$(run "Item 98 phase 1 gate scorings (T05 §5 item 98), ANALYSIS, eval only: x4 IA-SSD Waymo oracle $1 at epoch 7 on Waymo val, twice ($3)" \
       --dependency=afterany:$1 --kill-on-invalid-dep=yes --partition=a6000_ada,a6000 --gres=gpu:1 --cpus-per-task=8 \
-      --mem=96G --time=02:00:00 --job-name=i98ev$3 --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
+      --mem=96G --time=03:00:00 --job-name=i98ev$3 --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
       --wrap="bash scripts/_item98_gate_evals_20261205.sh $1")
   R=$(run "CPU only, no W&B: item 98 gate reader of eval job $E (train job $1, $3)" \
       --dependency=afterany:$E --kill-on-invalid-dep=yes --partition=a100,a6000_ada --cpus-per-task=1 --mem=4G \
