@@ -174,6 +174,7 @@ def main():
         assert_plain_waymo(c.DATA_CONFIG)
     diff = sorted(set(c_lat.DATA_CONFIG) ^ set(c_full.DATA_CONFIG)) + sorted(
         k for k in set(c_lat.DATA_CONFIG) & set(c_full.DATA_CONFIG) if c_lat.DATA_CONFIG[k] != c_full.DATA_CONFIG[k])
+    diff = [k for k in diff if k != '_BASE_CONFIG_']   # bookkeeping: which file a block came from, not a setting
     assert diff == ['RING_PATTERN'], '27807 should differ from its parent only in RING_PATTERN: %s' % diff
     calib_path = c_lat.DATA_CONFIG.RING_PATTERN.TOP_CALIB
     ds_full = build(c_full, c_full.DATA_CONFIG, True, logger)
