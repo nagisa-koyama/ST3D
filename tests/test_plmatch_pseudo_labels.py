@@ -462,7 +462,10 @@ def test_only_the_plmatch_configs_carry_the_key_raw_text():
                   if KEY in p.read_text(encoding='utf-8', errors='ignore'))
     # item 61c's two analysis leaves (experiments_md 20261003_05 §5 item 61c) serve a label-free frozen file by this path
     item61c = ['da-ieee-access-analysis/item61/centerpoint-item61c-b-bn-moved-s%d.yaml' % s for s in (666, 667)]
-    assert hits == sorted(['da-ieee-access/' + p.name for p in ROWS] + item61c), hits
+    # item 106's MB / MB-FP analysis leaves on the A4 run (experiments_md 20261003_05 §5 item 106; tests/test_item106_prep.py);
+    # the seed-667 leaves join this list when they are written
+    item106 = ['da-ieee-access-analysis/item106/centerpoint-item106-%s-s%d.yaml' % (r, s) for r in ('mb', 'mbfp') for s in (666,)]
+    assert hits == sorted(['da-ieee-access/' + p.name for p in ROWS] + item61c + item106), hits
 
 
 def _self_training_configs():

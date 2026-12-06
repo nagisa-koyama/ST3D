@@ -1,0 +1,20 @@
+# ANALYSIS ROW "X (PL-GT)" of experiments_md 20261003_05 §5 item 106, seed 666 (Fig. 4's N->W residual path rebuilt on the
+# A4 run; design fixed 2026-12-07 00:33 JST before any number). NEVER A METHOD ROW: Waymo TRAIN ground truth is the
+# training target. Nothing here selects or feeds a method value (memory: uda_legality_rule.md, analysis exception).
+#
+# Row = M's config, M = 29511 (A4 stage 3, W&B emkcgj5y; teacher and init 29354 = dladrdz3 epoch 20), with ONE change: the
+# target's pseudo-labels are the Waymo TRAIN ground truth of the same 15,809 frames (SAMPLED_INTERVAL 10), written once and
+# frozen, served through PL-GT's path (DATA_CONFIG_TAR.ANALYSIS_TARGET_GT_AS_PSEUDO_LABELS), as 30904 was to 27704.
+# The file is built from THIS config's target dataset (`analysis/item106_prep.py build_gt 666`, i.e.
+# analysis/plgt_target_gt.build unchanged), so it is in 29511's loader frame: target SHIFT_COOR [0, 0, -0.044] (rule G),
+# where 30904's file had z 0. Filters as the Waymo oracle's training labels: 'unknown' dropped; Vehicle -> Car,
+# Pedestrian, Cyclist (Sign dropped); stored num_points_in_gt >= 1, kept by the loader; the range filter online. Score 1.0,
+# no ignore band. No teacher pass runs: the SELF_TRAIN cuts below are inherited and never applied.
+# The GT file depends only on the frames and the target block, so the seed-667 X config names the same file.
+#
+# Reading (T05 §5 item 106): U = X - MB-FP, Proc. = O_f - X; Car BEV AP_R40 IoU 0.7, Waymo val (interval 5), epoch 20,
+# two-seed means with each seed beside; item 99's two-seed rule against the 2-AP resolution.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-st3d-nuscenes2waymo.yaml
+
+DATA_CONFIG_TAR:
+    ANALYSIS_TARGET_GT_AS_PSEUDO_LABELS: /home/koyama/data/item106/plgt_a4_waymo_train_si10_shiftz-0.044.pkl

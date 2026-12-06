@@ -1,0 +1,22 @@
+# ANALYSIS ROW "MB-FP" of experiments_md 20261003_05 §5 item 106, seed 666 (Fig. 4's N->W residual path rebuilt on the A4
+# run; design fixed 2026-12-07 00:33 JST before any number). NEVER A METHOD ROW: Waymo TRAIN labels shape the training
+# targets. Nothing here selects or feeds a method value (memory: uda_legality_rule.md, analysis exception).
+#
+# Row = M's config, M = 29511 (A4 stage 3, W&B emkcgj5y; teacher and init 29354 = dladrdz3 epoch 20), with ONE change: its
+# frozen target labels, served through the PL-MATCH file path (DATA_CONFIG_TAR.ANALYSIS_TARGET_PL_MATCH_PSEUDO_LABELS), as
+# 30994 was to 27704 (item 23). Start: 29511's stored ps_label_e0.pkl (15,809 Waymo TRAIN frames, SAMPLED_INTERVAL 10).
+# Matching (self_training_utils.pl_match_entry through analysis/plmatch_labels.build, unchanged): per frame and class,
+# positives only, one-to-one, greedy by pseudo-label score, BEV IoU >= 0.5, against the Waymo TRAIN GT of the same frames
+# through PL-GT's filters, in 29511's loader frame (target SHIFT_COOR z -0.044; the item-106 PL-GT file).
+# MB-FP: MB (matched positives take their GT box, class and score kept; unmatched GT NOT added), plus every UNMATCHED
+# positive removed; the ignore band unchanged. A GT-replaced box keeps the GT's stored point count; every other box is
+# recounted on the loaded cloud, as on 29511's own path.
+# No teacher pass runs: the SELF_TRAIN cuts below are inherited and never applied again.
+# Files: `analysis/item106_prep.py build 666` (frozen once written); checks: `analysis/item106_prep.py check 666`.
+#
+# Reading (T05 §5 item 106): G = MB - M, F = MB-FP - MB, U = X - MB-FP; Car BEV AP_R40 IoU 0.7, Waymo val (interval 5),
+# epoch 20, two-seed means with each seed beside; item 99's two-seed rule against the 2-AP resolution.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-st3d-nuscenes2waymo.yaml
+
+DATA_CONFIG_TAR:
+    ANALYSIS_TARGET_PL_MATCH_PSEUDO_LABELS: /home/koyama/data/item106/s666/plmatch_mbfp_29511e0_waymo_train_si10.pkl
