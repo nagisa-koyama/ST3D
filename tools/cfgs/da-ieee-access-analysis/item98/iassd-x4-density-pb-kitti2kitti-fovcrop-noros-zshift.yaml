@@ -1,0 +1,48 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# KITTI DENSITY row C1 under the grid's one network. ANALYSIS row (KITTI TRAIN labels train it, KITTI val labels score it).
+# Submitted without asking again once the KITTI oracle 38484 passed its gate (this session's user, 2026-12-06 ~11:50 JST;
+# gate read 2026-12-07 04:07 JST: 79.58 / 69.63 against 75.33 / 65.59).
+# = item98/iassd-x4-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml (the x4 KITTI oracle O 38484) with exactly
+# CenterPoint's C1 change (C1 = R3, density per range bin: 31414, factorswap-s2/centerpoint-factorswap-s2-r3-density.yaml,
+# against its oracle 26843):
+#   - DATA_CONFIG.TRAIN_FACTOR_SWAP.RANGE_KEEP: keep a point with probability RATE[b] of its 1.5-m radius bin
+#     (frame-seeded, training only, on the raw scan before the FOV crop), RATE = nuScenes TRAIN / KITTI TRAIN points per
+#     frame per bin, capped at 1 (KITTI 119,608, nuScenes 24,719 points per frame in range, 360 deg; expected kept share
+#     0.207; /home/koyama/data/factorswap_s2/stats.json, analysis/factorswap_s2_stats.py, CPU job 31406), the values 31414
+#     logged. A rate per radius bin applies to the camera-FOV crop unchanged (a spinning sensor's density does not depend
+#     on azimuth); analysis/item98_kitti_calibration_check.py measures it.
+#   - the TRAINING block's budget: rule PB's value for this block, 4,096 (census CPU job 38536 on this file, 1,000 strided
+#     KITTI TRAIN frames in training mode: P99 3,960 points entering the step, median 3,534, max 4,435; 0.6 % of frames
+#     are subsampled). The median frame is padded with 1.16 copies per distinct point (p10 1.10, p90 1.26); the two D-FPS
+#     layers take every row, copies included, as on P. The eval block (KITTI val, cropped, 20,480) is the oracle's.
+# Rule PB item 5 (voxel fallback) is NOT applied. MODEL and OPTIMIZATION are the oracle's.
+# Scored as its oracle: the in-run evaluation on cropped KITTI val at epoch 152 and one re-scoring of epoch 152 with this
+# file, the cell = their mean, Car moderate BEV / 3D AP_R40 at IoU 0.7 (analysis/item98_kitti_row_read.py C1 <job> 38484).
+# CenterPoint's C1 31414 was scored in-run on unperturbed KITTI val the same way.
+# Legal as an analysis row: KITTI clouds and labels train it, as O; the density target is nuScenes TRAIN clouds.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        RANGE_KEEP:
+            EDGES: [0, 1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12, 13.5, 15, 16.5, 18, 19.5, 21, 22.5, 24, 25.5, 27, 28.5, 30, 31.5, 33, 34.5,
+                36, 37.5, 39, 40.5, 42, 43.5, 45, 46.5, 48, 49.5, 51, 52.5, 54, 55.5, 57, 58.5, 60, 61.5, 63, 64.5, 66, 67.5, 69, 70.5,
+                72, 73.5, 75]
+            RATE: [1, 0.5281, 0.3754, 0.1928, 0.1874, 0.1838, 0.188, 0.1913, 0.1719, 0.1446, 0.1378, 0.1452, 0.1564, 0.1658,
+                0.1796, 0.1845, 0.1881, 0.1916, 0.2041, 0.2105, 0.2144, 0.2255, 0.2444, 0.2402, 0.2346, 0.2469, 0.2423, 0.2484,
+                0.2533, 0.2324, 0.2402, 0.253, 0.2289, 0.2415, 0.2407, 0.2288, 0.2384, 0.2476, 0.2319, 0.2541, 0.2392, 0.2205,
+                0.2256, 0.2314, 0.2183, 0.2119, 0.2079, 0.2012, 0.1771, 0.2821]
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 4096,
+            'test': 4096
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
