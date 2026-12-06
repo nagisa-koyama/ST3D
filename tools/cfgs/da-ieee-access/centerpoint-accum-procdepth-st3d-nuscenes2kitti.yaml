@@ -31,8 +31,8 @@ SELF_TRAIN:
     # so it is insensitive to how many boxes the teacher finds - destroying 80% of its detections
     # cost 12% of object density in the offline sweep - but a bin the teacher empties entirely
     # falls back to no correction, so recall still buys robustness.
-    SCORE_THRESH: [1.01, 1.01, 1.01]   # PLACEHOLDER until the item 105 cuts land (rule B 0.17 / 0.34 / 0.33 from 29375, raised to NEG where below it)
-    NEG_THRESH: [1.01, 1.01, 1.01]     # PLACEHOLDER until the item 105 cuts land (rule A on KITTI TRAIN, teacher 29354 ep20)
+    SCORE_THRESH: [0.17, 0.34, 0.33]   # rule B from 29375; no class raised by step 6 (job 38531, /home/koyama/data/pseudo_labels/item105_29354ep20_cuts/final.txt)
+    NEG_THRESH: [0.130, 0.146, 0.161]  # rule A on KITTI TRAIN, teacher 29354 ep20 (job 38531, rule_a.txt)
     UPDATE_PSEUDO_LABEL: [0]
     UPDATE_PSEUDO_LABEL_INTERVAL: 2
 
