@@ -216,3 +216,20 @@ def test_a4_sweep_summary_counts_distinct_sweeps_and_reads_the_travel_direction(
     assert s['travel_direction_xy'] == [0.0, 1.0] and s['oldest_origin_distance_m'] == 5.0
     still = a4.sweep_summary(dict(sweeps=[dict(lidar_path='s.bin', transform_matrix=tm(-0.2))], lidar_path='k'), 21)
     assert still['travel_direction_xy'] is None
+
+
+def test_a4_work_dir_cleanup_leaves_nfs_placeholders_and_npz_loads_closed(tmp_path):
+    """Job 38502 died removing its work dir: an npz still open on NFS had become a .nfs* file (EBUSY on unlink)."""
+    spec = importlib.util.spec_from_file_location('fig_example_clouds_dump_a4', _P.parent / 'fig_example_clouds_dump_a4.py')
+    a4 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(a4)
+    w = tmp_path / 'w'
+    w.mkdir()
+    np.savez(w / 'x.npz', points=np.zeros((3, 3), np.float32))
+    d = a4.load_npz(w / 'x.npz')
+    assert isinstance(d, dict) and d['points'].shape == (3, 3)
+    (w / '.nfs000123').write_bytes(b'')
+    assert a4.clear_work_dir(w) == ['.nfs000123'] and w.exists() and not (w / 'x.npz').exists()
+    (w / '.nfs000123').unlink()
+    (w / 'y.npz').write_bytes(b'')
+    assert a4.clear_work_dir(w) == [] and not w.exists()

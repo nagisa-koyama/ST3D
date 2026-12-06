@@ -54,8 +54,29 @@ def sweep_summary(info, n):
                 oldest_origin_distance_m=round(d, 2), travel_direction_xy=travel)
 
 
+def load_npz(path):
+    """The arrays of an npz as a dict, with the file CLOSED (an open npz on NFS turns a later unlink into a .nfs* file
+    that blocks removing its directory: job 38502)."""
+    with np.load(path) as z:
+        return {k: z[k] for k in z.files}
+
+
+def clear_work_dir(work):
+    """Remove the files left in `work`, then `work` itself if it is empty. NFS placeholders (.nfs*) of files some
+    process still holds open are left alone, and so is the directory then. Returns the names left behind."""
+    left = []
+    for p in sorted(Path(work).iterdir()):
+        if p.name.startswith('.nfs'):
+            left.append(p.name)
+            continue
+        p.unlink()
+    if not left:
+        Path(work).rmdir()
+    return left
+
+
 def same_arrays(a, b, keys):
-    return {k: bool(k in a.files and k in b.files and a[k].shape == b[k].shape and np.array_equal(a[k], b[k])) for k in keys}
+    return {k: bool(k in a and k in b and a[k].shape == b[k].shape and np.array_equal(a[k], b[k])) for k in keys}
 
 
 def main():
@@ -113,12 +134,12 @@ def main():
     # --- the nuScenes source, as 29354's loader gives it
     F.nus_accum_dump(ctx, 'N2W_A4', 'a4_acc', '29354')
     gc.collect()
-    za = np.load(work / 'N2W_A4_nuscenes_accum.npz')
-    zs = np.load(work / 'N2W_A4_nuscenes_single.npz')
+    za = load_npz(work / 'N2W_A4_nuscenes_accum.npz')
+    zs = load_npz(work / 'N2W_A4_nuscenes_single.npz')
     rep['distinct_time_lags'] = dict(accum_a4=int(len(np.unique(za['time_lag']))))
     single_stem = 'N2W_nuscenes_single_a4'
     if tok == tok0:
-        zo, zso = np.load(out / 'N2W_nuscenes_accum.npz'), np.load(out / 'N2W_nuscenes_single.npz')
+        zo, zso = load_npz(out / 'N2W_nuscenes_accum.npz'), load_npz(out / 'N2W_nuscenes_single.npz')
         rep['distinct_time_lags']['accum_27471'] = int(len(np.unique(zo['time_lag'])))
         try:
             F.match_values(za['points'], np.zeros(len(za['points'])), zo['points'])
@@ -147,7 +168,7 @@ def main():
                 job='the N->W target view of 29511 (the same Waymo frame as W2N / N2W)'), wf0, (np.nan, np.nan, np.nan))
     del ds
     gc.collect()
-    zw, zwo = np.load(work / 'N2W_A4_waymo_reference.npz'), np.load(out / 'N2W_waymo_reference.npz')
+    zw, zwo = load_npz(work / 'N2W_A4_waymo_reference.npz'), load_npz(out / 'N2W_waymo_reference.npz')
     shift = (F.shift_of(wcfg) - F.shift_of(wold)).astype(np.float32)
     rep['waymo_shift_a4_minus_27704'] = [round(float(v), 4) for v in shift]
     w = dict(points=(len(zw['points']), len(zwo['points'])), boxes=(len(zw['gt_boxes']), len(zwo['gt_boxes'])))
@@ -173,9 +194,7 @@ def main():
             continue
         os.replace(work / f['file'], out / (ren[src] + '.npz'))
         files.append(dict(f, file=ren[src] + '.npz'))
-    for p in work.iterdir():
-        p.unlink()
-    work.rmdir()
+    rep['work_dir_left'] = clear_work_dir(work)
     rep['files'] = files
     rep['jobs'] = [dict(job=j, role=r, config=cf, frozen=fz, wandb='https://wandb.ai/nagisa/st3d/runs/%s' % wb)
                    for j, r, cf, fz, wb in JOBS]
