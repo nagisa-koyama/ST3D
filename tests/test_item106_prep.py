@@ -256,3 +256,50 @@ def test_dump_streams_layout_matches_loader_identity_compare(tmp_path):
     assert li.compare(a, c) == 1
     z = np.load(a)
     assert sorted(z.files)[:3] == ['0.0.gt_boxes', '0.0.points', '3.0.gt_boxes'] and "0.0.frame_id='f0'" in z['__other__']
+
+
+# --- xcheck (c): X's path against the plain GT path ------------------------------------------------------------------
+class _ShuffledDataset:
+    """Fixed boxes; the cloud comes back in an np.random order, as shuffle_points serves it. offset moves the cloud."""
+    def __init__(self, offset=0.0):
+        self.infos = [{'frame_id': 'f%d' % i} for i in range(6)]
+        self.offset = offset
+        self.data_augmentor = type('A', (), {'data_augmentor_queue': ['x']})()
+
+    def __len__(self):
+        return len(self.infos)
+
+    def set_pseudo_labels(self, labels):
+        self.labels = labels
+
+    def __getitem__(self, i):
+        pts = (np.arange(40, dtype=np.float32).reshape(10, 4) + i + self.offset)[np.random.permutation(10)]
+        return {'points': pts, 'voxels': pts[:, None, :], 'voxel_coords': np.zeros((10, 4), np.int32),
+                'voxel_num_points': np.ones(10, np.int32), 'gt_boxes': np.array([[1.0, 2, 0, 4, 2, 1.5, 0, 1]])}
+
+
+def _fake_targets(head, side, gt):
+    import torch
+    hm = torch.zeros(1, 3, 4, 4)
+    hm[0, 0, 0, 0] = 1
+    return {'heatmaps': [hm], 'target_boxes': [torch.zeros(1)], 'inds': [torch.zeros(1)], 'masks': [torch.zeros(1)],
+            'heatmap_masks': [None]}
+
+
+@pytest.mark.parametrize('offset, want', [(0.0, True), (0.5, False)])
+def test_x_against_plain_gt_draws_one_shuffle_for_both_loaders(monkeypatch, offset, want):
+    """Pre-fix, ds_x[i] and ds_p[i] were read one after the other, each with its own shuffle draw, so equal clouds read as
+    different (xcheck 38527: points equal on 0 of 150 frames, boxes and targets on 150). A real cloud difference must still
+    fail."""
+    cfg = EasyDict({'DATA_CONFIG_TAR': EasyDict({'USE_PSEUDO_LABEL': True, GT_KEY: '/x.pkl'})})
+    made = []
+
+    def fake_dataset(c):
+        made.append(c.DATA_CONFIG_TAR.USE_PSEUDO_LABEL)
+        return _ShuffledDataset(0.0 if c.DATA_CONFIG_TAR.USE_PSEUDO_LABEL else offset)
+    monkeypatch.setattr(m, '_target_dataset', fake_dataset)
+    np.random.seed(0)
+    st = m.x_against_plain_gt(cfg, {}, 6, lambda c: (None, 4, None, None), _fake_targets)
+    assert made == [True, False] and GT_KEY in cfg.DATA_CONFIG_TAR     # the plain path drops the key on a copy only
+    assert st['frames'] == 6 and st['boxes_equal'] == 6 and st['targets_equal'] == 6
+    assert st['points_equal'] == (6 if want else 0) and st['PASS'] is want

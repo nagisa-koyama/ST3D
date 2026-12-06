@@ -311,6 +311,16 @@ def _target_dataset(cfg):
     return ds
 
 
+def seeded_item(ds, i, seed):
+    """ds[i] with np.random / random / torch seeded first: two loaders that differ only in where the labels come from then
+    draw the same point shuffle (data processor shuffle_points), so their points and voxels can be compared exactly."""
+    import torch
+    np.random.seed(seed)
+    random.seed(seed)
+    torch.manual_seed(seed)
+    return ds[i]
+
+
 def x_against_plain_gt(cfg_x, labels, n, make_head, targets):
     """X's target path (the PL-GT file installed) against the PLAIN GT path of the same config (USE_PSEUDO_LABEL off, no
     key: the loader reads the frame's GT as an oracle reads it), augmentation off, on n strided frames: served boxes
@@ -328,7 +338,7 @@ def x_against_plain_gt(cfg_x, labels, n, make_head, targets):
     st = {'frames': 0, 'boxes_equal': 0, 'points_equal': 0, 'targets_equal': 0, 'served_boxes': [0, 0, 0],
           'peaks': [0, 0, 0], 'ignored_pixels': 0, 'failures': []}
     for i in list(range(step // 2, len(ds_x), step))[:n]:
-        a, b = ds_x[i], ds_p[i]
+        a, b = seeded_item(ds_x, i, 106000 + i), seeded_item(ds_p, i, 106000 + i)   # one shuffle draw for both
         ga, gb = a['gt_boxes'][:, :8], b['gt_boxes'][:, :8]
         beq = ga.shape == gb.shape and np.array_equal(ga, gb)
         peq = all(np.array_equal(a[k], b[k]) for k in ('points', 'voxels', 'voxel_coords', 'voxel_num_points'))
