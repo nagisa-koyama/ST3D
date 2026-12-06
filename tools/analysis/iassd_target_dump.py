@@ -84,9 +84,12 @@ def main():
         tcfg_cal, _ = calibration_target_config(cfg.DATA_CONFIG_TAR)
         tds, _, _ = build_dataloader(dataset_cfg=tcfg_cal, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False,
                                      workers=0, logger=log, training=False, model_ontology=cfg.get('ONTOLOGY', None))
-        link_point_calibration(ds, tds, num_frames=a.calib_frames, num_bins=dcfg.get('HIST_DIST_BINS', 50),
+        # As train.py: HIST_DIST_REFERENCE_CFG / HIST_DIST_IN_GRID honoured (absent: the target view, as before).
+        from pcdet.datasets import point_calibration as pcal
+        reference, pc_range = pcal.calibration_reference(dcfg, ds, tds, logger=log)
+        link_point_calibration(ds, reference, num_frames=a.calib_frames, num_bins=dcfg.get('HIST_DIST_BINS', 50),
                                max_dist=dcfg.get('HIST_DIST_MAX_DIST', 75.0),
-                               skip_point_budget=dcfg.get('HIST_DIST_BEFORE_POINT_BUDGET', False))
+                               skip_point_budget=dcfg.get('HIST_DIST_BEFORE_POINT_BUDGET', False), pc_range=pc_range)
         print('calibration installed: rate %.2f..%.2f' % (ds.data_processor.per_bin_sample_rate().min(),
                                                           ds.data_processor.per_bin_sample_rate().max()))
     if a.no_aug:

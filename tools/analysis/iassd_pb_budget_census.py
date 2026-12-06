@@ -274,14 +274,21 @@ def build_block(cfg, block, split, logger, calib_frames=None, target_training=Fa
         tcal, _, _ = build_dataloader(dataset_cfg=tcfg, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False,
                                       workers=0, logger=logger, training=False, model_ontology=cfg.get('ONTOLOGY', None))
         nf = calib_frames or blk.get('HIST_DIST_FRAMES', 1000)
-        link_point_calibration(ds, tcal, num_frames=nf, num_bins=blk.get('HIST_DIST_BINS', 50),
+        # As train.py: the reference is the target view unless HIST_DIST_REFERENCE_CFG names another training arm, and
+        # HIST_DIST_IN_GRID counts inside the grid (item 98's count-matched row L; both keys absent: exactly as before).
+        from pcdet.datasets import point_calibration as pcal
+        reference, pc_range = pcal.calibration_reference(blk, ds, tcal, logger=logger)
+        link_point_calibration(ds, reference, num_frames=nf, num_bins=blk.get('HIST_DIST_BINS', 50),
                                max_dist=blk.get('HIST_DIST_MAX_DIST', 75.0), logger=logger,
                                fov_degree=blk.get('HIST_DIST_FOV_DEGREE', None),
                                fov_heading=blk.get('HIST_DIST_FOV_HEADING', 0.0),
-                               skip_point_budget=blk.get('HIST_DIST_BEFORE_POINT_BUDGET', False))
+                               skip_point_budget=blk.get('HIST_DIST_BEFORE_POINT_BUDGET', False), pc_range=pc_range)
         rate = ds.data_processor.per_bin_sample_rate()
-        how += '; density calibration installed as train.py (%d frames, target %s split, rate %.3f..%.3f)' % (
-            nf, tsplit, float(rate.min()), float(rate.max()))
+        ref_cfg = blk.get('HIST_DIST_REFERENCE_CFG', None)
+        what = ('reference %s, training mode%s' % (ref_cfg, ', in grid' if pc_range is not None else '') if ref_cfg
+                else 'target %s split%s' % (tsplit, ', in grid' if pc_range is not None else ''))
+        how += '; density calibration installed as train.py (%d frames, %s, rate %.3f..%.3f)' % (
+            nf, what, float(rate.min()), float(rate.max()))
         del tcal
     return ds, blk, how
 

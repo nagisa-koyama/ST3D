@@ -1,0 +1,18 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid): the Waymo
+# COUNT-MATCHED row L (h^eq) on IA-SSD, x1 network, before rule PB. ANALYSIS row. This file is the data parent: the rule-PB
+# census runs on it, and item98/iassd-x4-latcount-pb-waymo2nuscenes.yaml adds the budgets and the x4 network.
+# = iassd-global-toponly-recount-waymo2nuscenes.yaml (IA-SSD's W->N C1, 27922 / 27968: TOP only, per-bin global thinning,
+# recount, histograms measured with the budget removed) with exactly CenterPoint's L change (row 31823,
+# cfgs/da-ieee-access/centerpoint-global-toponly-recount-latcount-waymo2nuscenes.yaml against its C1 parent), i.e. what
+# the per-bin thinning is matched to:
+#   - HIST_DIST_REFERENCE_CFG: the LATTICE arm's source in training mode instead of nuScenes TRAIN. On IA-SSD the lattice
+#     arm is iassd-ringpattern-pb-waymo2nuscenes.yaml (rule PB's W->N P, 30413; the parent of item 98's x4 P), so the row
+#     is matched to the P row of the same grid. Its budget step is removed on both sides while measuring
+#     (HIST_DIST_BEFORE_POINT_BUDGET, inherited), so the counts are the sensors', not the budget's.
+#   - HIST_DIST_IN_GRID: both histograms count only points inside POINT_CLOUD_RANGE, z included.
+# Legal: Waymo (source) clouds and source labels (recount); the lattice rule's inputs are nuScenes' published spec and its
+# TRAIN azimuth step. No target label, no target cloud in the calibration.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-global-toponly-recount-waymo2nuscenes.yaml
+DATA_CONFIG:
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-waymo2nuscenes.yaml
+    HIST_DIST_IN_GRID: True
