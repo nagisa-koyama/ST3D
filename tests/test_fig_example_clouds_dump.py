@@ -55,3 +55,92 @@ def test_first_frame_with_cars_applies_range_count_and_class_in_stride():
     assert m.first_frame_with_cars(B, N, P, {'car'}, stride=3) is None
     assert m.first_frame_with_cars(B, N, P, {'car'}, stride=1, min_cars=5) == 0
     assert m.first_frame_with_cars(B[:4], N[:4], P[:4], {'car'}, stride=1) is None
+
+
+def test_first_frame_with_cars_skips_the_point_test_without_counts():
+    b = np.zeros((6, 7))
+    b[:, 0] = [12, 15, 20, 25, 30, 39]
+    assert m.first_frame_with_cars([b], [np.array(['car'] * 6)], None, {'car'}, stride=1) == 0
+
+
+def test_cars_at_range_reads_only_the_first_len_boxes_names_and_the_cone():
+    # KITTI: names and point counts carry DontCare entries after the boxes
+    b = np.zeros((4, 7))
+    b[:, 0] = [20.0, 20.0, 0.0, -20.0]
+    b[:, 1] = [0.0, 20.0, 20.0, 0.0]          # bearings 0, 45, 90, 180 deg; ranges 20, 28.3, 20, 20
+    names = np.array(['Car'] * 4 + ['DontCare', 'DontCare'])
+    npts = np.array([50, 50, 50, 5, -1, -1])
+    assert m.cars_at_range(b, names, {'Car'}) == 4
+    assert m.cars_at_range(b, names, {'Car'}, npts=npts) == 3
+    assert m.cars_at_range(b, names, {'Car'}, cone_half_deg=30.0) == 1
+    assert m.cars_at_range(b, names, {'Car'}, cone_half_deg=45.0) == 2
+    assert m.cars_at_range(np.zeros((0, 7)), np.array([]), {'Car'}) == 0
+
+
+def test_sensor_angles_are_taken_about_the_origin_not_the_loader_frame_zero():
+    origin = np.array([0.0, 0.0, 1.75])         # e.g. nuScenes' SHIFT_COOR: the sensor sits 1.75 m above loader z = 0
+    pts = np.array([[10.0, 0.0, 1.75], [0.0, 10.0, 1.75 + 10.0], [-10.0, 0.0, 1.75 - 10.0 * np.tan(np.radians(30))]])
+    az, el = m.sensor_angles_deg(pts, origin)
+    assert np.allclose(az, [0.0, 90.0, 180.0])
+    assert np.allclose(el, [0.0, 45.0, -30.0])
+    _, el0 = m.sensor_angles_deg(pts, np.zeros(3))
+    assert not np.isclose(el0[0], 0.0)          # about the shifted zero the level point would read 10 deg up
+
+
+def test_rank_lines_by_elevation_orders_by_median_elevation_and_keeps_missing_lines():
+    line = np.array([7, 7, 3, 3, 9, -1, 9])
+    el = np.array([5.0, 5.2, -10.0, -9.0, 0.0, 30.0, 0.5])
+    assert list(m.rank_lines_by_elevation(line, el)) == [2, 2, 0, 0, 1, -1, 1]
+    assert list(m.rank_lines_by_elevation(np.array([-1, -1]), np.zeros(2))) == [-1, -1]
+
+
+def test_box_corners_bev_rotates_counter_clockwise_about_the_centre():
+    box = np.array([[10.0, 5.0, 0.0, 4.0, 2.0, 1.5, np.pi / 2, 1.0]])
+    c = m.box_corners_bev(box)[0]
+    # a 4 x 2 box turned 90 deg: 2 m along x, 4 m along y
+    assert np.allclose(sorted(set(np.round(c[:, 0], 6))), [9.0, 11.0])
+    assert np.allclose(sorted(set(np.round(c[:, 1], 6))), [3.0, 7.0])
+    assert np.allclose(c[0], [10.0 - 1.0, 5.0 + 2.0])   # the local (+dx/2, +dy/2) corner maps to (-1, +2)
+    assert m.box_corners_bev(np.zeros((0, 8))).shape == (0, 4, 2)
+
+
+def test_pandaset_origin_goes_to_the_normative_axes():
+    # PandaSet ego: x right, y forward. The Pandar64 origin (0, 0.5, 1.86) is 0.5 m forward: normative (0.5, 0, 1.86)
+    assert np.allclose(m.pandaset_to_normative([0.0, 0.5, 1.86]), [0.5, 0.0, 1.86])
+    assert np.allclose(m.pandaset_to_normative([1.0, 0.0, 0.0]), [0.0, -1.0, 0.0])   # right = -y (y points left)
+
+
+def test_config_diff_ignores_base_config_and_counts_missing_keys():
+    a = dict(_BASE_CONFIG_='x', A=1, B=dict(c=2), RING_PATTERN=dict(s=1.33))
+    b = dict(_BASE_CONFIG_='y', A=1, B=dict(c=2))
+    assert m.config_diff(a, b) == ['RING_PATTERN']
+    assert m.config_diff(dict(A=1), dict(A=2)) == ['A']
+
+
+def _npz(path, pts, **extra):
+    base = dict(points=pts.astype(np.float32), gt_boxes=np.array([[15.0, 0.0, 0.5, 4.0, 2.0, 1.5, 0.3, 1.0]], np.float32),
+                gt_names=np.array(['Car']), class_names=np.array(['Car', 'Pedestrian', 'Cyclist']),
+                frame_id=np.asarray('f0'), origin=np.array([0.0, 0.0, 1.8], np.float32))
+    base.update(extra)
+    np.savez_compressed(path, **base)
+
+
+def test_previews_render_depth_and_bev_panels_and_skip_what_is_missing(tmp_path):
+    rng = np.random.default_rng(1)
+    pts = np.c_[rng.uniform(-40, 40, (2000, 2)), rng.uniform(-1, 2, 2000)]
+    _npz(tmp_path / 'a.npz', pts, line=rng.integers(-1, 32, 2000).astype(np.int16))
+    _npz(tmp_path / 'b.npz', pts[:500])                                            # no line index: drawn grey
+    _npz(tmp_path / 'c.npz', pts, time_lag=np.r_[np.zeros(1000), np.full(1000, 0.4)].astype(np.float32))
+    _npz(tmp_path / 'n.npz', pts, origin=np.array([np.nan] * 3, np.float32))       # unknown origin
+    png = m.render_depth(tmp_path, tmp_path / 'd.png', 't', [('a', 'A'), ('b', 'B'), ('n', 'N'), ('missing', 'M')])
+    assert png is not None and (tmp_path / 'd.png').stat().st_size > 10000
+    png = m.render_bev(tmp_path, tmp_path / 'e.png', 't', [('b', 'B'), ('c', 'C'), ('n', 'N')])
+    assert png is not None and (tmp_path / 'e.png').stat().st_size > 10000
+    assert m.render_depth(tmp_path, tmp_path / 'x.png', 't', [('missing', 'M'), ('n', 'N')]) is None
+    assert not (tmp_path / 'x.png').exists()
+
+
+def test_line_colours_are_one_ramp_light_to_dark_and_grey_without_a_line():
+    c = m.line_colours(np.array([0, 31, -1]))
+    assert c[0, :3].sum() > c[1, :3].sum()                   # line 0 (lowest) is lighter than the top line
+    assert np.allclose(c[2, :3], [0x66 / 255.0] * 3)
