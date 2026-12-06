@@ -1,0 +1,13 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 2: the KITTI
+# ORACLE O under the grid's one network. ANALYSIS row. This session's user approved phase 2 (the five remaining oracles at
+# seed 666) on 2026-12-06 (1 GPU x 6).
+# = iassd-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml (rule PB's K 30429: KITTI cropped to the camera FOV,
+# no ROS, z shift, recount, budget 20,480 train and eval; 152 epochs, global batch 6; x,y,z) with ONE change: the x4
+# NPOINT_LIST of the Waymo oracle item98/iassd-x4-sourceonly-pb-waymo2nuscenes.yaml (38380). On these ~20k-point clouds the
+# first layer keeps nearly every point (to disclose). Gate: the mean of the in-run scoring and one re-scoring, Car moderate
+# BEV / 3D AP_R40 IoU 0.7 on KITTI val (crop) against 75.33 / 65.59 (20261011_07 §3).
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286
