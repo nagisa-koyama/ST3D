@@ -65,7 +65,7 @@ MEANS = {
     'lyft40': [[4.75, 1.92, 1.71], [0.78, 0.75, 1.75], [1.77, 0.61, 1.42]],
     'lyft64': [[4.77, 1.95, 1.77], [0.90, 0.86, 1.82], [1.77, 0.68, 1.60]],
     'pandar64': [[4.51, 1.92, 1.69], [0.85, 0.82, 1.80], [2.14, 0.71, 1.42]],
-    'pandargt': None,   # filled from job 38485's log
+    'pandargt': [[4.51, 1.92, 1.69], [0.85, 0.82, 1.81], [2.14, 0.70, 1.40]],
 }
 ORACLES = [  # key, row, training block name, CenterPoint training config, CenterPoint scoring config, family config, epochs
     ('lyft40', I98 + 'iassd-x4-oracle-pb-lyft40.yaml', 'LYFT_40BEAM',

@@ -1,0 +1,59 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 2: the
+# Pandar64 ORACLE O (PandaSet's spinning lidar) under the grid's one network. ANALYSIS row (PandaSet TRAIN labels train
+# it). This session's user approved phase 2 (the five remaining oracles at seed 666) on 2026-12-06 (1 GPU x 6).
+# = iassd-sourceonly-pandaset.yaml (the IA-SSD twin of CenterPoint's Pandar64 oracle 26389, 20261011_07: Pandar64 TRAIN,
+# LIDAR_DEVICE 0, one frame, SHIFT_COOR 0.3, Pandar64 val over 360 deg as the eval block, mean_size = Pandar64 TRAIN label
+# means (job 28124), 115 epochs, global batch 6; x,y,z) with two changes:
+#   - each block's budget (NUM_POINTS, both mode keys) = rule PB's value (episodes/20261024_05 §1: the smallest multiple of
+#     4,096 >= P99 of the in-range points entering the step, 1,000 strided TRAIN frames; the training block in training
+#     mode with augmentation, the eval block in evaluation mode on Pandar64 TRAIN). The recount (drop_empty_gt_boxes)
+#     stays right after the budget. Rule PB item 5 (voxel fallback) is NOT applied.
+#   - MODEL: item 98's x4 NPOINT_LIST (the Waymo oracle item98/iassd-x4-sourceonly-pb-waymo2nuscenes.yaml, 38380).
+# Data blocks = CenterPoint 26389's (trained by centerpoint-pandaset-spin2flash, scored on spin val by
+# centerpoint-pandaset-spin2spin) except the processor (checked by analysis/item98_phase2_checks.py).
+# Eval: the in-run eval on Pandar64 val over 360 deg (EVAL_FOV_FILTER False); the cell is rule A from its result.pkl
+# (analysis/pandaset_eval_protocols.py), as 26389. Bar (20261011_07 §3): rule A Car BEV and 3D AP_R40 IoU 0.7 >= 76.67 /
+# 64.26 (26389: 81.67 / 69.26).
+# ENTRY POINT: train.py (source-only). Launch: scripts/run_sourceonly_2gpu.sh, 1 GPU, --batch_size 6 (global 6), seed 666.
+# Every PandaSet job needs `--bind /home/koyama/code/ST3D:/root/ST3D` (the launcher binds the snapshot there).
+# Budgets (rule PB; census CPU job 38485, 1,000 strided frames each, analysis/iassd_pb_budget_census.py):
+#   DATA_CONFIG 114688 (TRAIN, training mode: P99 111379, median 101562 points entering the step);
+#   DATA_CONFIG_TAR 114688 (TRAIN, evaluation mode: P99 111367, median 101405; on val, which sets nothing: P99 111217,
+#   0.0% of 1,000 val frames above the budget, subsampled there).
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-sourceonly-pandaset.yaml
+DATA_CONFIG:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 114688,
+            'test': 114688
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT, the threshold of the zero-point filter and of 27807's recount
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+DATA_CONFIG_TAR:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 114688,
+            'test': 114688
+          }
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286

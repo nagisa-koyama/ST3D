@@ -1,0 +1,87 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 2: the
+# PandarGT ORACLE O (PandaSet's forward solid-state lidar) under the grid's one network. ANALYSIS row (PandaSet TRAIN labels
+# train it). This session's user approved phase 2 (the five remaining oracles at seed 666) on 2026-12-06 (1 GPU x 6).
+# = CenterPoint's PandarGT oracle 29328 (da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml, W&B tmjprck9: PandarGT
+# TRAIN, LIDAR_DEVICE 1, one frame, SHIFT_COOR 0.3, 115 epochs), scored on PandarGT val in its cone by 29329
+# (centerpoint-pandaset-flash2flash.yaml), with the detector swapped for item 98's. Written as a child of the IA-SSD Pandar64
+# oracle iassd-sourceonly-pandaset.yaml (the same dataset class, model, optimiser and 115 epochs), changing:
+#   - both blocks: PandarGT's dataset keys, set explicitly (LIDAR_DEVICE 1, EVAL_FOV_FILTER True, EVAL_FOV_DEGREE 60.0,
+#     EVAL_FOV_HEADING 0.0: da_pandaset_flash_dataset.yaml against the spin file). A nested _BASE_CONFIG_ alone would
+#     keep the parent block's spin values (pcdet/config.py). EVAL_FOV_FILTER acts at evaluation only (GT and
+#     predictions cut to the cone), never on the points.
+#   - each block's budget (NUM_POINTS, both mode keys) = rule PB's value (episodes/20261024_05 §1: the smallest multiple of
+#     4,096 >= P99 of the in-range points entering the step, 1,000 strided TRAIN frames; the training block in training
+#     mode with augmentation, the eval block in evaluation mode on PandarGT TRAIN). The recount (drop_empty_gt_boxes)
+#     stays right after the budget; it drops the 360-deg labels outside the cone that hold no point. Rule PB item 5
+#     (voxel fallback) is NOT applied.
+#   - MODEL: item 98's x4 NPOINT_LIST (the Waymo oracle item98/iassd-x4-sourceonly-pb-waymo2nuscenes.yaml, 38380);
+#     mean_size = the PandarGT training block's own label means (analysis/pandaset_source_mean_sizes.py on 29328's config,
+#     every box, as the Pandar64 means of job 28124; CPU job 38485: 4,880 TRAIN frames, Car 4.51 / 1.92 / 1.69, Pedestrian
+#     0.85 / 0.82 / 1.81, Cyclist 2.14 / 0.70 / 1.40, within 0.02 of Pandar64's: the cuboids are labelled once for both).
+# Data blocks = 29328's DATA_CONFIG and 29329's DATA_CONFIG_TAR except the processor (checked by
+# analysis/item98_phase2_checks.py).
+# Eval: the in-run eval on PandarGT val in the cone (EVAL_FOV_FILTER, 60 deg); the cell is rule A from its result.pkl
+# (analysis/pandaset_eval_protocols.py), as 29329. Bar (20261011_07 §3 rule): rule A Car BEV and 3D AP_R40 IoU 0.7 >=
+# 29329 - 5 = 76.75 / 62.76 (29329: 81.75 / 67.76, ledger T06).
+# ENTRY POINT: train.py (source-only). Launch: scripts/run_sourceonly_2gpu.sh, 1 GPU, --batch_size 6 (global 6), seed 666.
+# Every PandaSet job needs `--bind /home/koyama/code/ST3D:/root/ST3D` (the launcher binds the snapshot there).
+# Budgets (rule PB; census CPU job 38485, 1,000 strided frames each, analysis/iassd_pb_budget_census.py):
+#   DATA_CONFIG 73728 (TRAIN, training mode: P99 73478, median 59891 points entering the step);
+#   DATA_CONFIG_TAR 73728 (TRAIN, evaluation mode: P99 73401, median 59373; on val, which sets nothing: P99 71879,
+#   0.0% of 1,000 val frames above the budget, subsampled there).
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-sourceonly-pandaset.yaml
+DATA_CONFIG:
+    _BASE_CONFIG_: cfgs/da-ieee-access/da_pandaset_flash_dataset.yaml
+    LIDAR_DEVICE: 1
+    EVAL_FOV_FILTER: True
+    EVAL_FOV_DEGREE: 60.0
+    EVAL_FOV_HEADING: 0.0
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 73728,
+            'test': 73728
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT, the threshold of the zero-point filter and of 27807's recount
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+DATA_CONFIG_TAR:
+    _BASE_CONFIG_: cfgs/da-ieee-access/da_pandaset_flash_dataset.yaml
+    LIDAR_DEVICE: 1
+    EVAL_FOV_FILTER: True
+    EVAL_FOV_DEGREE: 60.0
+    EVAL_FOV_HEADING: 0.0
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 73728,
+            'test': 73728
+          }
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286
+    POINT_HEAD:
+        TARGET_CONFIG:
+            BOX_CODER_CONFIG: {
+                'mean_size': [
+                    [4.51, 1.92, 1.69],
+                    [0.85, 0.82, 1.81],
+                    [2.14, 0.70, 1.40]
+                ]
+            }
