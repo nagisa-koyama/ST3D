@@ -1,0 +1,35 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3 first rows:
+# the Waymo COUNT-MATCHED row L (h^eq) under the grid's one network. ANALYSIS row. This session's user approved Waymo's
+# P / L / C1 at seed 666 on 2026-12-06 (1 GPU x 6, one seed first).
+# = iassd-global-toponly-recount-pb-waymo2nuscenes.yaml (rule PB's W->N C1 30415; item 98's x4 C1 is its child
+# item98/iassd-x4-global-toponly-recount-pb-waymo2nuscenes.yaml, 38483) with exactly CenterPoint's L change (31823 against
+# its C1 27850) and what follows from it:
+#   - HIST_DIST_REFERENCE_CFG: the per-bin thinning is matched to IA-SSD's LATTICE arm in training mode,
+#     iassd-ringpattern-pb-waymo2nuscenes.yaml (rule PB's W->N P 30413, the data of item 98's x4 P 38482), instead of
+#     nuScenes TRAIN; HIST_DIST_IN_GRID: both histograms count only points inside POINT_CLOUD_RANGE. The budget step is
+#     removed on both sides while measuring (HIST_DIST_BEFORE_POINT_BUDGET, inherited).
+#   - the TRAINING block's budget: rule PB's value for this block, 20,480 (census job 38485 on the data parent
+#     item98/iassd-latcount-waymo2nuscenes.yaml, 1,000 strided Waymo TRAIN frames in training mode: P99 18,556 points
+#     entering the step, median 14,694; C1's 57,344 would pad every frame ~4x). The eval block (nuScenes val, 28,672 from
+#     nuScenes TRAIN) is C1's, unchanged.
+#   - MODEL: item 98's x4 NPOINT_LIST (the Waymo oracle item98/iassd-x4-sourceonly-pb-waymo2nuscenes.yaml, 38380).
+# Rule PB item 5 (voxel fallback) is NOT applied. The in-run eval is nuScenes val; the cell is the Waymo-val scoring with
+# item98/iassd-x4-pb-evalonly-on-waymo.yaml after training (1 GPU, twice), as the oracle's and P / C1's.
+# Legal: Waymo (source) clouds and labels (recount); the lattice arm's inputs are nuScenes' published spec and its TRAIN
+# azimuth step. No target label.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-global-toponly-recount-pb-waymo2nuscenes.yaml
+DATA_CONFIG:
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-waymo2nuscenes.yaml
+    HIST_DIST_IN_GRID: True
+    DATA_PROCESSOR:
+    - {NAME: mask_points_and_boxes_outside_range, REMOVE_OUTSIDE_BOXES: true}
+    - {NAME: sample_points_hist_based, MIN_HIST_BIN_FRACTION: 0.01}
+    - NAME: sample_points
+      NUM_POINTS: {train: 20480, test: 20480}
+    - {NAME: drop_empty_gt_boxes, MIN_POINTS: 1}
+    - NAME: shuffle_points
+      SHUFFLE_ENABLED: {train: true, test: false}
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286
