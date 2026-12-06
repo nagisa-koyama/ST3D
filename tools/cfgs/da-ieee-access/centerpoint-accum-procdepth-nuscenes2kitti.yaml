@@ -1,0 +1,23 @@
+# nuScenes -> KITTI AT THE RULE'S DEPTHS, Boston (n008) 22 / Singapore (n015) 17 (experiments_md 20261003_05 §5 item 105;
+# design fixed 2026-12-07 00:13 JST, approved by the experiment session's user 2026-12-07 ~01:17 JST).
+#
+# 27468's file (centerpoint-accum-legaldepth-nuscenes2kitti, W&B o3l96a3p, Boston 15 / Singapore 10) with ONE change: MAX_SWEEPS
+# 22 / 17, the voxel caps of the depth rule as written (parity on the voxel input inside KITTI's camera field of view; I2 + I3 of
+# 20261017_03, measured in 20261017_10 §3.1). Set the way centerpoint-accum-procdepth-nuscenes2waymo.yaml sets them, both platforms
+# overridden here. N015 is listed first so the source datasets keep 27468's order (n015, n008), which 27566 also trained with.
+#
+# Uses:
+# - scoring the A4 stage-1 teachers 29354 (W&B dladrdz3, seed 666) and 38469 (seed 667) on KITTI val. Both were trained with
+#   centerpoint-accum-procdepth-nuscenes2waymo.yaml, whose resolved config differs from this one only in DATA_CONFIG_TAR (used
+#   for evaluation alone in a source-only row), base-file bookkeeping and the order of the two source datasets (n008 first);
+# - the base of the item 105 student, centerpoint-accum-procdepth-st3d-nuscenes2kitti.yaml.
+# Not trained from this file: the teacher is reused (29354).
+#
+# Legality: depths from unlabelled TRAIN clouds and a label-free voxel cap; KITTI val labels are read by the evaluation only.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-legaldepth-nuscenes2kitti.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N015:
+        MAX_SWEEPS: 17
+    NUSCENES_N008:
+        MAX_SWEEPS: 22
