@@ -144,3 +144,75 @@ def test_line_colours_are_one_ramp_light_to_dark_and_grey_without_a_line():
     c = m.line_colours(np.array([0, 31, -1]))
     assert c[0, :3].sum() > c[1, :3].sum()                   # line 0 (lowest) is lighter than the top line
     assert np.allclose(c[2, :3], [0x66 / 255.0] * 3)
+
+
+# --- 2026-12-06 (evening): padded sweeps and the display frame ---------------------------------------------------------
+
+def _info(token, sweeps, cars=True):
+    b = np.array([[15.0 + 3 * k, 0.0, 0.0, 4.0, 2.0, 1.5, 0.0] for k in range(6)]) if cars else np.zeros((0, 7))
+    return dict(token=token, lidar_path='samples/%s.bin' % token, sweeps=sweeps, gt_boxes=b,
+                gt_names=np.array(['car'] * len(b)), num_lidar_pts=np.full(len(b), 50))
+
+
+def test_nus_pick_does_not_count_a_padded_copy_as_a_real_sweep():
+    """The infos pad a keyframe near its scene start with copies of its last real sweep, and the copies carry a
+    transform. The pre-fix pick tested only the transform, so it took entry 0 (one real sweep) as having two."""
+    eye = np.eye(4)
+    one = dict(lidar_path='sweeps/a.bin', transform_matrix=eye)
+    infos = [_info('t0', [one, dict(one)])] + [_info('x%d' % k, [], cars=False) for k in range(1, 50)]
+    infos.append(_info('t50', [dict(lidar_path='sweeps/b.bin', transform_matrix=eye),
+                               dict(lidar_path='sweeps/c.bin', transform_matrix=eye)]))
+
+    class DS:
+        dataset_cfg = dict(VEHICLE='n008')
+    ds = DS()
+    ds.infos = infos
+    ctx = {}
+    assert m.nus_pick(ctx, ds, need_sweeps=2) == 50
+    assert ctx['nus_token'] == 't50' and 'and 2 real sweeps behind it' in ctx['nus_rule']
+
+
+def test_distinct_sweep_count_drops_untransformed_anchor_and_repeated_files():
+    eye = np.eye(4)
+    sw = [dict(lidar_path='samples/k.bin', transform_matrix=None),       # scene start: the anchor itself, no transform
+          dict(lidar_path='samples/k.bin', transform_matrix=eye),        # the anchor's file
+          dict(lidar_path='sweeps/a.bin', transform_matrix=eye),
+          dict(lidar_path='sweeps/a.bin', transform_matrix=eye),         # a padded copy
+          dict(lidar_path='sweeps/b.bin', transform_matrix=eye)]
+    assert m.distinct_sweep_count(sw, 'samples/k.bin') == 2
+    assert m.distinct_sweep_count([], 'samples/k.bin') == 0
+
+
+def test_display_frame_puts_each_datasets_forward_on_plus_x():
+    """nuScenes' loader frame has forward +y, Lyft's -x; the previews turn both so forward is +x (left +y)."""
+    pts = np.array([[0.0, 10.0, 1.0], [-10.0, 0.0, 1.0]], np.float32)
+    box = np.array([[0.0, 10.0, 0.5, 4.0, 2.0, 1.5, np.pi / 2, 1.0]], np.float32)
+    z = dict(points=pts, origin=np.array([0.0, 0.0, 1.75], np.float32), gt_boxes=box)
+    n = m.to_display_frame(z, 'W2N_nuscenes_reference')
+    assert np.allclose(n['points'], [[10.0, 0.0, 1.0], [0.0, 10.0, 1.0]], atol=1e-5)
+    assert np.allclose(n['gt_boxes'][0, :2], [10.0, 0.0], atol=1e-5) and abs(n['gt_boxes'][0, 6]) < 1e-6
+    assert np.allclose(n['gt_boxes'][0, 7], 1.0) and np.allclose(z['points'], pts)   # class kept, input not changed
+    ly = m.to_display_frame(z, 'L2N_lyft40_lattice')
+    assert np.allclose(ly['points'], [[0.0, -10.0, 1.0], [10.0, 0.0, 1.0]], atol=1e-5)
+    assert m.to_display_frame(z, 'N2W_waymo_reference') is z and m.forward_yaw_deg('Ps2N_pandar64_full') == 0.0
+    nan = dict(z, origin=np.array([np.nan] * 3, np.float32))
+    assert np.isnan(m.to_display_frame(nan, 'N2W_nuscenes_accum_a4')['origin']).all()
+
+
+def test_a4_sweep_summary_counts_distinct_sweeps_and_reads_the_travel_direction():
+    """fig_example_clouds_dump_a4.sweep_summary: the oldest sweep 5 m behind along -y means forward is +y (nuScenes)."""
+    spec = importlib.util.spec_from_file_location('fig_example_clouds_dump_a4', _P.parent / 'fig_example_clouds_dump_a4.py')
+    a4 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(a4)
+
+    def tm(y):
+        t = np.eye(4)
+        t[1, 3] = y
+        return t
+    sw = [dict(lidar_path='sweeps/%d.bin' % k, transform_matrix=tm(-0.25 * (k + 1))) for k in range(20)]
+    sw += [dict(sw[-1])] * 5                                  # padded copies of the last real sweep
+    s = a4.sweep_summary(dict(sweeps=sw, lidar_path='samples/k.bin'), 21)
+    assert (s['stored'], s['distinct_in_first_14'], s['distinct_in_first_n'], s['distinct_in_all']) == (25, 14, 20, 20)
+    assert s['travel_direction_xy'] == [0.0, 1.0] and s['oldest_origin_distance_m'] == 5.0
+    still = a4.sweep_summary(dict(sweeps=[dict(lidar_path='s.bin', transform_matrix=tm(-0.2))], lidar_path='k'), 21)
+    assert still['travel_direction_xy'] is None

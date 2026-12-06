@@ -171,6 +171,59 @@ def pandaset_to_normative(xyz_ps):
     return np.array([v[1], -v[0], v[2]])
 
 
+def distinct_sweep_count(sweeps, anchor_lidar_path):
+    """How many of `sweeps` are distinct real sweeps, by the loader's rule (nuscenes_dataset.distinct_real_sweeps): an
+    entry with no transform, the anchor's own file, or a file already seen is padding. The infos pad a keyframe near its
+    scene start with copies of the last real sweep, which DO carry a transform, so a transform test alone counts them."""
+    seen, n = {anchor_lidar_path}, 0
+    for sw in sweeps:
+        if sw.get('transform_matrix', None) is None or sw['lidar_path'] in seen:
+            continue
+        seen.add(sw['lidar_path'])
+        n += 1
+    return n
+
+
+def forward_yaw_deg(stem):
+    """Direction of the vehicle's forward axis in the LOADER frame of the npz `stem`, in degrees from +x towards +y:
+    nuScenes +y (LIDAR_TOP, measured: the travel direction of every moving anchor), Lyft -x (sensor yaw 176-179 deg,
+    experiments_md 20261106_01), and +x for Waymo, KITTI and PandaSet (normative axes)."""
+    toks = Path(str(stem)).name.lower().split('_')
+    if any(t.startswith('nuscenes') for t in toks):
+        return 90.0
+    if any(t.startswith('lyft') for t in toks):
+        return 180.0
+    return 0.0
+
+
+def to_display_frame(z, stem):
+    """A copy of the npz dict `z` turned about the z axis so the vehicle's forward is +x (left +y): points, origin and
+    boxes (centre and heading). For drawing only; the npz files stay in the loader frame."""
+    yaw = forward_yaw_deg(stem)
+    if yaw == 0.0:
+        return z
+    a = -np.radians(yaw)
+    c, s = np.cos(a), np.sin(a)
+    z = dict(z)
+
+    def turn(xy):
+        xy = np.asarray(xy, dtype=np.float64)
+        return np.stack([xy[..., 0] * c - xy[..., 1] * s, xy[..., 0] * s + xy[..., 1] * c], axis=-1)
+    p = np.array(z['points'], dtype=np.float32, copy=True)
+    p[:, :2] = turn(p[:, :2])
+    z['points'] = p
+    o = np.array(z['origin'], dtype=np.float32, copy=True)
+    if np.isfinite(o).all():
+        o[:2] = turn(o[:2])
+    z['origin'] = o
+    b = np.array(z['gt_boxes'], dtype=np.float32, copy=True).reshape(len(z['gt_boxes']), -1)
+    if len(b):
+        b[:, :2] = turn(b[:, :2])
+        b[:, 6] = (b[:, 6] + a + np.pi) % (2 * np.pi) - np.pi
+    z['gt_boxes'] = b
+    return z
+
+
 def config_diff(a, b, ignore=('_BASE_CONFIG_',)):
     """Top-level keys whose values differ between two config blocks (missing on one side counts), minus `ignore`."""
     return sorted(k for k in set(a) | set(b) if k not in ignore and (k not in a or k not in b or a[k] != b[k]))
@@ -269,7 +322,7 @@ def nus_pick(ctx, ds, need_sweeps=0):
     toks = [i['token'] for i in ds.infos]
     if ctx.get('nus_token') in toks:
         return toks.index(ctx['nus_token'])
-    real = [all(s.get('transform_matrix', None) is not None for s in i['sweeps'][:need_sweeps]) for i in ds.infos]
+    real = [distinct_sweep_count(i['sweeps'][:need_sweeps], i['lidar_path']) == need_sweeps for i in ds.infos]
     j = first_frame_with_cars([i['gt_boxes'][:, :7] if r else np.zeros((0, 7)) for i, r in zip(ds.infos, real)],
                               [i['gt_names'] for i in ds.infos], [i['num_lidar_pts'] for i in ds.infos], {'car'})
     assert j is not None, 'no nuScenes keyframe with 6 cars at 10-40 m and %d real sweeps' % need_sweeps
@@ -787,7 +840,7 @@ def _load_rows(out, rows):
         p = out / ('%s.npz' % f)
         if p.exists():
             with np.load(p) as z:
-                got.append(({k: z[k] for k in z.files}, lab))
+                got.append((to_display_frame({k: z[k] for k in z.files}, f), lab))
     return got
 
 
@@ -819,8 +872,8 @@ def render_depth(out, png, title, rows, zoom=35.0):
         axes[r, 1].set_title('front, |azimuth| <= %d deg' % zoom, loc='left', fontsize=9, color=INK)
     for ax in axes[-1]:
         ax.set_xlabel('azimuth (deg, + = left of the sensor)', fontsize=8)
-    fig.suptitle(title + '\ndepth view about each sensor origin; colour: line by elevation (light = lowest, dark = highest),'
-                 ' grey = no line index', fontsize=10, color=INK)
+    fig.suptitle(title + '\ndepth view about each sensor origin, azimuth 0 = the vehicle\'s forward; colour: line by '
+                 'elevation (light = lowest, dark = highest), grey = no line index', fontsize=10, color=INK)
     fig.tight_layout()
     fig.savefig(png, dpi=150)
     plt.close(fig)
@@ -865,7 +918,8 @@ def render_bev(out, png, title, rows, lim=50.0):
                      loc='left', fontsize=8, color=INK)
         if handles:
             ax.legend(handles=handles, loc='upper right', fontsize=7, frameon=True)
-    fig.suptitle(title + '\nBEV, +-%d m; boxes: the loader\'s gt_boxes' % lim, fontsize=10, color=INK)
+    fig.suptitle(title + '\nBEV, +-%d m, each cloud turned so the vehicle\'s forward is +x; boxes: the loader\'s gt_boxes'
+                 % lim, fontsize=10, color=INK)
     fig.tight_layout()
     fig.savefig(png, dpi=150)
     plt.close(fig)
@@ -989,6 +1043,10 @@ def write_readme(out, m):
           '0 = lowest; -1 = none, e.g. the Waymo side lidars), `lidar` (Waymo: 0 TOP, 1 FRONT, 2 SIDE_LEFT, 3 SIDE_RIGHT, '
           '4 REAR), `time_lag` (nuScenes, seconds before the keyframe), `sweep` (PandaSet, frames before the anchor at '
           '10 Hz).', '',
+          '**Axes.** Every npz is in its LOADER frame, whose forward axis differs by dataset: +x for Waymo, KITTI and '
+          'PandaSet (normative axes), **+y for nuScenes** (LIDAR_TOP, x to the right), **-x for Lyft** (sensor yaw '
+          '176-179 deg). Rotate nuScenes by -90 deg and Lyft by 180 deg about z to put forward on +x; the previews do '
+          'this (`to_display_frame`), the npz files are not rotated.', '',
           'Origins: Waymo the TOP extrinsic; nuScenes, KITTI and Lyft the lidar frame plus SHIFT_COOR; Pandar64 '
           '`pandaset_rings.ORIGIN` (the origin its ring labels and RING_PATTERN use); PandarGT the fitted origin in `%s`; '
           'both PandaSet origins plus SHIFT_COOR. Lines: Waymo from the TOP beam inclinations, nuScenes from the stored '
