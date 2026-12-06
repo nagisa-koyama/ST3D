@@ -1,4 +1,4 @@
-"""Item 99, D3 follow-up (experiments_md 20261003_05 §5 item 99; the paper session's request of 2026-12-07 ~04:50 JST):
+"""Item 99, D3 follow-up (experiments_md 20261003_05 §5 item 99; the paper session's request of 2026-12-07 ~04:35 JST):
 item 82's frame bootstrap of the Waymo AdaBN density term on RS, RS_A - C1_A, in place of O_A - C1_A (O2-based). ANALYSIS:
 target labels score only. CPU only, from stored result.pkl. In the container, from ST3D/tools:
 
