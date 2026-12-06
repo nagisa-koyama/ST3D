@@ -1,0 +1,36 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# Lyft-40 DENSITY row C1 under the grid's one network. ANALYSIS row (scored on Lyft-40 val labels). Submitted without asking
+# again once the Lyft-40 oracle 38489 passes its gate (this session's user, 2026-12-06 ~11:50 JST; bar 71.60 / 54.94).
+# = iassd-global-recount-pb-lyft40-lyft2nuscenes.yaml (rule PB's Lyft-40 C1-analog 30435: CenterPoint C1 30313's data, the
+# 13,926 exact-40-ring TRAIN frames thinned per range bin to nuScenes TRAIN's histogram, measured at startup with the budget
+# removed (HIST_DIST_BEFORE_POINT_BUDGET), then the recount; TRAIN budget 36,864, nuScenes eval block 28,672; 30 epochs,
+# global batch 6; x,y,z) with the Lyft-40 oracle's MODEL:
+#   - the x4 NPOINT_LIST of the Waymo oracle item98/iassd-x4-sourceonly-pb-waymo2nuscenes.yaml (38380);
+#   - mean_size = the Lyft-40 training block's own label means (the x4 Lyft-40 oracle item98/iassd-x4-oracle-pb-lyft40.yaml,
+#     38489; CPU job 38485 on the same 13,926 frames), in place of the x1 row's pooled-Lyft means, so O and C1 share one MODEL.
+# DATA_CONFIG_TAR stays nuScenes: the on-the-fly calibration measures its target on it (train.py), as 30313 / 30435 did.
+# Budget: rule PB's 36,864, re-measured on this file (census CPU job 38512, 1,000 strided TRAIN frames in training mode,
+# calibration installed as train.py, rate 0.061..2.615: P99 33,425, median 19,144 points entering the step; the x1 census
+# of 2026-10-24: 33,870 / 18,986); 1.93 copies per distinct point at the median (p10 1.46, p90 2.26). Rule PB item 5
+# (voxel fallback) is NOT applied.
+# The in-run eval is nuScenes val (beside, not read); the cell is Lyft-40 val, epoch 30, scored twice with
+# item98/iassd-x4-pb-evalonly-on-lyft40.yaml (= the oracle's eval block and MODEL; scripts/_item98_lyft40_scorings_20261207.sh),
+# the mean read by analysis/item98_lyft_row_read.py L40 C1 <job> 38489. CenterPoint's C1 30313 was scored on Lyft-40 val the
+# same way (eval twin, E2 31985).
+# Legal as an analysis row: Lyft (source) clouds and labels; nuScenes TRAIN clouds set the density target.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-global-recount-pb-lyft40-lyft2nuscenes.yaml
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286
+    POINT_HEAD:
+        TARGET_CONFIG:
+            BOX_CODER_CONFIG: {
+                'angle_bin_num': 12,
+                'use_mean_size': True,
+                'mean_size': [
+                    [4.75, 1.92, 1.71],
+                    [0.78, 0.75, 1.75],
+                    [1.77, 0.61, 1.42]
+                ]
+            }
