@@ -1,0 +1,46 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# PandarGT COUNT-MATCHED row L under the grid's one network. ANALYSIS row (PandarGT TRAIN labels train it, PandarGT val
+# labels score it). Submitted without asking again once the PandarGT oracle 38488 passed its gate (this session's user,
+# 2026-12-06 ~11:50 JST; gate read 2026-12-07 15:35 JST: rule A in the cone 82.15 / 73.37 against 76.75 / 62.76).
+# = item98/iassd-x4-oracle-pb-pandargt.yaml (the x4 PandarGT oracle O 38488) with exactly CenterPoint's L change (item 73
+# row 3, 37748 seed 666, item73/centerpoint-item73-l-latcount.yaml, against its oracle R1 29328):
+#   - DATA_CONFIG.TRAIN_FACTOR_SWAP.LATTICE_COUNT: per frame, LATTICE_THIN's mask (P's lattice, the same keys as
+#     item98/iassd-x4-lattice-pb-pandargt.yaml) gives P's count per 10-m horizontal-radius bin; L keeps a uniformly random
+#     subset of the UNTHINNED cloud with exactly that count in each bin (latcount's definition, item 29), frame-seeded.
+#     L - P is the arrangement at equal count. Training only, before augmentation, the values 37748 logged;
+#   - the TRAINING block's budget: rule PB's value for this block, 4,096 (census CPU job 38579 on this file, 1,000 strided
+#     PandarGT TRAIN frames in training mode: P99 3,014 points entering the step, median 2,487, max 3,109). Every frame is
+#     padded, 1.65 copies per distinct point at the median (p10 1.47, p90 1.97); the two D-FPS layers take every row,
+#     copies included, as on P. The eval block (PandarGT val in the cone, 73,728) is the oracle's, unchanged.
+# Rule PB item 5 (voxel fallback) is NOT applied. MODEL and OPTIMIZATION are the oracle's.
+# Scored as its oracle: rule A of the in-run epoch-115 result.pkl, PandarGT val in the 60-deg cone (analysis/
+# pandaset_rule_a_of_jobs.sh, device 1, cone true), then analysis/item98_pandaset_row_read.py PGT L <job> 38488. CenterPoint's
+# L 37748 was scored the same way (rule-A successor 37749).
+# Legal as an analysis row: PandarGT clouds and labels train it, as O; the counts come from PandarGT TRAIN clouds and the
+# lattice rule (nuScenes' published spec and TRAIN azimuth step).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-oracle-pb-pandargt.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        LATTICE_COUNT:
+            ORIGIN: [1.2202, -0.0013, 1.8727]
+            EL0: -30.67
+            EL_STEP: 1.33
+            N_LINES: 32
+            AZ_RES: 0.332
+            TOL: 0.15
+            EDGES: [0, 10, 20, 30, 40, 50, 60, 70, 1000]
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 4096,
+            'test': 4096
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT, the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
