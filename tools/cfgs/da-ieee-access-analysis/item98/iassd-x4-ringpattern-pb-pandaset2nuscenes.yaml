@@ -1,0 +1,45 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# Pandar64 LATTICE row P under the grid's one network. ANALYSIS row (Pandar64 val labels score it). Submitted only once the
+# Pandar64 oracle 38487 passes its gate (rule A on Pandar64 val over 360 deg >= 76.67 / 64.26; this session's user,
+# 2026-12-06 ~11:50 JST: a target's P / L / C1 go in once its oracle passes, without asking again).
+# = rule PB's x1 P (cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-pandaset2nuscenes.yaml, 30445: the data block of
+# CenterPoint P 28034, centerpoint-ringpattern-pandaset2nuscenes.yaml, the P_s->N lattice-thinning teacher: Pandar64 only,
+# one frame, SHIFT_COOR 0.3, RING_PATTERN = the HDL-32E 1.33-deg lattice within its published -30.67..+10.67-deg FOV and
+# one point per kept channel per 0.332-deg azimuth bin, channels from the label-free ring cache; the recount) plus the x4
+# NPOINT_LIST of the Waymo oracle 38380, as Lyft-40's P (38545) was built from 30433. MODEL then equals the x4 Pandar64
+# oracle's (item98/iassd-x4-oracle-pb-pandar64.yaml, 38487: Pandar64 TRAIN label means as mean_size, job 28124), and
+# OPTIMIZATION is the same IA-SSD PandaSet optimiser with 115 epochs (checked by analysis/item98_pandar64_rows_checks.py).
+# The training budget is rule PB's value for this block, 20,480 (census CPU job 38580 on this file, 1,000 strided Pandar64
+# TRAIN frames in training mode: P99 19,395 points entering the step, median 17,216, max 19,475; the x1 census 30419 gave the
+# same 20,480). Every frame is padded, 1.19 copies per distinct point at the median (p10 1.07, p90 1.32). SA layer 1's D-FPS
+# (16,384) selects among the rows; padding check (38580, 100 frames): duplicate centres on 27 frames, 213 per frame on average.
+# DATA_CONFIG_TAR stays nuScenes (28,672), as 28034 / 30445: its in-run evaluation (nuScenes val) is NOT read. The cell is
+# scored on Pandar64 val over 360 deg by scripts/_item98_pandar64_scorings_20261207.sh with
+# item98/iassd-x4-pb-evalonly-on-pandar64.yaml (the oracle's config under a second name), rule A of that result.pkl, as
+# CenterPoint's P 28034 was scored (E1 31983, factorswap-pandaset/centerpoint-factorswap-pandaset-evalonly-p-on-spin.yaml,
+# rule A); reader analysis/item98_pandaset_row_read.py P64 P <job> 38487.
+# Rule PB item 5 (voxel fallback) is NOT applied. Legal as an analysis row: Pandar64 clouds and labels train it, as O; the
+# lattice's inputs are nuScenes' published spec and TRAIN azimuth step and the label-free Pandar64 ring cache.
+# Every PandaSet job needs `--bind /home/koyama/code/ST3D:/root/ST3D` (the launcher binds the snapshot there).
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-pandaset2nuscenes.yaml
+DATA_CONFIG:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 20480,
+            'test': 20480
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT, the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as 38380 / 38487

@@ -119,6 +119,63 @@ def test_p64_wrong_input_is_a_problem(kw, why):
     assert why in out['problem'], out['problem']
 
 
+def oracle_p64_rescored(ckpt_run=RUN_O, ckpt_epoch=115, tag=None, scoring_cfg=None, in_own_log=False, lines_given=True):
+    """38487 re-scored by another job (40100): the test.py lines sit in that job's log, the entry names the scoring's pkl."""
+    label = 'P64_O (job 38487)'
+    ck = '/home/koyama/data/wandb/run-20261207_100000-%s/files/ckpt/checkpoint_epoch_%d.pth' % (ckpt_run, ckpt_epoch)
+    s_lines = scoring_log(scoring_cfg or m.TARGETS['P64']['scoring'], ck, tag or m.scoring_tag('O', '38487'))
+    own = train_log(m.TARGETS['P64']['cfgs']['O'], RUN_O) + (s_lines if in_own_log else [])
+    return (own, table(label, (40.0, 30.0), (77.0, 65.0)), [[label, m.scoring_pkl('O', '38487'), 0, False]],
+            s_lines if (lines_given and not in_own_log) else None, '40100' if not in_own_log else None)
+
+
+def test_p64_oracle_rescored_is_accepted():
+    out = m.read('P64', 'C1', '40005', '38487', p64_inputs(), oracle_p64_rescored())
+    assert 'problem' not in out, out
+    assert out['o_minus_row'] == pytest.approx((17.0, 20.0))
+    assert out['oracle_value']['scoring'] == 'eval-only, job 40100'
+    assert 're-scoring of its epoch-115 checkpoint (eval-only, job 40100)' in m.report(out)
+    out = m.read('P64', 'C1', '40005', '38487', p64_inputs(), oracle_p64_rescored(in_own_log=True))
+    assert 'problem' not in out, out                                 # a scoring inside 38487's own job is accepted too
+    assert m.read('P64', 'C1', '40005', '38487', p64_inputs(), oracle_p64())['oracle_value']['scoring'] == 'in-run'
+
+
+@pytest.mark.parametrize('kw', [dict(ckpt_run=RUN_R), dict(ckpt_epoch=114), dict(tag='i98_P64_O_x4_s666_38488'),
+                                dict(scoring_cfg=A + 'iassd-x4-lattice-pb-pandargt.yaml'), dict(lines_given=False)])
+def test_p64_oracle_rescored_wrong_is_a_problem(kw):
+    out = m.read('P64', 'C1', '40005', '38487', p64_inputs(), oracle_p64_rescored(**kw))
+    assert 'problem' in out and 'scoring i98_P64_O_x4_s666_38487' in out['problem'], out
+
+
+def test_gate_line_only_for_o():
+    o = m.read('P64', 'O', '38487', '38487', oracle_p64(), oracle_p64())
+    assert 'gate: bar 76.67 / 64.26: PASSES' in m.report(o) and 'O - O' not in m.report(o)
+    lines, _, ent = oracle_p64()
+    low = (lines, table('P64_O (job 38487)', (40.0, 30.0), (77.0, 64.0)), ent)
+    assert 'gate: bar 76.67 / 64.26: BELOW BAR' in m.report(m.read('P64', 'O', '38487', '38487', low, low))
+    pgt_low = (pgt_inputs(row='O', job='38488', run=RUN_O)[0], table('PGT_O (job 38488)', (25.0, 22.0), (76.70, 73.37)),
+               oracle_pgt()[2])
+    assert 'BELOW BAR' in m.report(m.read('PGT', 'O', '38488', '38488', pgt_low, pgt_low))
+    row = m.report(m.read('PGT', 'P', '40001', '38488', pgt_inputs(), oracle_pgt()))
+    assert 'gate' not in row and 'bar' not in row and 'O - P' in row
+
+
+def test_p64_inputs_follow_the_sidecar(tmp_path, monkeypatch):
+    """inputs() reads the scoring job's log when item98_P64_O_scoring.json names another job."""
+    import json as _json
+    (tmp_path / 'item98_P64_O.txt').write_text('t')
+    (tmp_path / 'item98_P64_O.json').write_text(_json.dumps([['P64_O (job 38487)', 'x', 0, False]]))
+    (tmp_path / 'item98_P64_O_scoring.json').write_text(_json.dumps({'train_job': '38487', 'scoring_job': '40100'}))
+    seen = []
+    monkeypatch.setattr(m, 'log_lines', lambda j: seen.append(str(j)) or ['log of %s' % j])
+    got = m.inputs('P64', 'O', '38487', str(tmp_path))
+    assert sorted(seen) == ['38487', '40100'] and got[3] == ['log of 40100'] and got[4] == '40100'
+    (tmp_path / 'item98_P64_O_scoring.json').write_text(_json.dumps({'train_job': '38487', 'scoring_job': '38487'}))
+    seen.clear()
+    got = m.inputs('P64', 'O', '38487', str(tmp_path))
+    assert seen == ['38487'] and got[3] is None
+
+
 def test_unknown_target_or_row():
     with pytest.raises(ValueError):
         m.read('KITTI', 'P', '1', '2', pgt_inputs(), oracle_pgt())
