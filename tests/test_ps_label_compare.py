@@ -92,3 +92,24 @@ def test_main_reads_pickles_and_exits_by_verdict(tmp_path):
     del b['f0001']
     pickle.dump(b, open(pb, 'wb'))
     assert m.main([str(pa), str(pb)]) == 1
+
+
+
+def test_amended_bar_from_a_same_code_pair():
+    """Item 108: count differences that keep every total (a box near a cut kept in one frame, dropped in another) fail the
+    0.99 default but pass a bar set from a same-code pair, and fail once they exceed that pair's count differences."""
+    a = _files()
+    b = _copy(a)
+    keys = list(b)
+    for i in range(0, 40, 2):                   # 40 frames change count, totals unchanged
+        src, dst = b[keys[i]]['gt_boxes'], b[keys[i + 1]]['gt_boxes']
+        b[keys[i + 1]]['gt_boxes'] = np.vstack([dst, src[:1]])
+        b[keys[i]]['gt_boxes'] = src[1:]
+    r = m.compare(a, b)
+    assert r['frames_count_diff'] == 40 and not r['totals_disagree'] and not r['pass']
+    assert m.compare(a, b, min_identical=0.76, max_count_diff=40)['pass']
+    assert not m.compare(a, b, min_identical=0.76, max_count_diff=39)['pass']
+    assert not m.compare(a, b, min_identical=0.90, max_count_diff=40)['pass']   # 260 / 300 = 0.867 identical
+    c = _copy(a)
+    del c['f0003']
+    assert not m.compare(a, c, min_identical=0.0, max_count_diff=10 ** 6)['pass']   # the frame set still binds

@@ -2,7 +2,8 @@
 stored labels of an earlier row on the same frozen teacher (experiments_md 20261003_05 §5 item 108: a second student seed
 must label exactly as the first did, so the code drift since the first row is shown not to reach the labels).
 
-    python3 analysis/ps_label_compare.py <a.pkl> <b.pkl> [--out <json>] [--tol 0.01]
+    python3 analysis/ps_label_compare.py <a.pkl> <b.pkl> [--out <json>] [--tol 0.01] [--min_identical 0.99]
+                                         [--max_count_diff N]
 
 Each file maps frame_id -> entry with entry['gt_boxes'] (N, 9): x, y, z, dx, dy, dz, heading, label, score. The label
 carries the pipeline's sentinels: +c positive of class c, -c the ignore band of class c, -99 class-less ignore.
@@ -10,6 +11,9 @@ A frame is IDENTICAL when both files hold the same number of boxes and, after so
 x, y), every value agrees within --tol. Verdict PASS when (1) the frame sets are equal, (2) at least 99 % of frames are
 identical, and (3) every per-label total (each positive class, each ignore class, -99) agrees within 0.5 % (relative, or
 exactly when a total is below 200). Exit 0 on PASS, 1 on FAIL. Reads files only.
+--min_identical / --max_count_diff set the bar from two runs of ONE code on the same teacher (item 108: 29334 vs 30213 agree
+on 76.3 % of frames, 642 count-differing; GPU run-to-run variation moves teacher scores in the fifth decimal, so boxes near a
+cut fall on either side). The 0.99 default fails such a pair.
 """
 import argparse
 import json
@@ -62,7 +66,7 @@ def totals_agree(ta, tb):
     return bad
 
 
-def compare(a, b, tol=0.01):
+def compare(a, b, tol=0.01, min_identical=FRAME_SHARE, max_count_diff=None):
     fa, fb = set(a), set(b)
     common = sorted(fa & fb, key=str)
     count_diff, value_diff, max_abs = [], [], 0.0
@@ -86,7 +90,9 @@ def compare(a, b, tol=0.01):
                totals_a={str(k): v for k, v in sorted(ta.items())}, totals_b={str(k): v for k, v in sorted(tb.items())},
                totals_disagree=bad_tot, examples_count_diff=[str(f) for f in count_diff[:5]],
                examples_value_diff=[str(f) for f in value_diff[:5]])
-    res['pass'] = bool(fa == fb and n > 0 and res['identical_share'] >= FRAME_SHARE and not bad_tot)
+    res.update(min_identical=min_identical, max_count_diff=max_count_diff)
+    res['pass'] = bool(fa == fb and n > 0 and res['identical_share'] >= min_identical and not bad_tot
+                       and (max_count_diff is None or len(count_diff) <= max_count_diff))
     return res
 
 
@@ -96,10 +102,12 @@ def main(argv=None):
     ap.add_argument('b')
     ap.add_argument('--out', default=None)
     ap.add_argument('--tol', type=float, default=0.01)
+    ap.add_argument('--min_identical', type=float, default=FRAME_SHARE)
+    ap.add_argument('--max_count_diff', type=int, default=None)
     args = ap.parse_args(argv)
     a = pickle.load(open(args.a, 'rb'))
     b = pickle.load(open(args.b, 'rb'))
-    res = compare(a, b, args.tol)
+    res = compare(a, b, args.tol, args.min_identical, args.max_count_diff)
     res.update(file_a=args.a, file_b=args.b)
     txt = json.dumps(res, indent=1)
     print(txt)
