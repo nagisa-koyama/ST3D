@@ -1,0 +1,14 @@
+# A4 STAGE 3, SEED 667 (experiments_md 20261003_05 §5 item 101, "Seed 667 of the A4 chain", approved 2026-12-05 20:30 JST;
+# procedure 20261017_09 §4.1). = the seed-666 stage-3 config (centerpoint-accum-procdepth-st3d-nuscenes2waymo.yaml, 29511)
+# with ONLY the two cut lines replaced by the cuts that stage 2 (38471, scripts/_a4_stage2_cuts_s667.sh) re-derived by the
+# pre-declared rules B / A for the seed-667 teacher (38428 resumed as 38469, W&B 2ryzffgo, epoch 20):
+#   /home/koyama/data/pseudo_labels/a4procdepth_s667_ep20_cuts.json: rule B SCORE 0.17 / 0.36 / 0.33, rule A NEG 0.147 / 0.173 /
+#   0.130, nothing raised (seed 666, 29375: SCORE 0.17 / 0.34 / 0.33, NEG 0.142 / 0.175 / 0.133).
+# Everything else (teacher recipe, 27566's SELF_TRAIN block, rule-G target SHIFT_COOR -0.044, SAMPLED_INTERVAL 10) is inherited.
+# Launch: 29511's command with --seed 667 --ddp_sampler_seed, 2 GPUs x 3, per-GPU BN; --pretrained_model and
+# --pretrained_model_teacher = 38469's epoch 20 (scripts via ckpt_of_job.sh 38469 20).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-st3d-nuscenes2waymo.yaml
+
+SELF_TRAIN:
+    SCORE_THRESH: [0.17, 0.36, 0.33]
+    NEG_THRESH: [0.147, 0.173, 0.130]
