@@ -1,0 +1,19 @@
+# One-GPU smoke of spunet-pandaset64-xyz.yaml (experiments_md episodes/20261210_01): 2 train and 1 val sequences for 2
+# epochs, with the overrides of spunet-p1-a2-intensity-smoke.yaml. Its numbers mean nothing.
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64-xyz.yaml
+
+DATA:
+  SPLITS:
+    train: ['035', '041']
+    val: ['097']
+  EXPECT_SEQUENCES: {train: 2, val: 1}
+
+OPTIMIZATION:
+  BATCH_SIZE: 4
+  NUM_EPOCHS: 2
+  SAVE_EVERY: 1
+  MAX_CKPT: 2
+  LOG_EVERY: 5
+
+EVAL:
+  EVERY: 1

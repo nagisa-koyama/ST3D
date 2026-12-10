@@ -50,9 +50,18 @@ def offset2batch(offset):
 
 class SpUNet(nn.Module):
     def __init__(self, in_channels, num_classes, base_channels=32, channels=(32, 64, 128, 256, 256, 128, 96, 96),
-                 layers=(2, 3, 4, 6, 2, 2, 2, 2)):
+                 layers=(2, 3, 4, 6, 2, 2, 2, 2), feature_columns=None):
         super().__init__()
         assert len(layers) % 2 == 0 and len(layers) == len(channels)
+        # MODEL.FEATURE_COLUMNS (pcseg only; experiments_md 20261210_01): the columns of batch['feat'] (x, y, z,
+        # intensity) the network sees. Selected HERE, the one place every caller goes through (training, the in-run
+        # evaluation, TTA, the smokes), so the loaders' samples and random draws stay those of the 4-channel rows.
+        # None: feat is used as it comes, the path of every row before.
+        if feature_columns is not None:
+            feature_columns = [int(c) for c in feature_columns]
+            if len(feature_columns) != in_channels or len(set(feature_columns)) != in_channels or min(feature_columns) < 0:
+                raise ValueError('FEATURE_COLUMNS %s does not name %d distinct columns' % (feature_columns, in_channels))
+        self.feature_columns = feature_columns
         self.num_stages = len(layers) // 2
         norm_fn = partial(nn.BatchNorm1d, eps=1e-3, momentum=0.01)
         block = BasicBlock
@@ -103,6 +112,8 @@ class SpUNet(nn.Module):
 
     def forward(self, batch):
         grid_coord, feat, offset = batch['grid_coord'], batch['feat'], batch['offset']
+        if self.feature_columns is not None:
+            feat = feat[:, self.feature_columns].contiguous()
         b = offset2batch(offset)
         sparse_shape = torch.add(torch.max(grid_coord, dim=0).values, 96).tolist()
         x = spconv.SparseConvTensor(

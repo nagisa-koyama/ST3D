@@ -1,0 +1,10 @@
+# pcseg on PandaSet Pandar64 WITHOUT the intensity input (experiments_md episodes/20261210_01 part A; user 2026-12-10).
+# spunet-pandaset64.yaml with the network reading x, y, z only: the stem convolution has 3 input channels instead of 4. The
+# loader, the voxel draw, the augmentation, the optimiser and the length are the 4-channel row's
+# (tests/test_pcseg_xyz_adabn.py). Scored on its own sensor it is an oracle (ANALYSIS); on the other sensor it is a
+# source-only row without intensity.
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64.yaml
+
+MODEL:
+  IN_CHANNELS: 3
+  FEATURE_COLUMNS: [0, 1, 2]        # x, y, z of (x, y, z, intensity)

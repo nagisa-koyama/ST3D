@@ -112,7 +112,20 @@ def build_model(cfg, num_classes):
     if m.NAME != 'SpUNet':
         raise ValueError('unknown MODEL.NAME %s' % m.NAME)
     return SpUNet(in_channels=int(m.IN_CHANNELS), num_classes=num_classes, channels=tuple(m.CHANNELS),
-                  layers=tuple(m.LAYERS))
+                  layers=tuple(m.LAYERS), feature_columns=m.get('FEATURE_COLUMNS', None))
+
+
+def build_stats_dataset(cfg, logger=None):
+    """The TRAIN split in the eval-mode view (no augmentation, frame-keyed voxel draw, no factor op): the clouds AdaBN
+    re-estimates the normalisation statistics on (experiments_md 20261210_01). PandaSet only so far."""
+    d = cfg.DATA
+    if d.NAME != 'PandasetSeg':
+        raise NotImplementedError('AdaBN statistics loader for %s' % d.NAME)
+    if d.get('FACTOR_SWAP', None) is not None or d.get('EVAL_PERTURB', None) is not None:
+        raise ValueError('AdaBN statistics are read on the sensor\'s own clouds: use the config without a factor block')
+    from pcseg.pandaset_seg import PandasetSeg
+    common = {k: d[k] for k in ('ROOT', 'LIDAR_DEVICE', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
+    return PandasetSeg(dict(common, SEQUENCES=d.SPLITS.train), False, logger)
 
 
 def main(argv=None):
@@ -216,6 +229,9 @@ def main(argv=None):
         logger.info('GLOBAL_LOSS_MEAN %s: %s' % (global_mean, 'every point weighs 1 / N over all ranks, as on one GPU'
                                                  if global_mean else "each rank's own mean, averaged (Pointcept)"))
     logger.info('model %s: %d parameters' % (cfg.MODEL.NAME, sum(p.numel() for p in model.parameters())))
+    if cfg.MODEL.get('FEATURE_COLUMNS', None) is not None:
+        logger.info('FEATURE_COLUMNS %s of (x, y, z, intensity): the network sees no other column'
+                    % list(cfg.MODEL.FEATURE_COLUMNS))
     optimizer = engine.build_optimizer(model, opt)
     scheduler = engine.build_scheduler(optimizer, opt, iters_per_epoch * epochs)
     amp = bool(opt.get('AMP', True))

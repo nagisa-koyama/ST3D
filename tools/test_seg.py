@@ -27,6 +27,10 @@ def parse_args(argv=None):
     p.add_argument('--no_tta', action='store_true')
     p.add_argument('--no_plain', action='store_true')
     p.add_argument('--workers', type=int, default=4)
+    p.add_argument('--adabn_frames', type=int, default=0,
+                   help='re-estimate every BatchNorm layer on this many strided frames of the config\'s TRAIN split, without '
+                        'labels or augmentation, before scoring (AdaBN; experiments_md 20261210_01); 0 = as trained')
+    p.add_argument('--adabn_batch', type=int, default=4)
     p.add_argument('--merge', default=None, help='a directory of shard files to merge (no GPU)')
     return p.parse_args(argv)
 
@@ -100,6 +104,24 @@ def main(argv=None):
     model = train_seg.build_model(cfg, len(names)).to(device)
     epoch = engine.load_checkpoint(args.ckpt, model)
     model.eval()
+    adabn = None
+    if args.adabn_frames:
+        if args.num_shards != 1:
+            raise ValueError('AdaBN with shards: every shard would re-estimate; score in one job')
+        from pcseg import adabn as adabn_mod
+        stats_set = train_seg.build_stats_dataset(cfg)
+        frames = adabn_mod.strided(len(stats_set), args.adabn_frames)
+        loader = torch.utils.data.DataLoader(stats_set, batch_size=args.adabn_batch, sampler=frames,
+                                             num_workers=args.workers, collate_fn=collate)
+        t0 = time.time()
+        saved, seen = adabn_mod.reestimate_bn(model, loader, device)
+        gap = adabn_mod.bn_gap(model, saved)
+        adabn = {'frames': len(seen), 'of': len(stats_set), 'batch': args.adabn_batch, 'first': seen[0], 'last': seen[-1],
+                 'sequences': list(stats_set.sequences), 'seconds': time.time() - t0, 'gap': gap,
+                 'mean_shift': sum(g['mean_shift'] for g in gap) / len(gap),
+                 'abs_log_sd_ratio': sum(g['abs_log_sd_ratio'] for g in gap) / len(gap)}
+        print('AdaBN: %d BatchNorm layers on %d of %d TRAIN frames (no labels); mean shift %.4f, |log sd ratio| %.4f'
+              % (len(gap), len(seen), len(stats_set), adabn['mean_shift'], adabn['abs_log_sd_ratio']), flush=True)
     idx = list(range(args.shard, len(val), args.num_shards))
     cone = cfg.get('EVAL', {}).get('CONE', None)
     cone = None if cone is None else (float(cone.FOV_DEG), float(cone.get('HEADING_DEG', 0.0)))
@@ -107,6 +129,8 @@ def main(argv=None):
     res = {'cfg_file': args.cfg_file, 'ckpt': os.path.abspath(args.ckpt), 'epoch': epoch, 'shard': args.shard,
            'num_shards': args.num_shards, 'frames_in_shard': len(idx), 'commit': head_commit(),
            'slurm_job': os.environ.get('SLURM_JOB_ID'), 'gpu': torch.cuda.get_device_name(0)}
+    if adabn is not None:
+        res['adabn'] = adabn
     if not args.no_plain:
         t0 = time.time()
         loader = torch.utils.data.DataLoader(
