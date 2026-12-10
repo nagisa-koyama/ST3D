@@ -13,20 +13,24 @@
 # gate. The script refuses to write over a non-empty item98_P64_<row>.txt (FORCE=1 overrides), so an in-run O value and a
 # re-scored one never mix.
 # Usage (from ST3D/tools, inside a 1-GPU allocation):  bash scripts/_item98_pandar64_scorings_20261207.sh <train job> <row>
+# SEED=667 OUT_DIR=/home/koyama/data/item118 (item 118; defaults 666 and /home/koyama/data/item98): the training seed in the
+# tag, and where the rule-A files go.
 # Do not edit while a job runs it. ANALYSIS: target labels score only.
 set -u
+SEED=${SEED:-666}
 cd /home/koyama/code/ST3D/tools
 J=${1:?usage: _item98_pandar64_scorings_20261207.sh <train job> <row>}
 ROW=${2:?usage: _item98_pandar64_scorings_20261207.sh <train job> <row>}
 CFG=cfgs/da-ieee-access-analysis/item98/iassd-x4-pb-evalonly-on-pandar64.yaml
-D=/home/koyama/data/item98
+D=${OUT_DIR:-/home/koyama/data/item98}
+mkdir -p "$D"
 if [ -s "$D/item98_P64_${ROW}.txt" ] && [ "${FORCE:-0}" != 1 ]; then
   echo "item98: $D/item98_P64_${ROW}.txt exists; not scoring again (FORCE=1 overrides)" >&2; exit 3
 fi
 C=$(bash analysis/ckpt_of_job.sh "$J" 115) || { echo "item98: no epoch-115 checkpoint for $J" >&2; exit 1; }
-tag=i98_P64_${ROW}_x4_s666_${J}
+tag=i98_P64_${ROW}_x4_s${SEED}_${J}
 echo "=== item98 $tag (train job $J, epoch 115, $C) ($(date '+%F %T')) ==="
-WANDB_NOTES="Item 98 (T05 §5 item 98), ANALYSIS, eval only: the x4 IA-SSD Pandar64 row $ROW, training job $J (seed 666, 1 GPU x 6, rule PB) scored on Pandar64 val over 360 deg; rule A on CPU after it." \
+WANDB_NOTES="Item 98 (T05 §5 item 98), ANALYSIS, eval only: the x4 IA-SSD Pandar64 row $ROW, training job $J (seed $SEED, 1 GPU x 6, rule PB) scored on Pandar64 val over 360 deg; rule A on CPU after it." \
   bash analysis/eval_checkpoint.sh "$CFG" "$C" "$tag" 20261206_i98 < /dev/null
 s=$?; echo "exit $s"; [ $s -eq 0 ] || exit $s
 PKL=/home/koyama/code/ST3D/output/da-ieee-access-analysis/item98/iassd-x4-pb-evalonly-on-pandar64/20261206_i98/eval/epoch_115/val/$tag/result.pkl

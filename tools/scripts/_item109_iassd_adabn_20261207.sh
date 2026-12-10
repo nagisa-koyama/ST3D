@@ -17,6 +17,8 @@
 #   bash scripts/_item109_iassd_adabn_20261207.sh <waymo|kitti|lyft40>   ROWS="O P" scores a subset of rows, SCORINGS=none one
 #   scoring; SUFFIX=_d2 appends to the tags (a second `none` draw after a procedure-check miss writes beside the first, never
 #   over it); DRY=1 prints the commands (exit 3 if a checkpoint is missing).
+#   JOBS="P=<job> L=<job>" SEED=667 OUT_ROOT=/home/koyama/data/item118/adabn (item 118) scores other training jobs of the same
+#   configs: every row in ROWS must then be named in JOBS, so a seed-666 checkpoint is never scored under another seed's name.
 # From ST3D/tools, inside a 1-GPU allocation on a6000_ada / a6000 (the GPU generation of the recorded scorings). Do not edit
 # while a job runs it.
 set -u
@@ -26,7 +28,9 @@ DRY=${DRY:-0}
 ROWS=${ROWS:-O P L C1}
 SCORINGS=${SCORINGS:-none target}
 SUFFIX=${SUFFIX:-}
-OUT=/home/koyama/data/item109/$TGT
+SEED=${SEED:-666}
+JOBS=${JOBS:-}
+OUT=${OUT_ROOT:-/home/koyama/data/item109}/$TGT
 A=cfgs/da-ieee-access-analysis/item98
 declare -A JOB CFG TRAIN
 case $TGT in
@@ -50,6 +54,12 @@ case $TGT in
                [L]=$A/iassd-x4-pb-evalonly-on-lyft40.yaml [C1]=$A/iassd-x4-pb-evalonly-on-lyft40.yaml) ;;
   *) echo "item109: unknown target $TGT (waymo, kitti, lyft40)" >&2; exit 2 ;;
 esac
+if [ -n "$JOBS" ]; then
+  JOB=()
+  for kv in $JOBS; do JOB[${kv%%=*}]=${kv#*=}; done
+elif [ "$SEED" != 666 ]; then
+  echo "item109: SEED=$SEED needs JOBS" >&2; exit 2
+fi
 for R in $ROWS; do [ -n "${JOB[$R]:-}" ] || { echo "item109: unknown row $R (O, P, L, C1)" >&2; exit 2; }; done
 for S in $SCORINGS; do case $S in none|target) ;; *) echo "item109: unknown scoring $S (none, target)" >&2; exit 2 ;; esac; done
 case $SUFFIX in ''|_[a-z0-9]*) ;; *) echo "item109: SUFFIX must be empty or _<letters/digits>" >&2; exit 2 ;; esac
@@ -109,7 +119,7 @@ for R in $ROWS; do
   echo "# ckpt $R $J $C cfg ${CFG[$R]}" >> $SUM
   for S in $SCORINGS; do
     T=$(tag_of $R $S)
-    WANDB_NOTES="Item 109 (T05 §5), ANALYSIS, eval only: the x4 IA-SSD $TGT row $R of item 98 (training job $J, seed 666, epoch $EP), scoring $S ($([ $S = none ] && echo 'as trained, procedure check' || echo 'full AdaBN on 1,000 strided target TRAIN frames, no labels'))." \
+    WANDB_NOTES="Item 109 (T05 §5), ANALYSIS, eval only: the x4 IA-SSD $TGT row $R of item 98 (training job $J, seed $SEED, epoch $EP), scoring $S ($([ $S = none ] && echo 'as trained, procedure check' || echo 'full AdaBN on 1,000 strided target TRAIN frames, no labels'))." \
       ev ${R}_${S}${SUFFIX}_$J bash analysis/adabn_eval.sh ${CFG[$R]} $C $S 1.0 $T --extra_tag $T --eval_tag $T
   done
 done

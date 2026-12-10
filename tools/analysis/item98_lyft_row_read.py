@@ -101,10 +101,10 @@ def parse(lines):
     return out
 
 
-def value(parsed, target, row, job, how, train_cfg, score_cfg):
+def value(parsed, target, row, job, how, train_cfg, score_cfg, seed=666):
     """The job's value: dict(car, ped, scorings, spread) or dict(problem=...)."""
     t = TARGETS[target]
-    tag = lambda r: 'i98_%s_%s_x4_s666_%s_r%d' % (target, row, job, r)  # noqa: E731
+    tag = lambda r: 'i98_%s_%s_x4_s%s_%s_r%d' % (target, row, seed, job, r)  # noqa: E731
     sc, problems = [], []
     if how == 'inrun+r2':
         tr = parsed['train']

@@ -18,9 +18,9 @@ from item97_read import blocks  # noqa: E402
 ORACLE = (64.4493, 53.1148)   # 38380, mean of 38381's two scorings (/home/koyama/data/item98/item98_gate.json)
 
 
-def read(lines, train_job, row):
+def read(lines, train_job, row, seed=666):
     B = blocks(lines)
-    sc = [B.get('i98_W_%s_x4_s666_%s_r%d' % (row, train_job, r)) for r in (1, 2)]
+    sc = [B.get('i98_W_%s_x4_s%s_%s_r%d' % (row, seed, train_job, r)) for r in (1, 2)]
     if any(x is None or 'car' not in x for x in sc):
         return dict(problem='a scoring is missing', scorings=sc)
     car = tuple((sc[0]['car'][m] + sc[1]['car'][m]) / 2 for m in (0, 1))

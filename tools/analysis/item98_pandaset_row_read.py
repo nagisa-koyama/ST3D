@@ -53,14 +53,14 @@ CELL = r'(-?\d+\.\d+) /\s*(-?\d+\.\d+)'
 LINE_RE = re.compile(r'^(?P<label>\S.*?)\s+' + CELL + r'\s+' + CELL + r'\s*$')
 
 
-def scoring_tag(row, job):
-    return 'i98_P64_%s_x4_s666_%s' % (row, job)
+def scoring_tag(row, job, seed=666):
+    return 'i98_P64_%s_x4_s%s_%s' % (row, seed, job)
 
 
-def scoring_pkl(row, job):
+def scoring_pkl(row, job, seed=666):
     """Where test.py writes the P64 eval-only scoring's predictions (output/<group>/<cfg stem>/<extra tag>/eval/...)."""
     return str(REPO / 'output' / 'da-ieee-access-analysis' / 'item98' / 'iassd-x4-pb-evalonly-on-pandar64' / EXTRA_TAG /
-               'eval' / ('epoch_%d' % EPOCH) / 'val' / scoring_tag(row, job) / 'result.pkl')
+               'eval' / ('epoch_%d' % EPOCH) / 'val' / scoring_tag(row, job, seed) / 'result.pkl')
 
 
 def parse_log(lines):
@@ -101,7 +101,7 @@ def parse_table(text):
     return protos, rows
 
 
-def value(target, row, job, log_lines, table_text, entries, scoring_lines=None, scoring_job=None):
+def value(target, row, job, log_lines, table_text, entries, scoring_lines=None, scoring_job=None, seed=666):
     """The job's value dict(rule_a, as_scored, label, pkl, scoring) or dict(problem=...). `scoring_lines` is the log of the
     job that ran the eval-only scoring when that is not the training job itself (`scoring_job`)."""
     t = TARGETS[target]
@@ -119,10 +119,10 @@ def value(target, row, job, log_lines, table_text, entries, scoring_lines=None, 
     if e_label != label or device != t['device'] or cone is not t['cone']:
         problems.append('rule-A entry %s / device %s / cone %s, want %s / %s / %s' % (e_label, device, cone, label,
                                                                                     t['device'], t['cone']))
-    rescored = target == 'P64' and (row != 'O' or pkl == scoring_pkl(row, job))
+    rescored = target == 'P64' and (row != 'O' or pkl == scoring_pkl(row, job, seed))
     if rescored:
-        want = scoring_pkl(row, job)
-        tag = scoring_tag(row, job)
+        want = scoring_pkl(row, job, seed)
+        tag = scoring_tag(row, job, seed)
         tests = parse_log(scoring_lines)['tests'] if scoring_lines is not None else lg['tests']
         runs = [x for x in tests if x['eval_tag'] == tag]
         ck = '-%s/files/ckpt/checkpoint_epoch_%d.pth' % (lg['first_run'], EPOCH)

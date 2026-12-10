@@ -88,7 +88,7 @@ def parse(lines):
     return out
 
 
-def value(parsed, row, job):
+def value(parsed, row, job, seed=666):
     """The job's value: dict(car, ped, scorings, spread) or dict(problem=...)."""
     cfg_file = CFGS[row]
     sc, problems = [], []
@@ -101,7 +101,7 @@ def value(parsed, row, job):
         problems.append('no in-run epoch-%d Car block in %s' % (EPOCH, job))
     else:
         sc.append(dict(name='in-run', car=tr['car'], ped=tr['ped'], wandb=parsed['first_run']))
-    tag = 'i98_K_%s_x4_s666_%s_r2' % (row, job)
+    tag = 'i98_K_%s_x4_s%s_%s_r2' % (row, seed, job)
     s = parsed['tags'].get(tag)
     if s is None or s['car'] is None:
         problems.append('scoring %s missing' % tag)
