@@ -40,11 +40,12 @@ def _assign(flat, params):
         i += p.numel()
 
 
-def two_task_backward(loss_a, loss_b, shared, own_a, own_b, mode, groups=None):
+def two_task_backward(loss_a, loss_b, shared, own_a, own_b, mode, groups=None, names=('det', 'seg')):
     """Fill .grad of every parameter; returns the conflict statistics. It writes .grad itself, so under DDP the caller
     turns DDP's own synchronisation off before the forward pass.
 
-    groups: {name: parameters}, in the order of `shared`, for a cosine per trunk stage."""
+    groups: {name: parameters}, in the order of `shared`, for a cosine per trunk stage. names: the tasks' names
+    in the statistics."""
     if mode not in MODES:
         raise ValueError('unknown gradient mode %r (known %s)' % (mode, MODES))
     flat, n = [], len(shared)
@@ -56,7 +57,8 @@ def two_task_backward(loss_a, loss_b, shared, own_a, own_b, mode, groups=None):
     _assign(pcgrad_two(a, b) if mode == 'pcgrad' else a + b, shared)
     na, nb = a.norm(), b.norm()
     cos = lambda x, y: float(torch.dot(x, y) / (x.norm() * y.norm()).clamp_min(1e-30))  # noqa: E731
-    stats = {'cos': cos(a, b), 'norm_det': float(na), 'norm_seg': float(nb), 'conflict': float(torch.dot(a, b) < 0)}
+    stats = {'cos': cos(a, b), 'norm_' + names[0]: float(na), 'norm_' + names[1]: float(nb),
+             'conflict': float(torch.dot(a, b) < 0)}
     i = 0
     for name, params in (groups or {}).items():
         m = sum(p.numel() for p in params)

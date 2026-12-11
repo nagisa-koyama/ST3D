@@ -1,4 +1,5 @@
-"""Joint detection + segmentation training on PandaSet, source only (experiments_md 20261211_01).
+"""Joint training of detection and a second task (point segmentation, or shape-only occupancy) on PandaSet, source only
+(experiments_md 20261211_01, 20261211_03).
 
     ENTRY=train_mtl.py BATCH=6 WANDB_NOTES="..." scripts/submit.sh --nice=100 ... \
         scripts/run_seg.sh cfgs/pcseg/mtl/<x>.yaml [tag] [run_name] [--sync_bn] [...]
@@ -70,9 +71,16 @@ def check_cfg(cfg, name):
     seg = [cfg.MODEL.get('SEG_HEAD', None), cfg.DATA_CONFIG.get('SEG', None), cfg.DATA_CONFIG_TAR.get('SEG', None)]
     if len({x is None for x in seg}) != 1:
         raise ValueError('%s: MODEL.SEG_HEAD, DATA_CONFIG.SEG and DATA_CONFIG_TAR.SEG go together' % name)
+    occ = [cfg.MODEL.get('OCC_HEAD', None), cfg.DATA_CONFIG.get('OCC', None)]
+    if len({x is None for x in occ}) != 1:
+        raise ValueError('%s: MODEL.OCC_HEAD and DATA_CONFIG.OCC go together' % name)
+    if cfg.DATA_CONFIG_TAR.get('OCC', None):
+        raise ValueError('%s: the occupancy teacher belongs to the source; the target has none' % name)
+    if occ[0] is not None and seg[0] is not None:
+        raise ValueError('%s: one auxiliary task per row, SEG_HEAD or OCC_HEAD' % name)
     if cfg.MTL.GRADIENT not in MODES:
         raise ValueError('%s: MTL.GRADIENT %s not in %s' % (name, cfg.MTL.GRADIENT, MODES))
-    if cfg.MTL.GRADIENT == 'pcgrad' and seg[0] is None:
+    if cfg.MTL.GRADIENT == 'pcgrad' and seg[0] is None and occ[0] is None:
         raise ValueError('%s: PCGrad needs two tasks' % name)
 
 
@@ -193,8 +201,9 @@ def main(argv=None):
         raise ValueError('--eval_only needs --ckpt')
     core = model
     n_par = [sum(p.numel() for p in g) for g in core.parameter_split()]
-    logger.info('parameters: shared trunk %d, detection only %d, segmentation only %d; GRADIENT %s, SEG_WEIGHT %s, '
-                'sync_bn %s' % (*n_par, cfg.MTL.GRADIENT, cfg.MTL.SEG_WEIGHT, args.sync_bn))
+    logger.info('parameters: shared trunk %d, detection only %d, second task (%s) only %d; GRADIENT %s, SEG_WEIGHT %s, '
+                'OCC_WEIGHT %s, sync_bn %s' % (*n_par[:2], core.aux_task, n_par[2], cfg.MTL.GRADIENT,
+                                               cfg.MTL.SEG_WEIGHT, cfg.MTL.get('OCC_WEIGHT', None), args.sync_bn))
     model.train()
     if world > 1:
         model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[torch.cuda.current_device()])

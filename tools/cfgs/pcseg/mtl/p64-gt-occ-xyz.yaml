@@ -1,0 +1,16 @@
+# Detection + shape-only occupancy on the same frames, otherwise p64-gt-det-xyz.yaml (experiments_md 20261211_03).
+# The teacher is built from Pandar64 clouds, poses and Pandar64 boxes (tools/analysis/pcseg_occ_shape_build.py): no point
+# label, nothing of PandarGT. It teaches on the 45 train sequences that carry point labels, as p64-gt-joint-xyz.yaml.
+_BASE_CONFIG_: cfgs/pcseg/mtl/p64-gt-det-xyz.yaml
+
+DATA_CONFIG:
+    OCC:
+        ROOT: /storage/pcseg/occ_shape_p64/v1
+        QUERIES: [8192, 8192, 16384]      # free, free next to an occupied voxel, occupied: half and half per frame
+        ONLY_LABELLED: True
+
+MODEL:
+    OCC_HEAD: {CHANNELS: [128, 64, 32], BLOCKS: 3}
+
+MTL:
+    OCC_WEIGHT: 1.0                       # as SEG_WEIGHT; fixed before any result

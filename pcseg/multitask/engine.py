@@ -25,9 +25,11 @@ def train_one_epoch(model, loader, optimizer, lr_scheduler, it, epoch, opt_cfg, 
     """One pass over `loader`; returns (accumulated iterations, epoch means)."""
     _, world = rank_world()
     core = model.module if hasattr(model, 'module') else model
-    shared, own_det, own_seg = core.parameter_split()
-    joint = core.seg_head is not None
-    mode, weight = mtl_cfg.get('GRADIENT', 'sum'), float(mtl_cfg.get('SEG_WEIGHT', 1.0))
+    shared, own_det, own_aux = core.parameter_split()
+    aux = core.aux_task                                                  # 'seg', 'occ' or None
+    joint = aux is not None
+    mode = mtl_cfg.get('GRADIENT', 'sum')
+    weight = float(mtl_cfg.get({'seg': 'SEG_WEIGHT', 'occ': 'OCC_WEIGHT', None: ''}[aux], 1.0))
     measure_every = int(mtl_cfg.get('MEASURE_EVERY', 50))
     if hasattr(loader.sampler, 'set_epoch'):
         loader.sampler.set_epoch(epoch)
@@ -51,17 +53,24 @@ def train_one_epoch(model, loader, optimizer, lr_scheduler, it, epoch, opt_cfg, 
         row = {'loss_det': float(loss_det)}
         optimizer.zero_grad()
         if joint:
-            loss_seg = weight * losses['seg']
-            row['loss_seg'] = float(all_reduce_sum(losses['seg'].detach().clone())) / world
-            row['labelled_voxels'] = float((batch['seg_voxel_label'] != IGNORE).sum())
+            loss_aux = weight * losses[aux]
+            row['loss_' + aux] = float(all_reduce_sum(losses[aux].detach().clone())) / world
+            if aux == 'seg':
+                row['labelled_voxels'] = float((batch['seg_voxel_label'] != IGNORE).sum())
+            else:
+                row['occ_queries'] = float(len(batch['occ_queries']))
+                for name, (right, m) in zip(('free', 'free_near', 'occupied'), core.occ_counts.tolist()):
+                    if m:
+                        row['occ_right_' + name] = right / m
         for name, v in row.items():
             if not np.isfinite(v):
                 raise FloatingPointError('non-finite %s at epoch %d iteration %d' % (name, epoch, k))
         if split:
-            stats = two_task_backward(loss_det, loss_seg, shared, own_det, own_seg, mode, core.trunk_groups())
+            stats = two_task_backward(loss_det, loss_aux, shared, own_det, own_aux, mode, core.trunk_groups(),
+                                      names=('det', aux))
             row.update({'grad/' + a: v for a, v in stats.items()})
         elif joint:
-            (loss_det + loss_seg).backward()
+            (loss_det + loss_aux).backward()
         else:
             loss_det.backward()
         row['grad_norm'] = float(clip_grad_norm_(model.parameters(), opt_cfg.GRAD_NORM_CLIP))
@@ -119,9 +128,35 @@ def target_dump(dataset, n_frames=4, seed=0):
                 ok = np.isin(lab, [names.index(x) for x in BOX_CLASSES.get(c, ())])
                 row['inside_boxes'][c] = {'labelled_voxels': int(inside.sum()), 'matching': int((inside & ok).sum()),
                                           'matching_outside': int((~inside & ok).sum())}
+        if 'occ_queries' in s:
+            row['occ'] = occ_dump(s, dataset.class_names)
         rows.append(row)
     np.random.set_state(state)
     return rows
+
+
+def occ_dump(s, class_names):
+    """The occupancy targets of one augmented sample against its cloud and boxes. A LiDAR point lies in an occupied
+    voxel, so a FREE centre has none within 0.09 m (half a voxel, less the smallest world scale and a resized box);
+    a teacher turned or shifted against its cloud breaks that at once."""
+    from scipy.spatial import cKDTree
+
+    from pcdet.ops.roiaware_pool3d.roiaware_pool3d_utils import points_in_boxes_cpu
+    from .occ_shape import FREE, FREE_NEAR, OCCUPIED
+    q, state = s['occ_queries'][:, :3], s['occ_queries'][:, 3]
+    out = {n: int((state == c).sum()) for n, c in (('free', FREE), ('free_near', FREE_NEAR), ('occupied', OCCUPIED))}
+    if not len(q):
+        return out
+    d = cKDTree(s['points'][:, :3]).query(q, distance_upper_bound=0.25)[0]
+    out['free_near_touching_a_point'] = float((d[state == FREE_NEAR] < 0.09).mean())
+    out['occupied_seen_by_this_scan'] = float((d[state == OCCUPIED] < 0.18).mean())
+    out['occupied_inside_boxes'] = {}
+    for j, c in enumerate(class_names):
+        b = s['gt_boxes'][s['gt_boxes'][:, 7] == j + 1, :7].astype(np.float32)
+        if len(b):
+            m = points_in_boxes_cpu(torch.from_numpy(np.ascontiguousarray(q)), torch.from_numpy(b)).numpy().any(0)
+            out['occupied_inside_boxes'][c] = int((m & (state == OCCUPIED)).sum())
+    return out
 
 
 def seg_metrics(dataset):

@@ -1,10 +1,12 @@
-"""CenterPoint with a point-segmentation decoder on its 3D backbone.
+"""CenterPoint with a second task on its 3D backbone: point segmentation, or shape-only occupancy.
 
 Shared trunk: VoxelResBackBone8x conv_input .. conv4. Detection keeps conv_out, the BEV backbone and CenterHead exactly
 as ST3D builds them. Segmentation adds a decoder from conv4 back to the input voxels: SpUNet's (inverse convolution,
-skip by concatenation, two residual blocks per stage, widths 128 / 96 / 96), then a linear classifier.
+skip by concatenation, two residual blocks per stage, widths 128 / 96 / 96), then a linear classifier. Occupancy
+(MODEL.OCC_HEAD, occ_head.py) reads conv4 alone and exists in training only: evaluation never runs it.
 
-Without MODEL.SEG_HEAD this is ST3D's CenterPoint: same modules, same initial weights, same random state afterwards.
+Without MODEL.SEG_HEAD and MODEL.OCC_HEAD this is ST3D's CenterPoint: same modules, same initial weights, same random
+state afterwards.
 """
 from collections import OrderedDict
 from functools import partial
@@ -17,6 +19,8 @@ from pcdet.models.detectors.centerpoint import CenterPoint
 
 from ..engine import train_loss
 from ..spunet import BasicBlock
+from .occ_head import OccHead, occ_loss
+from .occ_shape import FREE, FREE_NEAR, OCCUPIED
 
 ENCODER_CHANNELS = (16, 32, 64, 128)        # VoxelResBackBone8x conv1 .. conv4
 TRUNK = ('conv_input', 'conv1', 'conv2', 'conv3', 'conv4')
@@ -65,17 +69,33 @@ class MultiTaskCenterPoint(CenterPoint):
                 torch.manual_seed(torch.initial_seed())
                 self.seg_head = SegDecoder(dataset.class_map.num_classes, tuple(seg.get('CHANNELS', (128, 96, 96))),
                                            int(seg.get('BLOCKS', 2)))
+        occ = model_cfg.get('OCC_HEAD', None)
+        self.occ_head = None
+        if occ is not None:
+            if seg is not None:
+                raise ValueError('one auxiliary task per row: MODEL.SEG_HEAD or MODEL.OCC_HEAD')
+            if model_cfg.BACKBONE_3D.NAME != 'VoxelResBackBone8x':
+                raise ValueError('OccHead reads VoxelResBackBone8x, not %s' % model_cfg.BACKBONE_3D.NAME)
+            depth = int(dataset.grid_size[2]) + 1                      # the backbone's sparse_shape
+            for pad in (1, 1, 0):                                      # conv2, conv3, conv4 in z
+                depth = (depth + 2 * pad - 3) // 2 + 1
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(torch.initial_seed())
+                self.occ_head = OccHead(ENCODER_CHANNELS[-1] * depth, 8, dataset.point_cloud_range, dataset.voxel_size,
+                                        channels=tuple(occ.get('CHANNELS', (128, 64, 32))),
+                                        blocks=int(occ.get('BLOCKS', 3)))
+        self.aux_task = 'seg' if seg is not None else 'occ' if occ is not None else None
 
     def trunk_groups(self):
         return OrderedDict((n, list(getattr(self.backbone_3d, n).parameters())) for n in TRUNK)
 
     def parameter_split(self):
-        """(shared trunk, detection only, segmentation only): a partition of the trainable parameters."""
+        """(shared trunk, detection only, second task only): a partition of the trainable parameters."""
         shared = [p for g in self.trunk_groups().values() for p in g]
-        seg = [] if self.seg_head is None else list(self.seg_head.parameters())
-        taken = {id(p) for p in shared + seg}
+        aux = [p for h in (self.seg_head, self.occ_head) if h is not None for p in h.parameters()]
+        taken = {id(p) for p in shared + aux}
         det = [p for p in self.parameters() if id(p) not in taken]
-        return shared, det, seg
+        return shared, det, aux
 
     def forward(self, batch_dict):
         for cur_module in self.module_list:
@@ -93,4 +113,12 @@ class MultiTaskCenterPoint(CenterPoint):
             # differ between ranks. A batch with none at all gives a zero loss with a graph, not nan.
             target = batch_dict['seg_voxel_label'].to(logits.device)
             losses['seg'] = train_loss(logits.float(), target, global_mean=True)
+        if self.occ_head is not None:
+            logit = self.occ_head(batch_dict).float()
+            state = batch_dict['occ_queries'][:, 4].to(logit.device)
+            losses['occ'] = occ_loss(logit, state)
+            # right answers and queries per state, for the log: does the head learn what it is taught?
+            right = (logit.detach() > 0) == (state == OCCUPIED)
+            self.occ_counts = torch.stack([torch.stack([right[state == c].sum(), (state == c).sum()])
+                                           for c in (FREE, FREE_NEAR, OCCUPIED)]).double()
         return losses, tb_dict, disp_dict
