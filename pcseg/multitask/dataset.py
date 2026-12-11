@@ -8,6 +8,8 @@ Dataset config, beside ST3D's keys:
   SEG: {CLASS_MAP: <pcseg class map>}     per-point labels; absent = detection only, the label files are never read
   FACTOR_SWAP: {INTENSITY: {TABLE: ..}}   TRAINING only: pcseg's label-free intensity map (pcseg/factor_ops.py), same
                                           frame-keyed draw, so the intensities equal the segmentation rows'
+  FACTOR_SWAP_EVAL: True                  also in eval mode: the SOURCE's val set in the input the row was trained on
+                                          (tools/analysis/pcseg_mtl_eval.py); absent everywhere else
 
 A sequence without semseg (16 of the 61 train sequences) keeps its boxes and gets IGNORE on every point.
 """
@@ -86,7 +88,7 @@ class PandasetMultiTask(PandasetDataset):
                          logger=logger, model_ontology=model_ontology)
         self.device = int(dataset_cfg.get('LIDAR_DEVICE', 0))
         self.shift = np.asarray(dataset_cfg.get('SHIFT_COOR', None) or [0.0, 0.0, 0.0], dtype=np.float32)
-        swap = dataset_cfg.get('FACTOR_SWAP', None) if training else None
+        swap = dataset_cfg.get('FACTOR_SWAP', None) if training or dataset_cfg.get('FACTOR_SWAP_EVAL', False) else None
         if swap is not None and set(swap) != {'INTENSITY'}:
             raise ValueError('PandasetMultiTask: FACTOR_SWAP takes INTENSITY only, got %s' % sorted(swap))
         self.factor_ops = None if swap is None else FactorOps(dict(swap), self.device, self.shift)
