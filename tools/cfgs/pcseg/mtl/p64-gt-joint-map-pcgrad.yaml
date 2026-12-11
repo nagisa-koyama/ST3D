@@ -1,0 +1,5 @@
+# p64-gt-joint-map.yaml with PCGrad on the shared trunk instead of the plain sum.
+_BASE_CONFIG_: cfgs/pcseg/mtl/p64-gt-joint-map.yaml
+
+MTL:
+    GRADIENT: pcgrad

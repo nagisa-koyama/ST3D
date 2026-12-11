@@ -1,0 +1,18 @@
+# Multi-task rows, Pandar64 -> PandarGT (experiments_md 20261211_01): detection only, x, y, z.
+# The detector, its data and its optimisation are da-ieee-access/centerpoint-pandaset-spin2flash.yaml, unchanged; only
+# the dataset class differs, and without SEG it returns that config's samples bit for bit (tests/test_pcseg_mtl_data.py).
+# Source-only training (UDA-legal): PandarGT is read for the final evaluation only.
+#   ENTRY=train_mtl.py BATCH=6 ... scripts/run_seg.sh cfgs/pcseg/mtl/p64-gt-det-xyz.yaml [tag] [run_name]
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
+PCSEG_MTL: True
+
+DATA_CONFIG:
+    DATASET: PandasetMultiTask
+DATA_CONFIG_TAR:
+    DATASET: PandasetMultiTask
+
+MTL:
+    GRADIENT: sum                # sum, or pcgrad: on the shared trunk only (pcseg/multitask/grads.py)
+    SEG_WEIGHT: 1.0              # the published form of neither task is rescaled; fixed before any result
+    MEASURE_EVERY: 50            # steps between gradient-cosine measurements under the sum
+    TARGET_DUMP_FRAMES: 4
