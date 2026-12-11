@@ -192,19 +192,36 @@ def test_collate_offsets_and_types():
     assert len(out['seg_voxel_label']) == len(out['voxels'])
 
 
+def _outputs_through_a_copied_batch(batch, voxel_classes):
+    """MultiTaskCenterPoint's evaluation forward on a COPY of the batch dict, which is what DDP hands the module: on two
+    GPUs the segmentation of 39530 / 39532 was written into that copy and no point was scored."""
+    from pcseg.multitask.model import MultiTaskCenterPoint
+    net = MultiTaskCenterPoint.__new__(MultiTaskCenterPoint)
+    torch.nn.Module.__init__(net)
+    net.module_list, net.occ_head = [], None
+    net.seg_head = lambda b: torch.nn.functional.one_hot(voxel_classes, int(voxel_classes.max()) + 1).float()
+    net.post_processing = lambda b: ([{'pred_boxes': torch.zeros(0, 7)}], {})
+    net.eval()
+    return net.forward(dict(batch))[0]
+
+
 def test_scoring_hook_counts_points():
     """A perfect voxel prediction: every point whose voxel is pure is right, ignored points never count."""
     ds = _dataset(_cfg('joint-map'), key='DATA_CONFIG_TAR', training=False)
     k = next(k for k, i in enumerate(ds.pandaset_infos) if i['sequence'] in ds.labelled)
     out = ds.collate_batch([ds[k]])
     pred = out['seg_voxel_label'].clamp_min(0)
-    batch = {'seg_voxel_pred': pred, 'seg_point_voxel': out['seg_point_voxel'], 'seg_point_label':
+    batch = {'seg_point_voxel': out['seg_point_voxel'], 'seg_point_label':
              out['seg_point_label'], 'points': torch.from_numpy(out['points']), 'frame_id': [0]}
+    outputs = _outputs_through_a_copied_batch(batch, pred)
+    assert 'seg_voxel_pred' not in batch
+    with pytest.raises(RuntimeError, match='no segmentation to score'):
+        ds.generate_prediction_dicts(batch, [{}], ds.class_names)
     import pcdet.datasets.pandaset.pandaset_dataset as pd_mod
     orig = pd_mod.PandasetDataset.generate_prediction_dicts
     pd_mod.PandasetDataset.generate_prediction_dicts = lambda *a, **kw: []
     try:
-        ds.generate_prediction_dicts(batch, [], ds.class_names)
+        ds.generate_prediction_dicts(batch, outputs, ds.class_names)
     finally:
         pd_mod.PandasetDataset.generate_prediction_dicts = orig
     m = ds.seg_matrix['point'].mat

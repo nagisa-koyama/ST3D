@@ -276,10 +276,12 @@ class PandasetMultiTask(PandasetDataset):
         self.seg_points_without_voxel = 0
 
     def generate_prediction_dicts(self, batch_dict, pred_dicts, class_names, output_path=None):
-        """ST3D's evaluation loop calls this with the batch the network has just run on, so the segmentation is
-        scored here, in the same pass: every point inside the detection range takes its voxel's prediction."""
-        pred = batch_dict.get('seg_voxel_pred', None)
-        if pred is not None and self.class_map is not None:
+        """ST3D's evaluation loop calls this with the batch and the network's outputs, so the segmentation is scored
+        here, in the same pass: every point inside the detection range takes its voxel's prediction."""
+        if self.class_map is not None:
+            if not pred_dicts or 'seg_voxel_pred' not in pred_dicts[0]:
+                raise RuntimeError('the network returned no segmentation to score')
+            pred = pred_dicts[0].pop('seg_voxel_pred')
             from ..engine import cone_mask
             pv = batch_dict['seg_point_voxel'].cpu().numpy()
             gt = batch_dict['seg_point_label'].cpu().numpy()

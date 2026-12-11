@@ -102,9 +102,12 @@ class MultiTaskCenterPoint(CenterPoint):
             batch_dict = cur_module(batch_dict)
         logits = None if self.seg_head is None else self.seg_head(batch_dict)
         if not self.training:
+            pred_dicts, recall_dicts = self.post_processing(batch_dict)
             if logits is not None:
-                batch_dict['seg_voxel_pred'] = logits.argmax(1)
-            return self.post_processing(batch_dict)
+                # With the outputs, not in batch_dict: DDP hands the module a COPY of its input dict, so a key written
+                # there never reaches the evaluation loop (39530 / 39532: no point scored on two GPUs).
+                pred_dicts[0]['seg_voxel_pred'] = logits.argmax(1)
+            return pred_dicts, recall_dicts
         loss_det, tb_dict, disp_dict, dann_loss = self.get_training_loss()
         assert dann_loss is None, 'no domain loss in a source-only multi-task row'
         losses = {'det': loss_det}
