@@ -19,9 +19,10 @@ def _have(*job):
     return all(len(list(LOGS.glob('error_%d_*.txt' % j))) == 1 for j in job) and m.R98.exists()
 
 
-def train_log(seed=667, ddp='True', sync='True', batch='6 (3 per GPU x 2 GPUs)'):
+def train_log(seed=667, ddp='True', sync='True', batch='6 (3 per GPU x 2 GPUs)', port='22442', launcher='pytorch'):
     t = '[2026-12-12 00:00:00,000  '
     return [t + 'train.py 179  INFO]  global batch size: ' + batch,
+            t + 'train.py 183  INFO]  launcher         ' + launcher, t + 'train.py 183  INFO]  tcp_port         ' + port,
             t + 'train.py 183  INFO]  cfg_file         a.yaml', t + 'train.py 183  INFO]  sync_bn          ' + sync,
             t + 'train.py 183  INFO]  fix_random_seed  True', t + 'train.py 183  INFO]  seed             %d' % seed,
             t + 'train.py 183  INFO]  ddp_sampler_seed ' + ddp, t + 'train.py 183  INFO]  run_name         r%d' % seed,
@@ -36,6 +37,23 @@ def test_waymo_oracle_alone_must_add_the_sampler_seed():
     assert any('global batch size' in x for x in m.twin_check('W', 'O', train_log(batch='6 (6 per GPU x 1 GPU)'), twin))
     # any other row: a sampler-seed difference is an argument difference
     assert any('ddp_sampler_seed True / False' in x for x in m.twin_check('K', 'O', train_log(), twin))
+
+
+def test_waymo_oracle_port_is_drawn_per_run():
+    """The 2-GPU launcher draws --tcp_port at random (39781: 45452, twin 38380: 22442); it is no difference of recipe."""
+    twin = train_log(666, ddp='False')
+    assert m.twin_check('W', 'O', train_log(port='45452'), twin) == []
+    assert any('tcp_port' in x for x in m.twin_check('W', 'O', train_log(port='None'), twin))
+    assert any('launcher none' in x for x in m.twin_check('W', 'O', train_log(port='45452', launcher='none'), twin))
+    # a 1-GPU row keeps the port in the argument comparison
+    assert any('tcp_port 45452 / 22442' in x for x in m.twin_check('K', 'O', train_log(port='45452', ddp='False'), twin))
+
+
+@pytest.mark.skipif(not _have(38380, 39781), reason='needs the logs of 38380 and 39781')
+def test_waymo_oracle_39781_against_its_twin():
+    """Item 120's Waymo oracle against 38380 on the real logs, read in its first minutes (calibration lines come later)."""
+    p = m.twin_check('W', 'O', m.K.log_lines(39781), m.K.log_lines(38380))
+    assert not [x for x in p if 'argument' in x or 'tcp_port' in x or 'sampler' in x or 'batch' in x or 'resolved' in x]
 
 
 def test_jobs_file(tmp_path):

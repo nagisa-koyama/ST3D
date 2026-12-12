@@ -91,14 +91,20 @@ def old_value(target, row, root=R98):
 
 
 def twin_check(target, row, new_lines, twin_lines, seed=SEED):
-    """Item 118's twin check; Waymo O must also pass --ddp_sampler_seed (and keep --sync_bn), where its twin did not."""
+    """Item 118's twin check; Waymo O must also pass --ddp_sampler_seed (and keep --sync_bn), where its twin did not.
+
+    Waymo O is the one 2-GPU row: the launcher draws its --tcp_port (the DDP rendezvous port) at random for every run, so
+    the port is not compared there (item 118 had no 2-GPU row; 39781 drew 45452, its twin 38380 22442)."""
     a, b = M.setup(new_lines), M.setup(twin_lines)
     prob = []
     if (target, row) == ('W', 'O'):
         if (a['args'].get('ddp_sampler_seed'), a['args'].get('sync_bn')) != ('True', 'True'):
             prob.append('ddp_sampler_seed %s, sync_bn %s (want True, True)' % (a['args'].get('ddp_sampler_seed'),
                                                                                a['args'].get('sync_bn')))
-        a['args'] = dict(a['args'], ddp_sampler_seed=b['args'].get('ddp_sampler_seed'))
+        if a['args'].get('launcher') != 'pytorch' or not str(a['args'].get('tcp_port', '')).isdigit():
+            prob.append('launcher %s, tcp_port %s (want pytorch and a port)' % (a['args'].get('launcher'),
+                                                                               a['args'].get('tcp_port')))
+        a['args'] = dict(a['args'], ddp_sampler_seed=b['args'].get('ddp_sampler_seed'), tcp_port=b['args'].get('tcp_port'))
     return prob + M.twin_problems(a, b, seed)
 
 
