@@ -1,0 +1,20 @@
+# Cross-task factor terms on P1 (experiments_md episodes/20261212_03): the detection twin of the segmentation oracle on
+# Pandar64. Detection only, x, y, z and intensity, CenterPoint and its data and optimisation as in
+# cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml; trained on the 45 train sequences with point labels (the
+# segmentation rows' frames) and scored on Pandar64's own val inside PandarGT's cone (rule A, as P_f -> P_s).
+# ANALYSIS: an oracle reads target labels.
+#   ENTRY=train_mtl.py BATCH=6 ... scripts/run_seg.sh cfgs/pcseg/xtask/p1x-64.yaml [tag] [run_name]
+_BASE_CONFIG_: cfgs/pcseg/mtl/p64-gt-det-xyz.yaml
+
+DATA_CONFIG:
+    POINT_FEATURE_ENCODING:
+        encoding_type: absolute_coordinates_encoding
+        used_feature_list: ['x', 'y', 'z', 'intensity']
+        src_feature_list: ['x', 'y', 'z', 'intensity']
+    TRAIN_ONLY_LABELLED: True
+DATA_CONFIG_TAR:
+    POINT_FEATURE_ENCODING:
+        encoding_type: absolute_coordinates_encoding
+        used_feature_list: ['x', 'y', 'z', 'intensity']
+        src_feature_list: ['x', 'y', 'z', 'intensity']
+    LIDAR_DEVICE: 0                  # the flash block's keys but the device: Pandar64 val, EVAL_FOV_FILTER 60 deg kept

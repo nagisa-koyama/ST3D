@@ -6,10 +6,19 @@ the sample leaves the dataset, so no network input can hold a label (tests/test_
 
 Dataset config, beside ST3D's keys:
   SEG: {CLASS_MAP: <pcseg class map>}     per-point labels; absent = detection only, the label files are never read
-  FACTOR_SWAP: {INTENSITY: {TABLE: ..}}   TRAINING only: pcseg's label-free intensity map (pcseg/factor_ops.py), same
-                                          frame-keyed draw, so the intensities equal the segmentation rows'
+  FACTOR_SWAP: {INTENSITY: {TABLE: ..}}   TRAINING only: pcseg's factor-swap block, the segmentation rows' operators
+                                          and files, applied as PandasetSeg.load applies them (experiments_md
+                                          20261212_03): RENDER {CACHE: ..} replaces the cloud by its cached re-render
+                                          first, then CONE / DENSITY keep masks and the INTENSITY map act on it, with the
+                                          same frame-keyed draws, so a frame's points equal the segmentation row's. The
+                                          points go before the zero-point GT filter, which therefore counts the swapped
+                                          cloud: a box the swap empties leaves the frame's training targets.
   FACTOR_SWAP_EVAL: True                  also in eval mode: the SOURCE's val set in the input the row was trained on
                                           (tools/analysis/pcseg_mtl_eval.py); absent everywhere else
+  TRAIN_ONLY_LABELLED / EVAL_ONLY_LABELLED: True
+                                          keep the frames of the sequences with point labels only (the 45 train / 15 val
+                                          sequences of the segmentation rows); absent = every frame. A RENDER op needs it
+                                          in its mode: the caches hold those sequences only.
   OCC: {ROOT: .., QUERIES: [..], ONLY_LABELLED: True}
                                           TRAINING only (ignored in eval mode): the shape-only occupancy teacher of this
                                           sensor (occ_shape.py) as `occ_queries` [M, 5]: frame in the batch, x, y, z,
@@ -32,7 +41,7 @@ from .. import IGNORE
 from ..class_map import build_class_map
 from ..factor_ops import FactorOps
 from ..losses_metrics import ConfusionMatrix
-from ..pandaset_seg import frame_key, has_semseg, read_frame
+from ..pandaset_seg import frame_key, has_semseg, load_poses, read_frame
 from . import occ_shape
 
 # Keys of PandasetDataset / prepare_data that drop, add or re-index points where this reader would not follow.
@@ -169,13 +178,38 @@ class PandasetMultiTask(PandasetDataset):
                          logger=logger, model_ontology=model_ontology)
         self.device = int(dataset_cfg.get('LIDAR_DEVICE', 0))
         self.shift = np.asarray(dataset_cfg.get('SHIFT_COOR', None) or [0.0, 0.0, 0.0], dtype=np.float32)
+        seg_root = os.path.join(str(self.root_path), 'dataset')
+        only = dataset_cfg.get('TRAIN_ONLY_LABELLED' if training else 'EVAL_ONLY_LABELLED', False)
+        if only:
+            n = len(self.pandaset_infos)
+            self.pandaset_infos = [i for i in self.pandaset_infos if has_semseg(seg_root, i['sequence'])]
+            from pcdet.datasets.motion_compensation import build_sequence_index
+            self._frame_index = build_sequence_index(self.pandaset_infos, lambda i: i['sequence'],
+                                                     lambda i: i['frame_idx'])
+            logger.info('PandasetMultiTask (%s, device %d): the frames of sequences with point labels only, %d of %d'
+                        % (self.mode, self.device, len(self.pandaset_infos), n))
         swap = dataset_cfg.get('FACTOR_SWAP', None) if training or dataset_cfg.get('FACTOR_SWAP_EVAL', False) else None
-        if swap is not None and set(swap) != {'INTENSITY'}:
-            raise ValueError('PandasetMultiTask: FACTOR_SWAP takes INTENSITY only, got %s' % sorted(swap))
-        self.factor_ops = None if swap is None else FactorOps(dict(swap), self.device, self.shift)
-        if self.factor_ops is not None and 'intensity' not in self.point_feature_encoder.used_feature_list:
+        swap = None if swap is None else dict(swap)
+        if swap is not None:
+            unknown = sorted(set(swap) - {'CONE', 'DENSITY', 'INTENSITY', 'RENDER'})
+            if unknown or not any(swap.get(k) is not None for k in swap):
+                raise ValueError('PandasetMultiTask: FACTOR_SWAP takes CONE, DENSITY, INTENSITY, RENDER; got %s'
+                                 % sorted(swap))
+        render = None if swap is None else swap.pop('RENDER', None)
+        self.render = None
+        if render is not None:
+            from ..render_cache import RenderCache
+            if not only:
+                raise ValueError('FACTOR_SWAP.RENDER needs %s: the caches hold the labelled sequences only'
+                                 % ('TRAIN_ONLY_LABELLED' if training else 'EVAL_ONLY_LABELLED'))
+            self.render = RenderCache(render, self.device)
+        swap = None if swap is None or not any(v is not None for v in swap.values()) else swap
+        self.factor_ops = None if swap is None else FactorOps(swap, self.device, self.shift)
+        if swap is not None and swap.get('INTENSITY') is not None and \
+                'intensity' not in self.point_feature_encoder.used_feature_list:
             raise ValueError('FACTOR_SWAP.INTENSITY is set but the network does not read intensity: the row would be '
                              'the x, y, z row under another name')
+        self._seg_poses = {}
         seg = dataset_cfg.get('SEG', None)
         self.class_map = None if seg is None else build_class_map(seg['CLASS_MAP'])
         self.seg_matrix = None
@@ -189,6 +223,8 @@ class PandasetMultiTask(PandasetDataset):
             logger.info('PandasetMultiTask (%s, device %d): %d of %d sequences and %d of %d frames carry point labels; '
                         'the others train detection only' % (self.mode, self.device, len(self.labelled), len(seqs), n,
                                                              len(self.pandaset_infos)))
+        if self.render is not None:
+            logger.info('PandasetMultiTask (%s, device %d): %s' % (self.mode, self.device, self.render.describe()))
         if self.factor_ops is not None:
             logger.info('PandasetMultiTask (%s, device %d): %s' % (self.mode, self.device, self.factor_ops.describe()))
         occ = dataset_cfg.get('OCC', None) if training else None
@@ -211,8 +247,20 @@ class PandasetMultiTask(PandasetDataset):
         device column ST3D drops."""
         seq, frame = info['sequence'], int(info['frame_idx'])
         label = None
-        if self.class_map is not None and seq in self.labelled:
-            root = os.path.join(str(self.root_path), 'dataset')
+        root = os.path.join(str(self.root_path), 'dataset')
+        if self.render is not None:
+            # The segmentation rows' re-render (pcseg/render_cache.py): cached coordinates in this frame's ego frame,
+            # the intensity and raw label of the source point each came from, read by its (frame, index).
+            if seq not in self._seg_poses:
+                self._seg_poses[seq] = load_poses(root, seq)
+
+            def read(g):
+                pts, lab, _ = read_frame(root, seq, g, self.device, self._seg_poses[seq][g])
+                return pts, lab
+            points, raw = self.render.load(read, seq, frame)
+            if self.class_map is not None:
+                label = self.class_map(raw)
+        elif self.class_map is not None and seq in self.labelled:
             points, raw, _ = read_frame(root, seq, frame, self.device, pose)
             label = self.class_map(raw)
         else:
@@ -220,11 +268,13 @@ class PandasetMultiTask(PandasetDataset):
             if self.class_map is not None:
                 label = np.full(len(points), IGNORE, dtype=np.int64)
         if self.factor_ops is not None:
+            # A keep index and the transformed intensity of the kept points, as in PandasetSeg.load; the label follows
+            # by the same index. The ops never see a label or a box.
             idx, inten = self.factor_ops(points[:, :3] + self.shift, points[:, 3], frame_key(seq, frame))
-            if len(idx) != len(points):
-                raise RuntimeError('an INTENSITY op must keep every point')
-            points = points.copy()
+            points = points[idx].copy()
             points[:, 3] = inten
+            if label is not None:
+                label = label[idx]
         if label is None:
             return points
         return np.concatenate([points, label[:, None].astype(np.float32)], axis=1)

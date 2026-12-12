@@ -1,0 +1,6 @@
+# Evaluation only (20261212_03): a p1x-gt checkpoint scored on Pandar64 val inside PandarGT's cone, the P_f -> P_s half
+# of the gap.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-gt.yaml
+
+DATA_CONFIG_TAR:
+    LIDAR_DEVICE: 0

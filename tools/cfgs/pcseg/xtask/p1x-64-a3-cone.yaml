@@ -1,0 +1,7 @@
+# term_a3 for detection (20261212_03): Pandar64 trained on its clouds cut to PandarGT's cone, the operator and value of
+# cfgs/pcseg/spunet-p1-a3-cone.yaml. Read against p1x-64.yaml on Pandar64 val. ANALYSIS.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-64.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        CONE: {FOV_DEG: 60.0, HEADING_DEG: 0.0}

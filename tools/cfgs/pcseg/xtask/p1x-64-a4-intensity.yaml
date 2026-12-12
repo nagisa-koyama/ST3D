@@ -1,0 +1,7 @@
+# term_a4 for detection (20261212_03): Pandar64 trained with its intensities mapped to PandarGT's response, the table of
+# cfgs/pcseg/spunet-p1-a4-intensity.yaml. Read against p1x-64.yaml on Pandar64 val. ANALYSIS.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-64.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        INTENSITY: {TABLE: /home/koyama/data/pcseg/factor_stats/a4_intensity_pandar64_to_pandargt_rings.npz}

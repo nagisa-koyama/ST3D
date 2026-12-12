@@ -1,0 +1,7 @@
+# b0 for detection (20261212_03): PandarGT re-rendered onto its own rays, the cache of
+# cfgs/pcseg/spunet-p1-b0-identity.yaml; the reference of term_b1, and against p1x-gt.yaml the render's own cost. ANALYSIS.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-gt.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        RENDER: {CACHE: /home/koyama/data/pcseg/render_cache/v1/gt_on_gtrays}

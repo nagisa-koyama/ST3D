@@ -1,0 +1,7 @@
+# term_b1 for detection (20261212_03): PandarGT re-rendered onto Pandar64's ring lattice, the cache of
+# cfgs/pcseg/spunet-p1-b1-lines.yaml. Read against p1x-gt-b0-identity.yaml on PandarGT val. ANALYSIS.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-gt.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        RENDER: {CACHE: /home/koyama/data/pcseg/render_cache/v1/gt_on_p64ring}
