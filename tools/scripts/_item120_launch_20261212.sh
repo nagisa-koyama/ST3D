@@ -40,7 +40,7 @@ ROWS=(
 "PGT|O|38488|$A/iassd-x4-oracle-pb-pandargt.yaml|21|10|150G|30:00:00|bash analysis/pandaset_rule_a_of_jobs.sh $D/item98_PGT_O.txt PGT_O=\$SLURM_JOB_ID:115:1:true"
 "W|C1|38483|$A/iassd-x4-global-toponly-recount-pb-waymo2nuscenes.yaml|19|10|150G|26:00:00|SEED=667 bash scripts/_item98_waymo_scorings_20261206.sh \$SLURM_JOB_ID C1"
 "P64|C1|38610|$A/iassd-x4-global-fovcut-recount-pb-pandaset2nuscenes.yaml|17|10|150G|30:00:00|SEED=667 OUT_DIR=$D bash scripts/_item98_pandar64_scorings_20261207.sh \$SLURM_JOB_ID C1"
-"L40|O|38489|$L40_O|10|6|96G|16:00:00|$(r2 L40_O $L40_O 30)"
+"L40|O|38489|$L40_O|10|6|96G|24:00:00|$(r2 L40_O $L40_O 30)"
 "K|O|38484|$K_O|10|8|96G|20:00:00|$(r2 K_O $K_O 152)"
 "L40|C1|38547|$A/iassd-x4-global-recount-pb-lyft40-lyft2nuscenes.yaml|9|6|96G|16:00:00|SEED=667 bash scripts/_item98_lyft40_scorings_20261207.sh \$SLURM_JOB_ID C1"
 "PGT|C1|38585|$A/iassd-x4-density-pb-pandargt.yaml|9|10|150G|24:00:00|bash analysis/pandaset_rule_a_of_jobs.sh $D/item98_PGT_C1.txt PGT_C1=\$SLURM_JOB_ID:115:1:true"
