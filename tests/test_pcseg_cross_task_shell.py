@@ -143,3 +143,22 @@ def test_pairs_name_their_partners_and_a_target_trained_one():
         assert idx == list(range(len(p['partners'])))
         assert p['primary'] in p['groups'] and p['target_trained'] in p['groups']
         assert p['primary'] != p['target_trained']
+
+
+def test_the_ap_is_scored_on_the_frames_of_its_reference():
+    """39735: the AP was scored on the labelled frames only and missed item 79 (all val frames) by 2.5 AP."""
+    seq_of = ['001', '001', '002', '002', '003', '003']
+    labelled = {'001', '003'}.__contains__
+    use, ap_use = T.frame_sets(seq_of, labelled, 'all')
+    assert use == [0, 1, 4, 5] and ap_use == [0, 1, 2, 3, 4, 5]
+    use, ap_use = T.frame_sets(seq_of, labelled, 'labelled')
+    assert use == ap_use == [0, 1, 4, 5]
+    use, ap_use = T.frame_sets(seq_of, labelled, 'all', max_frames=2)
+    assert use == [0, 4] and ap_use == [0, 1, 2, 3, 4, 5]          # a quick check thins the statistic, never the AP
+    with pytest.raises(ValueError):
+        T.frame_sets(seq_of, labelled, 'some')
+
+
+def test_each_pair_scores_the_ap_on_its_reference_frames():
+    assert T.PAIRS['pf2ps']['ref_frames'] == 'all'                  # item 79: all 1,600 val frames
+    assert T.PAIRS['ps2pf']['ref_frames'] == 'labelled'             # part B: the 1,200 labelled frames

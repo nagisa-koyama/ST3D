@@ -13,7 +13,9 @@ ANALYSIS, reads target labels: the AP; B_Y, with Y_e (within e of the surface of
 
     python3 analysis/pcseg_cross_task_shell.py --pair pf2ps --out <dir> [--workers 8] [--max_frames N]   # the test
     python3 analysis/pcseg_cross_task_shell.py --pair ps2pf --out <dir>    # the pair B was conceived on: shown, not read
---max_frames is a quick check of the procedure: it prints no statistic and gives no reading. CPU, <worktree>/tools.
+--max_frames is a quick check of the procedure (the reference APs and the box points): it prints no statistic and gives
+no reading. The statistic uses the val frames with point labels; the AP uses the frames of the pair's AP reference
+(P_f->P_s: all val frames, as item 79; P_s->P_f: the labelled frames, as part B). CPU, <worktree>/tools.
 """
 import argparse
 import json
@@ -84,10 +86,12 @@ PAIRS = {
                   seg_cfg='cfgs/pcseg/spunet-pandaset64.yaml',
                   # item 79 (/home/koyama/data/item79/item79_readings.json), two decimals
                   reference={('ctl_s666+none', 'Car'): 79.66, ('ctl_s667+crop', 'Car'): 80.74,
-                             ('ctl_s666+none', 'Pedestrian'): 45.94}, tolerance=0.006),
+                             ('ctl_s666+none', 'Pedestrian'): 45.94}, tolerance=0.006,
+                  ref_frames='all'),                      # item 79 scored all 1,600 val frames
     'ps2pf': dict(candidates=V.CANDIDATES, device=1, pred=V.PRED, partners=V.PARTNERS, groups=V.GROUPS,
                   primary=V.PRIMARY, target_trained='ogt', seg_cfg='cfgs/pcseg/spunet-pandasetgt.yaml',
-                  reference='part B', tolerance=1e-6),
+                  reference='part B', tolerance=1e-6,
+                  ref_frames='labelled'),                 # part B (20261212_01) scored the 1,200 labelled frames
 }
 GT = '/home/koyama/code/ST3D/output/analysis/pandaset_val_gt_points_dev%d.pkl'
 DET_CFG = 'cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml'    # its val infos, read with the pair's device
@@ -192,6 +196,18 @@ def fine_verdict(share, n_pairs, n_trainings, others):
     return 'does not read fine differences'
 
 
+def frame_sets(seq_of, labelled, ref_frames, max_frames=None):
+    """Val frame indices of the statistic (sequences with point labels) and of the AP (those of the AP reference).
+    39735 scored the AP on the labelled frames only and missed item 79 by 2.5 AP (item 79 scored all val frames)."""
+    if ref_frames not in ('all', 'labelled'):
+        raise ValueError('ref_frames %r' % ref_frames)
+    use = [i for i, s in enumerate(seq_of) if labelled(s)]
+    ap_use = list(range(len(seq_of))) if ref_frames == 'all' else list(use)
+    if max_frames:
+        use = use[::max(1, len(use) // max_frames)][:max_frames]
+    return use, ap_use
+
+
 G = {}                   # shared with the forked workers
 
 
@@ -261,7 +277,7 @@ def one_sequence(seq):
 
 def one_ap(job):
     k, cls = job
-    return k, cls, [float(x) for x in G['P'].score(G['gts'], G['dets'][k], True, 'rule_A', G['official'], cls)]
+    return k, cls, [float(x) for x in G['P'].score(G['gts_ap'], G['dets_ap'][k], True, 'rule_A', G['official'], cls)]
 
 
 def criterion_summary(v, ap, ap3d, runs, labels):
@@ -352,33 +368,48 @@ def main():
                             logger=log).pandaset_infos
     gts = pickle.load(open(GT % pair['device'], 'rb'))
     seq_of = [str(i['sequence']).zfill(3) for i in infos]
-    use = [i for i in range(len(infos)) if has_semseg(G['root'], seq_of[i])]
-    if a.max_frames:
-        use = use[::max(1, len(use) // a.max_frames)][:a.max_frames]
+    if len(gts) != len(infos) or any(g['frame_idx'] != f['frame_idx'] for g, f in zip(gts, infos)):
+        raise ValueError('GT cache and infos out of order')
+    use, ap_use = frame_sets(seq_of, lambda s: has_semseg(G['root'], s), pair['ref_frames'], a.max_frames)
     G['frames'] = {}
     for pos, i in enumerate(use):
-        if gts[i]['frame_idx'] != infos[i]['frame_idx']:
-            raise ValueError('GT cache and infos out of order at %d' % i)
         G['frames'].setdefault(seq_of[i], []).append((pos, int(infos[i]['frame_idx'])))
-    G['gts'], G['official'], G['dets'] = [gts[i] for i in use], load_official_eval(), []
+    G['gts'], G['gts_ap'], G['official'], G['dets'], G['dets_ap'] = \
+        [gts[i] for i in use], [gts[i] for i in ap_use], load_official_eval(), [], []
     for label, _, path in entries:
         d = pickle.load(open(path, 'rb'))
         if len(d) != len(gts) or any(d[i]['frame_id'] != gts[i]['frame_idx'] for i in range(len(gts))):
             raise ValueError('%s: the predictions are not the val frames in order' % label)
-        G['dets'].append([{q: np.asarray(d[i][q]) for q in ('boxes_lidar', 'name', 'score')} | {'frame_id': d[i]['frame_id']}
-                          for i in use])
-    names = {str(x) for d in G['dets'] for f in d for x in f['name']}
+        f = [{q: np.asarray(d[i][q]) for q in ('boxes_lidar', 'name', 'score')} | {'frame_id': d[i]['frame_id']}
+             for i in range(len(d))]
+        G['dets'].append([f[i] for i in use])
+        G['dets_ap'].append([f[i] for i in ap_use])
+    names = {str(x) for d in G['dets'] + G['dets_ap'] for f in d for x in f['name']}
     if not names <= set(CLASSES):
         raise ValueError('class names %s' % names)
-    print('%s: %d candidates of %d trainings, %d frames of %d sequences, e %s'
-          % (a.pair, len(entries), len(set(runs)), len(use), len(G['frames']),
+    print('%s: %d candidates of %d trainings, %d frames of %d sequences, AP on %d frames, e %s'
+          % (a.pair, len(entries), len(set(runs)), len(use), len(G['frames']), len(ap_use),
              {c: round(e, 4) for c, e in EPS.items()}), flush=True)
 
     os.makedirs(a.out, exist_ok=True)
+    if pair['reference'] == 'part B':
+        ref = json.load(open(V.PART_B))['rows']
+        want = {(k, c): ref[r][c]['ap'][0] for r, k in (('s666', 0), ('s667', 3)) for c in READ}
+        name = {(k, c): '%s %s' % (r, c) for r, k in (('s666', 0), ('s667', 3)) for c in READ}
+    else:
+        want = {(labels.index(lab), c): v for (lab, c), v in pair['reference'].items()}
+        name = {(labels.index(lab), c): '%s %s' % (lab, c) for (lab, c) in pair['reference']}
     with multiprocessing.get_context('fork').Pool(a.workers) as pool:
+        aps = {(k, c): v for k, c, v in pool.imap_unordered(one_ap, sorted(want))}
+        off = {name[j]: abs(aps[j][0] - v) for j, v in want.items()}      # checked before any statistic is counted
+        print('procedure %s' % off, flush=True)
+        if max(off.values()) > pair['tolerance']:
+            raise RuntimeError('the AP does not reproduce the reference: %s' % off)
         parts = sorted(pool.imap_unordered(one_sequence, sorted(G['frames'])), key=lambda x: x[0])
         print('points counted', flush=True)
-        aps = {(k, c): v for k, c, v in pool.imap_unordered(one_ap, [(k, c) for k in range(len(entries)) for c in CLASSES])}
+        if not a.max_frames:
+            aps |= {(k, c): v for k, c, v in pool.imap_unordered(
+                one_ap, [(k, c) for k in range(len(entries)) for c in CLASSES if (k, c) not in aps])}
     h_in, h_sh = sum(p[1] for p in parts), sum(p[2] for p in parts)
     g_in = [sum(p[3][j] for p in parts) for j in range(2)]
     g_sh = [sum(p[4][j] for p in parts) for j in range(2)]
@@ -387,7 +418,7 @@ def main():
         raise RuntimeError('points lost in the histograms')
     if match[0] < MATCH * match[1]:
         raise RuntimeError('the read points repeat the box point counts of only %d of %d boxes' % tuple(match))
-    out = {'pair': a.pair, 'frames': len(use), 'sequences': [p[0] for p in parts], 'points_per_bin': n.tolist(),
+    out = {'pair': a.pair, 'frames': len(use), 'ap_frames': len(ap_use), 'procedure': off, 'sequences': [p[0] for p in parts], 'points_per_bin': n.tolist(),
            'box_point_check': match.tolist(), 'bins': V.BINS, 'grid': V.GRID.tolist(), 'eps': EPS,
            'partners': pair['partners'], 'primary': pair['primary'], 'target_trained': pair['target_trained'],
            'entries': [{'label': e[0], 'run': e[1], 'pkl': e[2]} for e in entries], 'classes': {}}
@@ -397,15 +428,6 @@ def main():
     if a.max_frames:
         print('quick check passed: no statistic is printed and nothing is read')
         return
-    if pair['reference'] == 'part B':
-        ref = json.load(open(V.PART_B))['rows']
-        off = {(r, c): abs(aps[k, c][0] - ref[r][c]['ap'][0]) for r, k in (('s666', 0), ('s667', 3)) for c in READ}
-    else:
-        off = {(lab, c): abs(aps[labels.index(lab), c][0] - v) for (lab, c), v in pair['reference'].items()}
-    out['procedure'] = {'%s %s' % k: v for k, v in off.items()}
-    if max(off.values()) > pair['tolerance']:
-        json.dump(out, open(os.path.join(a.out, 'result.json'), 'w'), indent=1)
-        raise RuntimeError('the AP does not reproduce the reference: %s' % off)
     for c, cls in enumerate(CLASSES):
         ent = [V.one_entropy(d, cls) for d in G['dets']]
         out['classes'][cls] = read_class(c, cls, h_in[:, c], h_sh[:, c], g_in, g_sh, n,
