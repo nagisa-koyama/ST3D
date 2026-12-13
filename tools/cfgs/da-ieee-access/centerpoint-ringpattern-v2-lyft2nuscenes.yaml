@@ -30,12 +30,12 @@ DATA_CONFIGS:
 
         KEEP_FRAMES:   # all 15,498 40-beam TRAIN frames (item 124: every one holds 40 rings under v2-40)
             LIST: /home/koyama/data/lyft_rings/v2_40beam/kept_frames_v2_40beam.txt
-            SHA256: PENDING_ITEM127_CACHE_JOB
+            SHA256: 8df2aa20ffcd57110987e827c65ea0cd38403c67d62a80d7038d336d4365e618
 
         RING_PATTERN:
             PLATFORM: '40'
-            RING_CACHE: /home/koyama/data/lyft_rings/v2_40beam/rings_v2_40beam.pkl   # tools/analysis/lyft40_ring_cache_v2.py
-            SHA256: PENDING_ITEM127_CACHE_JOB
+            RING_CACHE: /home/koyama/data/lyft_rings/v2_40beam/rings_v2_40beam.pkl   # tools/analysis/lyft40_ring_cache_v2.py, CPU job 39982
+            SHA256: a3ea47829a5dc802de3080b62a53428fe8d80578e3cdc088ea809d8fe48a49c2
             N_RINGS: 40
             SPACING_DEG: 1.33            # nuScenes HDL-32E vertical spacing (published)
             AZ_RES_DEG: 0.332            # HDL-32E azimuth step at 20 Hz; nuScenes TRAIN clouds median 0.332

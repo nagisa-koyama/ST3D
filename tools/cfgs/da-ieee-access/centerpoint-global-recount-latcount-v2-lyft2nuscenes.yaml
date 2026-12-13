@@ -19,7 +19,7 @@ DATA_CONFIGS:
     LYFT_40BEAM:
         KEEP_FRAMES:
             LIST: /home/koyama/data/lyft_rings/v2_40beam/kept_frames_v2_40beam.txt
-            SHA256: PENDING_ITEM127_CACHE_JOB
+            SHA256: 8df2aa20ffcd57110987e827c65ea0cd38403c67d62a80d7038d336d4365e618
         HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access/centerpoint-ringpattern-v2-lyft2nuscenes.yaml
         HIST_DIST_REFERENCE_BLOCK: LYFT_40BEAM
         HIST_DIST_IN_GRID: True
