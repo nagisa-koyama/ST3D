@@ -7,6 +7,12 @@ skip by concatenation, two residual blocks per stage, widths 128 / 96 / 96), the
 
 Without MODEL.SEG_HEAD and MODEL.OCC_HEAD this is ST3D's CenterPoint: same modules, same initial weights, same random
 state afterwards.
+
+MODEL.SEG_ONLY: True (with SEG_HEAD) is the segmentation-only twin of a joint row (experiments_md 20261213_01): the
+detector is built as in the joint row, so the trunk and the decoder start from the same weights and the random state
+afterwards is the same, but its own modules are frozen: the BEV backbone and CenterHead never run, and conv_out runs
+inside the 3D backbone's forward with its output unused (its BatchNorm statistics move, nothing reads them). Only the
+segmentation loss trains the trunk. Evaluation returns no box.
 """
 from collections import OrderedDict
 from functools import partial
@@ -54,6 +60,8 @@ class SegDecoder(nn.Module):
 
 
 class MultiTaskCenterPoint(CenterPoint):
+    seg_only = False                             # MODEL.SEG_ONLY, set in __init__
+
     def __init__(self, model_cfg, num_class, dataset):
         super().__init__(model_cfg=model_cfg, num_class=num_class, dataset=dataset)
         seg = model_cfg.get('SEG_HEAD', None)
@@ -85,6 +93,15 @@ class MultiTaskCenterPoint(CenterPoint):
                                         channels=tuple(occ.get('CHANNELS', (128, 64, 32))),
                                         blocks=int(occ.get('BLOCKS', 3)))
         self.aux_task = 'seg' if seg is not None else 'occ' if occ is not None else None
+        self.seg_only = bool(model_cfg.get('SEG_ONLY', False))
+        if self.seg_only:
+            if seg is None:
+                raise ValueError('MODEL.SEG_ONLY needs MODEL.SEG_HEAD')
+            if list(self.module_list[:2]) != [self.vfe, self.backbone_3d]:
+                raise ValueError('SEG_ONLY runs vfe and backbone_3d, but module_list starts with %s'
+                                 % [type(m).__name__ for m in self.module_list[:2]])
+            for p in self.parameter_split()[1]:
+                p.requires_grad_(False)          # adam_onecycle's decoupled weight decay skips these as well
 
     def trunk_groups(self):
         return OrderedDict((n, list(getattr(self.backbone_3d, n).parameters())) for n in TRUNK)
@@ -98,6 +115,8 @@ class MultiTaskCenterPoint(CenterPoint):
         return shared, det, aux
 
     def forward(self, batch_dict):
+        if self.seg_only:
+            return self._forward_seg_only(batch_dict)
         for cur_module in self.module_list:
             batch_dict = cur_module(batch_dict)
         logits = None if self.seg_head is None else self.seg_head(batch_dict)
@@ -125,3 +144,16 @@ class MultiTaskCenterPoint(CenterPoint):
             self.occ_counts = torch.stack([torch.stack([right[state == c].sum(), (state == c).sum()])
                                            for c in (FREE, FREE_NEAR, OCCUPIED)]).double()
         return losses, tb_dict, disp_dict
+
+    def _forward_seg_only(self, batch_dict):
+        batch_dict = self.backbone_3d(self.vfe(batch_dict))
+        logits = self.seg_head(batch_dict)
+        if not self.training:
+            dev = logits.device
+            pred_dicts = [{'pred_boxes': torch.zeros((0, 7), device=dev), 'pred_scores': torch.zeros(0, device=dev),
+                           'pred_labels': torch.zeros(0, dtype=torch.long, device=dev)}
+                          for _ in range(batch_dict['batch_size'])]
+            pred_dicts[0]['seg_voxel_pred'] = logits.argmax(1)
+            return pred_dicts, {}
+        target = batch_dict['seg_voxel_label'].to(logits.device)
+        return {'seg': train_loss(logits.float(), target, global_mean=True)}, {}, {}

@@ -327,22 +327,27 @@ class PandasetMultiTask(PandasetDataset):
 
     def generate_prediction_dicts(self, batch_dict, pred_dicts, class_names, output_path=None):
         """ST3D's evaluation loop calls this with the batch and the network's outputs, so the segmentation is scored
-        here, in the same pass: every point inside the detection range takes its voxel's prediction."""
+        here, in the same pass."""
         if self.class_map is not None:
-            if not pred_dicts or 'seg_voxel_pred' not in pred_dicts[0]:
-                raise RuntimeError('the network returned no segmentation to score')
-            pred = pred_dicts[0].pop('seg_voxel_pred')
-            from ..engine import cone_mask
-            pv = batch_dict['seg_point_voxel'].cpu().numpy()
-            gt = batch_dict['seg_point_label'].cpu().numpy()
-            ok = pv >= 0
-            self.seg_points_without_voxel += int((~ok).sum())
-            p = pred.cpu().numpy()[pv[ok]]
-            self.seg_matrix['point'].update(p, gt[ok])
-            xy = batch_dict['points'][:, 1:3].cpu().numpy()[ok] - self.shift[:2]
-            c = cone_mask(xy, 60.0, 0.0)                       # PandarGT's cone, as EVAL_FOV_DEGREE
-            self.seg_matrix['cone'].update(p[c], gt[ok][c])
+            self.score_segmentation(batch_dict, pred_dicts)
         return super().generate_prediction_dicts(batch_dict, pred_dicts, class_names, output_path)
+
+    def score_segmentation(self, batch_dict, pred_dicts):
+        """Every point inside the detection range takes its voxel's prediction. Takes the prediction out of
+        pred_dicts."""
+        if not pred_dicts or 'seg_voxel_pred' not in pred_dicts[0]:
+            raise RuntimeError('the network returned no segmentation to score')
+        pred = pred_dicts[0].pop('seg_voxel_pred')
+        from ..engine import cone_mask
+        pv = batch_dict['seg_point_voxel'].cpu().numpy()
+        gt = batch_dict['seg_point_label'].cpu().numpy()
+        ok = pv >= 0
+        self.seg_points_without_voxel += int((~ok).sum())
+        p = pred.cpu().numpy()[pv[ok]]
+        self.seg_matrix['point'].update(p, gt[ok])
+        xy = batch_dict['points'][:, 1:3].cpu().numpy()[ok] - self.shift[:2]
+        c = cone_mask(xy, 60.0, 0.0)                       # PandarGT's cone, as EVAL_FOV_DEGREE
+        self.seg_matrix['cone'].update(p[c], gt[ok][c])
 
 
 def register():

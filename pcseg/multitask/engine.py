@@ -27,7 +27,8 @@ def train_one_epoch(model, loader, optimizer, lr_scheduler, it, epoch, opt_cfg, 
     core = model.module if hasattr(model, 'module') else model
     shared, own_det, own_aux = core.parameter_split()
     aux = core.aux_task                                                  # 'seg', 'occ' or None
-    joint = aux is not None
+    seg_only = bool(getattr(core, 'seg_only', False))                   # the second task alone (model.py)
+    joint = aux is not None and not seg_only
     mode = mtl_cfg.get('GRADIENT', 'sum')
     weight = float(mtl_cfg.get({'seg': 'SEG_WEIGHT', 'occ': 'OCC_WEIGHT', None: ''}[aux], 1.0))
     measure_every = int(mtl_cfg.get('MEASURE_EVERY', 50))
@@ -49,10 +50,10 @@ def train_one_epoch(model, loader, optimizer, lr_scheduler, it, epoch, opt_cfg, 
             model.require_backward_grad_sync = not split                 # before the forward: DDP arms its hooks there
         losses, tb, _ = model(batch)
         core.update_global_step()
-        loss_det = losses['det'].mean()
-        row = {'loss_det': float(loss_det)}
+        loss_det = None if seg_only else losses['det'].mean()
+        row = {} if seg_only else {'loss_det': float(loss_det)}
         optimizer.zero_grad()
-        if joint:
+        if joint or seg_only:
             loss_aux = weight * losses[aux]
             row['loss_' + aux] = float(all_reduce_sum(losses[aux].detach().clone())) / world
             if aux == 'seg':
@@ -69,6 +70,8 @@ def train_one_epoch(model, loader, optimizer, lr_scheduler, it, epoch, opt_cfg, 
             stats = two_task_backward(loss_det, loss_aux, shared, own_det, own_aux, mode, core.trunk_groups(),
                                       names=('det', aux))
             row.update({'grad/' + a: v for a, v in stats.items()})
+        elif seg_only:
+            loss_aux.backward()
         elif joint:
             (loss_det + loss_aux).backward()
         else:

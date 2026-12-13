@@ -1,0 +1,6 @@
+# Segmentation-only twin (experiments_md episodes/20261213_01): p1x-gt-a2-intensity-joint.yaml with the detector built but frozen and
+# never run (MODEL.SEG_ONLY, pcseg/multitask/model.py). One GPU. ANALYSIS.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-gt-a2-intensity-joint.yaml
+
+MODEL:
+    SEG_ONLY: True

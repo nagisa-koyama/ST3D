@@ -82,6 +82,11 @@ def check_cfg(cfg, name):
         raise ValueError('%s: MTL.GRADIENT %s not in %s' % (name, cfg.MTL.GRADIENT, MODES))
     if cfg.MTL.GRADIENT == 'pcgrad' and seg[0] is None and occ[0] is None:
         raise ValueError('%s: PCGrad needs two tasks' % name)
+    if cfg.MODEL.get('SEG_ONLY', False):
+        if seg[0] is None:
+            raise ValueError('%s: MODEL.SEG_ONLY needs MODEL.SEG_HEAD' % name)
+        if cfg.MTL.GRADIENT != 'sum':
+            raise ValueError('%s: MODEL.SEG_ONLY trains one task; GRADIENT %s needs two' % (name, cfg.MTL.GRADIENT))
 
 
 def build_loader(cfg, key, batch_size, dist, workers, logger, training, args):
@@ -101,6 +106,22 @@ def build_model(cfg, dataset):
     return MultiTaskCenterPoint(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=dataset)
 
 
+def segmentation_pass(model, loader, dataset, world, logger):
+    """The evaluation of a segmentation-only row: eval_one_epoch's forward pass and the dataset's segmentation scoring,
+    without the boxes."""
+    import torch
+    from pcdet.models import load_data_to_gpu
+    if world > 1:
+        raise ValueError('a segmentation-only row is scored on one GPU')
+    model.eval()
+    with torch.no_grad():
+        for batch in loader:
+            load_data_to_gpu(batch)
+            pred_dicts, _ = model(batch)
+            dataset.score_segmentation(batch, pred_dicts)
+    logger.info('segmentation-only evaluation: %d frames' % len(loader.dataset))
+
+
 def evaluate(cfg, model, dataset, loader, epoch, logger, world, out_dir, args):
     from eval_utils.eval_utils import eval_one_epoch
     from pcseg.engine import write_json
@@ -111,8 +132,12 @@ def evaluate(cfg, model, dataset, loader, epoch, logger, world, out_dir, args):
     if dataset.class_map is not None:
         dataset.reset_seg_matrix()
     t0 = time.time()
-    ret = eval_one_epoch(cfg, model, loader, epoch, logger, dist_test=world > 1, result_dir=out_dir, args=args)
-    out = {k: float(v) for k, v in ret.items()}
+    if getattr(model, 'seg_only', False):
+        segmentation_pass(model, loader, dataset, world, logger)    # no box to score
+        out = {}
+    else:
+        ret = eval_one_epoch(cfg, model, loader, epoch, logger, dist_test=world > 1, result_dir=out_dir, args=args)
+        out = {k: float(v) for k, v in ret.items()}
     if dataset.class_map is not None:
         m, mats = seg_metrics(dataset)
         logger.info('segmentation inside the detection range: point mIoU %.4f, in PandarGT\'s cone %.4f (%d labelled '
@@ -147,6 +172,8 @@ def main(argv=None):
     rank = cfg.LOCAL_RANK
     if args.batch_size % world:
         raise ValueError('total batch %d is not divisible by %d ranks' % (args.batch_size, world))
+    if world > 1 and cfg.MODEL.get('SEG_ONLY', False):
+        raise ValueError('MODEL.SEG_ONLY on one GPU: DDP would wait for the frozen detector\'s gradients')
     bs = args.batch_size // world
     opt = cfg.OPTIMIZATION
     epochs = int(opt.NUM_EPOCHS) if args.epochs is None else args.epochs
@@ -201,9 +228,10 @@ def main(argv=None):
         raise ValueError('--eval_only needs --ckpt')
     core = model
     n_par = [sum(p.numel() for p in g) for g in core.parameter_split()]
-    logger.info('parameters: shared trunk %d, detection only %d, second task (%s) only %d; GRADIENT %s, SEG_WEIGHT %s, '
-                'OCC_WEIGHT %s, sync_bn %s' % (*n_par[:2], core.aux_task, n_par[2], cfg.MTL.GRADIENT,
-                                               cfg.MTL.SEG_WEIGHT, cfg.MTL.get('OCC_WEIGHT', None), args.sync_bn))
+    logger.info('parameters: shared trunk %d, detection only %d, second task (%s) only %d; SEG_ONLY %s, '
+                'GRADIENT %s, SEG_WEIGHT %s, OCC_WEIGHT %s, sync_bn %s'
+                % (*n_par[:2], core.aux_task, n_par[2], core.seg_only, cfg.MTL.GRADIENT,
+                   cfg.MTL.SEG_WEIGHT, cfg.MTL.get('OCC_WEIGHT', None), args.sync_bn))
     model.train()
     if world > 1:
         model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[torch.cuda.current_device()])
