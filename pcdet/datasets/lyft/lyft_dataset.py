@@ -29,15 +29,20 @@ class LyftDataset(DatasetTemplate):
         )
         # RING_PATTERN (opt-in, training only; experiments_md 20261024_01): thin each RAW LIDAR_TOP scan to a target
         # sensor's published scan pattern, by the laser rings recovered offline (lyft_ring_pattern.py; cache written
-        # by tools/analysis/lyft_ring_cache.py, gate run 2's recovery). Rings exist for the 40-beam platform only and
-        # index ONE stored scan, so the key requires LIDAR_CONFIG 40, one frame and KEEP_FRAMES (exact-count frames);
-        # those are checked before any info is read. The cache is loaded here, in the parent, so every training frame
-        # is checked against it before a loader exists.
+        # by tools/analysis/lyft_ring_cache.py, gate run 2's recovery). A cache covers ONE platform: RING_PATTERN.PLATFORM,
+        # absent = '40' (the v1 cache); '64' takes a cache of recovery v2 (tools/analysis/lyft64_ring_cache.py,
+        # experiments_md T05 §5 item 121). Rings index ONE stored scan, so the key requires LIDAR_CONFIG equal to the
+        # platform, one frame and KEEP_FRAMES (exact-count frames); those are checked before any info is read. The cache
+        # is loaded here, in the parent, so every training frame is checked against it before a loader exists.
         self.ring_pattern_cfg = self.dataset_cfg.get('RING_PATTERN', None) if self.training else None
         self._ring_cache = None
         if self.ring_pattern_cfg is not None:
-            assert str(self.dataset_cfg.get('LIDAR_CONFIG', None)) == '40', \
-                'RING_PATTERN: the ring cache covers the 40-beam platform only (LIDAR_CONFIG: 40)'
+            platform = str(self.ring_pattern_cfg.get('PLATFORM', '40'))
+            assert platform in ('40', '64'), 'RING_PATTERN.PLATFORM must be 40 or 64, got %s' % platform
+            assert str(self.dataset_cfg.get('LIDAR_CONFIG', None)) == platform, \
+                'RING_PATTERN: the ring cache covers the %s-beam platform only (LIDAR_CONFIG: %s)' % (platform, platform)
+            assert int(self.ring_pattern_cfg['N_RINGS']) == int(platform), \
+                'RING_PATTERN: N_RINGS %s on the %s-beam platform' % (self.ring_pattern_cfg['N_RINGS'], platform)
             assert (self.dataset_cfg.get('MAX_SWEEPS', 1) or 1) <= 1, \
                 'RING_PATTERN: rings index one stored scan; accumulated sweeps have no single stored order'
             assert self.dataset_cfg.get('KEEP_FRAMES', None) is not None, \
