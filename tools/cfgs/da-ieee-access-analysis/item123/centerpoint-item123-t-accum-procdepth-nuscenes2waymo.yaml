@@ -1,0 +1,7 @@
+# Item 123 (experiments_md 20261003_05 §5 item 123), ANALYSIS: EVALUATION TWIN of the 22 / 17 LayerNorm accumulation
+# detector on Waymo val (N->W): the Waymo-target 22 / 17 file (centerpoint-accum-procdepth-nuscenes2waymo.yaml, the file of
+# the A4 teachers 29354 / 38469) + LayerNorm, as item 93's centerpoint-item93-t-accum-nuscenes2waymo.yaml is for T_acc.
+# Never trained.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2waymo.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}
