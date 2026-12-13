@@ -36,6 +36,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))   # tools/, for _init_path
+import _init_path  # noqa: F401,E402  (the live pcdet, never the image's; tests/test_pcdet_import_order.py)
 import lyft_deskew_rings as ldr  # noqa: E402  (v1 gate code: ROOT, platform, speed, params_from_explore)
 import lyft64_rings_v2 as G  # noqa: E402  (v2 gate code: RawTables, gate_draw)
 from pcdet.datasets.lyft import lyft_rings as lr  # noqa: E402
