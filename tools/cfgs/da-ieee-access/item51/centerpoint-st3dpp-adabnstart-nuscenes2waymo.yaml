@@ -1,0 +1,12 @@
+# experiments_md 20261003_05 §5 item 126 (prior-method comparison, not a method row of ours): item 51's ST3D++ row
+# (centerpoint-st3dpp-nuscenes2waymo.yaml) started from 25743 under AdaBN. SELF_TRAIN.MODEL_ADABN re-estimates the DSNorm
+# TARGET statistics on 1,000 strided frames of Waymo TRAIN (SAMPLED_INTERVAL 10) before DDP and pass 0; the SOURCE statistics stay as stored;
+# weights untouched (pcdet/utils/adabn_utils.apply_model_adabn). The start was changed after item 51's first values were
+# seen; both are reported. CUTS: re-derived for this labeller by the family's rules (scripts/_item126_cuts_20261213.sh);
+# until they are written here the row must not run (scripts/_item126_launch_20261213.sh refuses).
+_BASE_CONFIG_: cfgs/da-ieee-access/item51/centerpoint-st3dpp-nuscenes2waymo.yaml
+
+SELF_TRAIN:
+    MODEL_ADABN:
+        FRAMES: 1000
+        MIX: 1.0
