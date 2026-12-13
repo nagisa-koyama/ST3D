@@ -444,6 +444,13 @@ def main():
     if args.pretrained_model is not None:
         model.load_params_from_file(filename=args.pretrained_model, to_cpu=dist_train, logger=logger)
         logger.info('pretrained_model %s is loaded to model %s', args.pretrained_model, model.__class__.__name__)
+    if cfg.get('SELF_TRAIN', None) and cfg.SELF_TRAIN.get('MODEL_ADABN', None):
+        # experiments_md 20261003_05 §5 item 126 (absent = unchanged): a DSNorm student that labels for itself starts with
+        # its TARGET statistics re-estimated on the target's TRAIN clouds (AdaBN), its source statistics as stored, before
+        # DDP and the first pseudo-label pass. Function-local import (DDP workers re-run this module).
+        from pcdet.utils.adabn_utils import apply_model_adabn
+        apply_model_adabn(model, cfg, model_teacher is not None, args.ckpt is not None, logger, workers=args.workers,
+                          rank=cfg.LOCAL_RANK)
     # MODEL.RANGE_AFFINE_BN and OPTIMIZATION.TRAIN_ONLY_BN (ANALYSIS, experiments_md 20261003_05 §5 item 58; absent = unchanged):
     # a per-range modulation after every BatchNorm, and training of the normalization layers only. Both act after the
     # pretrained weights are loaded; the optimizer is rebuilt over the trainable modules only (pcdet/utils/bn_only.py).

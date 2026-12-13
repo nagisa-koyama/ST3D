@@ -210,13 +210,14 @@ def summarise_gap(gap):
                     frac_sd_collapse=float(np.mean([g['frac_sd_collapse'] for g in v]))) for k, v in groups.items()}
 
 
-def adapt_teacher(model_teacher, cfg, class_names, model_ontology, logger, workers=4):
-    """Apply `SELF_TRAIN.TEACHER_ADABN` (dict: FRAMES, MIX, BATCH_SIZE) to a frozen teacher, in place.
+def adapt_teacher(model_teacher, cfg, class_names, model_ontology, logger, workers=4, key='TEACHER_ADABN'):
+    """Apply `SELF_TRAIN.<key>` (dict: FRAMES, MIX, BATCH_SIZE) to a frozen teacher, in place.
 
     Reads the TARGET's train split (`cfg.DATA_CONFIG_TAR`). Call it after the teacher's weights are
-    loaded and before anything iterates a loader over the teacher or wraps it in DDP.
+    loaded and before anything iterates a loader over the teacher or wraps it in DDP. `key` 'MODEL_ADABN'
+    applies the same operation to a student that labels for itself (see apply_model_adabn).
     """
-    spec = cfg.SELF_TRAIN.TEACHER_ADABN
+    spec = cfg.SELF_TRAIN[key]
     frames, mix, bs = int(spec.get('FRAMES', 1000)), float(spec.get('MIX', 1.0)), int(spec.get('BATCH_SIZE', 4))
     layer_filter = spec.get('LAYERS', None)
     loader = train_split_stats_loader(cfg.DATA_CONFIG_TAR, class_names, model_ontology, frames, bs, workers, logger)
@@ -226,6 +227,57 @@ def adapt_teacher(model_teacher, cfg, class_names, model_ontology, logger, worke
         logger.info('[adabn] teacher BN gap %-12s layers=%3d mean_shift=%.3f |log sd ratio|=%.3f max=%.2f'
                     % (k, v['layers'], v['mean_shift'], v['log_sd_ratio'], v['max_abs_log_sd_ratio']))
     ds = any(_is_ds(m) for _, m in bn_layers(model_teacher))
-    logger.info('[adabn] teacher %s re-estimated on the target train split (FRAMES=%d, MIX=%g); weights '
-                'untouched' % ('per-domain BN: TARGET statistics' if ds else 'BatchNorm statistics', frames, mix))
+    logger.info('[adabn] %s %s re-estimated on the target train split (FRAMES=%d, MIX=%g); weights '
+                'untouched' % ('teacher' if key == 'TEACHER_ADABN' else 'model (%s)' % key,
+                               'per-domain BN: TARGET statistics' if ds else 'BatchNorm statistics', frames, mix))
     return summary
+
+
+def model_adabn_problems(cfg, has_separate_teacher):
+    """Why `SELF_TRAIN.MODEL_ADABN` cannot apply to this config (empty list: it can).
+
+    MODEL_ADABN (experiments_md 20261003_05 §5 item 126) re-estimates the TARGET statistics of a per-domain BN
+    (DSNorm) student that labels the target itself (ST3D / ST3D++'s TEACHER_IS_STUDENT), so its first pseudo-label
+    pass comes from the start model under AdaBN while its source branch keeps the stored source statistics."""
+    st = cfg.get('SELF_TRAIN', None) or {}
+    spec = st.get('MODEL_ADABN', None)
+    out = []
+    if not spec:
+        return out
+    if not st.get('DSNORM', None):
+        out.append('SELF_TRAIN.MODEL_ADABN needs SELF_TRAIN.DSNORM: with plain BatchNorm it would overwrite the one set of '
+                   'statistics the source branch trains with')
+    if has_separate_teacher or st.get('TEACHER_ADABN', None):
+        out.append('SELF_TRAIN.MODEL_ADABN is for a student that labels for itself; a separate teacher takes '
+                   'SELF_TRAIN.TEACHER_ADABN')
+    if spec.get('LAYERS', None):
+        out.append('SELF_TRAIN.MODEL_ADABN: full AdaBN only (no LAYERS)')
+    return out
+
+
+@torch.no_grad()
+def target_stats_checksum(model):
+    """Sum of every DSNorm layer's TARGET running mean and variance (equal on every rank after MODEL_ADABN)."""
+    tot = 0.0
+    for _, m in bn_layers(model):
+        if _is_ds(m):
+            tot += float(m.running_mean_target.double().sum() + m.running_var_target.double().sum())
+    return tot
+
+
+def apply_model_adabn(model, cfg, has_separate_teacher, resuming, logger, workers=4, rank=0, adapt=None):
+    """`SELF_TRAIN.MODEL_ADABN` in train.py: after the pretrained weights load, before DDP and the first pseudo-label pass.
+    Refuses the configs model_adabn_problems names; skipped on a --ckpt resume, whose checkpoint holds the target set.
+    Returns True when the statistics were re-estimated."""
+    if not (cfg.get('SELF_TRAIN', None) and cfg.SELF_TRAIN.get('MODEL_ADABN', None)):
+        return False
+    bad = model_adabn_problems(cfg, has_separate_teacher)
+    if bad:
+        raise ValueError('; '.join(bad))
+    if resuming:
+        logger.info('MODEL_ADABN: skipped, resuming from --ckpt (the checkpoint holds the TARGET statistics)')
+        return False
+    (adapt or adapt_teacher)(model, cfg, cfg.CLASS_NAMES, cfg.get('ONTOLOGY', None), logger, workers=workers,
+                             key='MODEL_ADABN')
+    logger.info('MODEL_ADABN: rank %d TARGET statistics checksum %.6f' % (rank, target_stats_checksum(model)))
+    return True
