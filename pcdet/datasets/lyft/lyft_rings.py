@@ -153,9 +153,10 @@ def deskew_and_rings(xyz, motion, sign, az_start_deg, period_s, ref_fraction, it
     return q, ring, lev
 
 
-def ring_pattern_mask(xyz, ring, ring_el, spacing_deg, az_res_deg, phase_v, phase_h):
+def ring_pattern_mask(xyz, ring, ring_el, spacing_deg, az_res_deg, phase_v, phase_h, target_fov_deg=None):
     """Keep the rings nearest a vertical lattice of `spacing_deg` (offset `phase_v` in [0, 1) of a spacing) inside the
-    source's field of view, and one point per kept ring per azimuth bin of `az_res_deg` (offset `phase_h`). Points are
+    source's field of view and, if given, the target's published one `target_fov_deg` [lo, hi] deg (as PandaSet's
+    kept_channels), and one point per kept ring per azimuth bin of `az_res_deg` (offset `phase_h`). Points are
     in stored order, which is firing order within a ring, so the point kept per bin is the first one the scan reached.
     `ring_el[k]` is ring k's elevation (deg). Returns (keep mask, indices of the kept rings)."""
     xyz = np.asarray(xyz, dtype=np.float64)
@@ -163,6 +164,8 @@ def ring_pattern_mask(xyz, ring, ring_el, spacing_deg, az_res_deg, phase_v, phas
         return np.zeros(len(xyz), dtype=bool), np.zeros(0, dtype=np.int64)
     ring_el = np.asarray(ring_el, dtype=np.float64)
     lo, hi = ring_el.min(), ring_el.max()
+    if target_fov_deg is not None:
+        lo, hi = max(lo, float(target_fov_deg[0])), min(hi, float(target_fov_deg[1]))
     j0 = int(np.floor((lo - phase_v * spacing_deg) / spacing_deg)) - 1
     j1 = int(np.ceil((hi - phase_v * spacing_deg) / spacing_deg)) + 1
     targets = (np.arange(j0, j1 + 1) + phase_v) * spacing_deg
