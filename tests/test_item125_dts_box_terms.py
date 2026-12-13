@@ -48,3 +48,7 @@ def test_every_comparison_names_rows_that_exist():
     for comps in T.COMPARISONS.values():
         for a, b in comps:
             assert a in T.FILES and b in T.FILES
+
+
+def test_only_d0_enters_by_identity():
+    assert set(T.IDENTITY) == {('D0', 0)}
