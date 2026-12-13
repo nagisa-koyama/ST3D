@@ -5,7 +5,7 @@
 #   rows: refuses unless each config's SCORE_THRESH / NEG_THRESH equal its cut job's `config lines:` (apply_pseudo_label_cuts.py);
 #         then the four rows, twins of 34907 / 34917 (N->K) and 35323 / 35180 (N->W): 2 GPUs x 3, 30 epochs, seeds 666 and
 #         667 (667 with --ddp_sampler_seed), from 25743 epoch 20 as --pretrained_model.
-# DRY=1 prints the commands only.
+# DRY=1 prints the commands only. ONLY=kitti|waymo runs `rows` for one pair (the 20-job cap); a row already in rows.txt is refused.
 set -u
 STAGE=${1:?prep or rows}
 cd /home/koyama/code/ST3D/tools
@@ -31,8 +31,7 @@ prep)
     echo "$P cuts $C start $E" | tee -a $OUT/prep.txt
   done;;
 rows)
-  [ "${DRY:-0}" = 1 ] || { [ -e $OUT/rows.txt ] && { echo "$OUT/rows.txt exists" >&2; exit 1; }; }
-  for P in kitti waymo; do
+  for P in ${ONLY:-kitti waymo}; do
     want=$(/usr/bin/grep -h '^config lines:' /home/koyama/data/pseudo_labels/item126_${P}_apply.txt | tail -1 | sed 's/^config lines: *//')
     [ -n "$want" ] || { echo "no cut output for $P" >&2; exit 2; }
     got=$(singularity exec --bind /home/koyama/data/:/storage --bind /home/koyama/code/ST3D:/root/ST3D \
@@ -44,18 +43,19 @@ print('SCORE_THRESH: %s   NEG_THRESH: %s' % (list(c.SELF_TRAIN.SCORE_THRESH), li
     [ "$want" = "$got" ] || { echo "$P: config cuts '$got' differ from the cut job's '$want'" >&2; exit 3; }
     echo "$P cuts in the config: $got"
   done
-  for P in kitti waymo; do
+  for P in ${ONLY:-kitti waymo}; do
     case $P in kitti) T=0-07:00:00; EST=3.7; TW="34907 / 34917";; waymo) T=30:00:00; EST=16.5; TW="35323 / 35180";; esac
     for S in 666 667; do
       X=""; [ $S = 667 ] && X="--ddp_sampler_seed"
+      [ "${DRY:-0}" = 1 ] || { /usr/bin/grep -q "^$P $S row" $OUT/rows.txt 2>/dev/null && { echo "$P $S already submitted" >&2; exit 1; }; }
       J=$(WANDB_NOTES="$H: ST3D++ (item 51's recipe) on nuScenes->$P from 25743 under AdaBN (DSNorm target set re-estimated on 1000 target TRAIN frames, source set as stored), cuts re-derived for that start; seed $S; twin of $TW; prior-method comparison, not a validated reproduction; the start was changed after item 51's first values were seen (both reported)." \
         run scripts/submit.sh --gres=gpu:2 --cpus-per-task=20 --mem=150G --time=$T --exclude='node[01-03]' \
         --partition=a6000_ada,a6000 --job-name=i126${P:0:1}$S \
         scripts/run_sourceonly_2gpu.sh $D/centerpoint-st3dpp-adabnstart-nuscenes2$P.yaml i126_${P}_s$S i126_${P}_s$S \
         --pretrained_model $START --seed $S $X | jid)
-      echo "$P $S row $J" | tee -a $OUT/rows.txt
+      echo "$P $S row $J" | tee -a "$([ "${DRY:-0}" = 1 ] && echo /dev/null || echo $OUT/rows.txt)"
     done
   done;;
 esac
-[ "${DRY:-0}" = 1 ] && rm -f $OUT/prep.txt $OUT/rows.txt
+[ "${DRY:-0}" = 1 ] && [ "$STAGE" = prep ] && [ ! -s $OUT/prep.txt ] && rm -f $OUT/prep.txt
 exit 0

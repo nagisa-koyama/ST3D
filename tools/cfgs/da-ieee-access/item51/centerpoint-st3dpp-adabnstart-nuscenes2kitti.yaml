@@ -3,10 +3,20 @@
 # TARGET statistics on 1,000 strided frames of KITTI TRAIN before DDP and pass 0; the SOURCE statistics stay as stored;
 # weights untouched (pcdet/utils/adabn_utils.apply_model_adabn). The start was changed after item 51's first values were
 # seen; both are reported. CUTS: re-derived for this labeller by the family's rules (scripts/_item126_cuts_20261213.sh);
-# until they are written here the row must not run (scripts/_item126_launch_20261213.sh refuses).
+# written below from the cut job (the launcher compares them with its output).
 _BASE_CONFIG_: cfgs/da-ieee-access/item51/centerpoint-st3dpp-nuscenes2kitti.yaml
 
 SELF_TRAIN:
     MODEL_ADABN:
         FRAMES: 1000
         MIX: 1.0
+
+    # Cuts for this labeller (25743 under this MODEL_ADABN), item 126's cut job 39984 (2026-12-13 22:39 JST), the family's rules:
+    #   rule B (source precision on nuScenes val, 1 sweep, the same adapted network): Car 0.23, Pedestrian 0.21, Cyclist 1.01
+    #       (gated off: precision never holds >= 0.50);
+    #   rule A (plateau on the KITTI TRAIN pass at floor 0.0001): NEG_THRESH Car 0.198, Pedestrian 0.244, Cyclist 0.193;
+    #   step 6: Pedestrian's 0.21 is below its NEG_THRESH, so SCORE_THRESH is raised to 0.244.
+    # Predicted pass 0 per frame (apply_pseudo_label_cuts.py): positives Car 17.415, Pedestrian 39.666, Cyclist 0;
+    # ignore band Car 4.399, Pedestrian 0, Cyclist 0.498.
+    SCORE_THRESH: [0.23, 0.244, 1.01]
+    NEG_THRESH: [0.198, 0.244, 0.193]
