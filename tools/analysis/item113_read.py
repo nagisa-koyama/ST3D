@@ -90,13 +90,14 @@ def parse_log(text):
     return out
 
 
-def parse_rule_a(text, cls):
+def parse_rule_a(text, cls, prefix='i113_'):
     """{tag: {'car': (bev, 3d), 'car05': (bev, 3d)}} or {tag: {'ped': (bev, 3d)}} from pandaset_eval_protocols.py output
-    (protocols as_scored rule_A, in that order; --iou05 adds the IoU 0.5 cells)."""
+    (protocols as_scored rule_A, in that order; --iou05 adds the IoU 0.5 cells). `prefix`: the item's tag prefix (item 122
+    reuses this parser with 'i122_')."""
     out = {}
     for ln in text.splitlines():
         f = ln.split(None, 1)
-        if not f or not f[0].startswith('i113_') or len(f) < 2 or 'no predictions' in f[1]:
+        if not f or not f[0].startswith(prefix) or len(f) < 2 or 'no predictions' in f[1]:
             continue
         strict, _, loose = f[1].partition('IoU 0.5:')
         nums = [float(x) for x in re.findall(r'-?\d+\.\d+', strict)]
