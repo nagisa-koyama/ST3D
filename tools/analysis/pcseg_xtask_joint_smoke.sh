@@ -7,6 +7,8 @@
 #   cd <worktree>/tools; OMP_NUM_THREADS=1 ... WANDB_NOTES="..." scripts/submit.sh --nice=100 [...] --gres=gpu:1 \
 #       --wrap="bash analysis/pcseg_xtask_joint_smoke.sh [iters]"
 # Writes <OUT>/rows.txt and <OUT>/evals.txt, the arguments of the reading.
+# TRAIN_GROUPS="S" trains only that group; REUSE=<rows.txt of an earlier smoke> takes the other group's run directories
+# from there (40000 stopped after its J rows; the rerun trains S only).
 set -euo pipefail
 ITERS=${1:-150}
 REPO=$(git rev-parse --show-toplevel)
@@ -26,7 +28,16 @@ ROWS="R_gt:p1x-gt a1:p1x-gt-a1-density a2:p1x-gt-a2-intensity b0:p1x-gt-b0-ident
       R_64:p1x-64 a3:p1x-64-a3-cone a4:p1x-64-a4-intensity"
 : > "$HOST_OUT/rows.txt"
 declare -A DIR
-for g in J S; do
+TRAIN_GROUPS=${TRAIN_GROUPS:-J S}
+if [ -n "${REUSE:-}" ]; then
+    while read -r flag g r d; do
+        case " $TRAIN_GROUPS " in *" $g "*) continue;; esac
+        [ "$flag" = --row ] && [ -d "$d" ] || { echo "REUSE: bad line '$flag $g $r $d'" >&2; exit 3; }
+        DIR[$g$r]=/storage${d#/home/koyama/data}
+        echo "--row $g $r $d" >> "$HOST_OUT/rows.txt"
+    done < "$REUSE"
+fi
+for g in $TRAIN_GROUPS; do
     t=joint; [ $g = S ] && t=segonly
     for rc in $ROWS; do
         r=${rc%%:*}; c=${rc#*:}-$t

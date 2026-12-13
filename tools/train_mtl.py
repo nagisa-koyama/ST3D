@@ -134,6 +134,7 @@ def evaluate(cfg, model, dataset, loader, epoch, logger, world, out_dir, args):
     t0 = time.time()
     if getattr(model, 'seg_only', False):
         segmentation_pass(model, loader, dataset, world, logger)    # no box to score
+        Path(out_dir).mkdir(parents=True, exist_ok=True)            # eval_one_epoch makes it on the other path (40000)
         out = {}
     else:
         ret = eval_one_epoch(cfg, model, loader, epoch, logger, dist_test=world > 1, result_dir=out_dir, args=args)

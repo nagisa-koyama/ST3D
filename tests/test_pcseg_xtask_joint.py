@@ -252,3 +252,31 @@ def test_gpu_seg_only_predicts_what_the_joint_rows_decoder_predicts():
     a, b = pj[0]['seg_voxel_pred'], ps[0]['seg_voxel_pred']
     assert a.shape == b.shape == (len(batch['voxels']),)
     assert float((a == b).float().mean()) > 0.999
+
+
+def test_a_segmentation_only_evaluation_writes_its_metrics_into_a_new_directory(tmp_path):
+    """Smoke 40000 stopped at the first segmentation-only row: eval_one_epoch makes the result directory, and the
+    segmentation-only path, which skips it, wrote metrics.json into a directory nobody had made."""
+    from types import SimpleNamespace
+
+    from easydict import EasyDict
+    from pcseg.class_map import build_class_map
+    from pcseg.multitask.dataset import PandasetMultiTask
+
+    class _Set:
+        class_map = build_class_map('pandaset_scalr17')
+
+        def reset_seg_matrix(self):
+            PandasetMultiTask.reset_seg_matrix(self)
+
+    class _Loader(list):
+        dataset = []
+
+    class _Log:
+        def info(self, *a, **k):
+            pass
+
+    model = SimpleNamespace(seg_only=True, eval=lambda: None)
+    out_dir = tmp_path / 'eval' / 'epoch_115'
+    out = train_mtl.evaluate(EasyDict(LOCAL_RANK=0), model, _Set(), _Loader(), 115, _Log(), 1, out_dir, None)
+    assert (out_dir / 'metrics.json').exists() and 'seg_cone/points' in out and 'matrices' in out
