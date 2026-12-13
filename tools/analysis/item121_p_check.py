@@ -1,6 +1,7 @@
 """Item 121's checks of the Lyft-64 lattice row P before any GPU row (experiments_md 20261003_05 §5 item 121). CPU only.
 
     python analysis/item121_p_check.py <P cfg> <oracle cfg> <out.json> [--frames 48] [--l_cfg <L cfg>]
+        [--block LYFT_40BEAM --platform 40]   (item 127: one platform of two-platform configs, the same entry in each)
 
 On `--frames` strided frames of P's training set (the kept list), in training mode:
 1. identity of the key (bug-prevention rule 8, the RING_PATTERN analogue: the key has no identity setting): with
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _init_path  # noqa: F401,E402
 from easydict import EasyDict  # noqa: E402
 from pcdet.config import cfg_from_yaml_file  # noqa: E402
+from pcdet.datasets.point_calibration import source_data_config  # noqa: E402
 from pcdet.datasets.lyft import lyft_ring_pattern as RP  # noqa: E402
 from pcdet.datasets.lyft import lyft_rings as LR  # noqa: E402
 from pcdet.datasets.lyft.lyft_dataset import LyftDataset  # noqa: E402
@@ -42,9 +44,9 @@ class _Log:
     warning = info
 
 
-def dataset(cfg_path, training=True):
+def dataset(cfg_path, training=True, block=None):
     cfg = cfg_from_yaml_file(cfg_path, EasyDict())
-    ds = LyftDataset(dataset_cfg=cfg.DATA_CONFIG, class_names=cfg.CLASS_NAMES, training=training, root_path=None,
+    ds = LyftDataset(dataset_cfg=source_data_config(cfg, block), class_names=cfg.CLASS_NAMES, training=training, root_path=None,
                      logger=_Log(), model_ontology=cfg.get('ONTOLOGY'))
     return cfg, ds
 
@@ -61,15 +63,18 @@ def main():
     ap.add_argument('out')
     ap.add_argument('--frames', type=int, default=48)
     ap.add_argument('--l_cfg', default=None)
+    ap.add_argument('--block', default=None, help='DATA_CONFIGS entry taken from every config (item 127)')
+    ap.add_argument('--platform', default='64', choices=['40', '64'])
     a = ap.parse_args()
-    cfg_p, P = dataset(a.p_cfg)
-    _, O = dataset(a.oracle_cfg)
-    Lds = dataset(a.l_cfg)[1] if a.l_cfg else None
+    cfg_p, P = dataset(a.p_cfg, block=a.block)
+    _, O = dataset(a.oracle_cfg, block=a.block)
+    Lds = dataset(a.l_cfg, block=a.block)[1] if a.l_cfg else None
     if Lds is not None:
         assert Lds.ring_fov_cut_cfg is not None and [i['lidar_path'] for i in Lds.infos] == [i['lidar_path'] for i in P.infos]
     fov_same = []
     rp = P.ring_pattern_cfg
-    assert rp is not None and str(rp.get('PLATFORM', '40')) == '64', 'not a Lyft-64 RING_PATTERN config'
+    assert rp is not None and str(rp.get('PLATFORM', '40')) == a.platform, 'not a Lyft-%s RING_PATTERN config' % a.platform
+    assert str(P.dataset_cfg.get('LIDAR_CONFIG', '')) == a.platform == str(O.dataset_cfg.get('LIDAR_CONFIG', a.platform))
     assert O.ring_pattern_cfg is None, 'the oracle config must not thin'
     rp_fov = rp.get('TARGET_FOV_DEG', None)
     o_index = {Path(i['lidar_path']).stem: k for k, i in enumerate(O.infos)}
@@ -143,7 +148,8 @@ def main():
     def med(v):
         v = [x for x in v if x is not None]
         return float(np.median(v)) if v else None
-    summ = {'p_cfg': a.p_cfg, 'oracle_cfg': a.oracle_cfg, 'l_cfg': a.l_cfg, 'frames': len(recs), 'identity_failures': fails,
+    summ = {'p_cfg': a.p_cfg, 'oracle_cfg': a.oracle_cfg, 'l_cfg': a.l_cfg, 'block': a.block, 'platform': a.platform,
+            'frames': len(recs), 'identity_failures': fails,
             'identity_pass': not fails, 'target_fov_deg': None if rp_fov is None else list(rp_fov),
             'fov_lattice_rings_equal_fov_cut_rings': [int(sum(fov_same)), len(fov_same)],
             'kept_rings_hist': {str(k): int(v) for k, v in zip(*np.unique([r['kept_rings'] for r in recs],

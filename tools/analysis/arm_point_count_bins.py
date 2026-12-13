@@ -13,7 +13,8 @@ Counted after the full __getitem__, so after the range cut, the thinning, the re
 - `voxels`: occupied voxels.
 No label is read beyond what the training loader itself reads.
 
-    python analysis/arm_point_count_bins.py measure <cfg> <frames> <out.json>
+    python analysis/arm_point_count_bins.py measure <cfg> <frames> <out.json> [<DATA_CONFIGS entry>]
+(the entry, e.g. LYFT_64BEAM, picks one platform of a multi-source config: experiments_md T05 item 127)
     python analysis/arm_point_count_bins.py report <lattice.json> <density.json> [<label>]
 """
 import json
@@ -50,6 +51,21 @@ def strided(n_total, n):
     return list(range(0, n_total, max(1, n_total // n)))[:n]
 
 
+def class_counts(gt_boxes, n_classes):
+    """Boxes per class (labels 1..n in gt_boxes[:, 7], after the processor; gt_names is misaligned there)."""
+    lab = np.zeros(0, int) if gt_boxes is None or len(gt_boxes) == 0 else gt_boxes[:, 7].astype(int)
+    return [int(np.sum(lab == k + 1)) for k in range(n_classes)]
+
+
+def car_points(d):
+    """Points inside each Car training box (label 1) of one processed frame."""
+    b = d.get('gt_boxes', None)
+    if b is None or len(b) == 0 or not np.any(b[:, 7] == 1):
+        return []
+    from pcdet.ops.roiaware_pool3d import roiaware_pool3d_utils
+    return roiaware_pool3d_utils.points_in_boxes_cpu(d['points'][:, :3], b[b[:, 7] == 1][:, :7]).sum(1).tolist()
+
+
 def summarise(per_frame):
     a = np.asarray(per_frame, dtype=np.float64)
     return dict(frames=len(a), mean=a.mean(0).tolist(), per_frame_total_0_70=a[:, :int(DECISION_MAX // 5)].sum(1).tolist())
@@ -67,7 +83,7 @@ def reading(lat, den, tgt):
     return dict(frame_ratio=float(frame_ratio), bins_outside=outside, matched=bool(matched))
 
 
-def measure(cfg_file, n, out):
+def measure(cfg_file, n, out, block=None):
     sys.path.insert(0, '.')
     import _init_path  # noqa: F401
     from easydict import EasyDict
@@ -80,7 +96,7 @@ def measure(cfg_file, n, out):
     cfg = EasyDict()
     cfg_from_yaml_file(cfg_file, cfg)
     logger = common_utils.create_logger()
-    dc = source_data_config(cfg)    # DATA_CONFIG, or the single DATA_CONFIGS entry (Lyft-40 rows, item 37b)
+    dc = source_data_config(cfg, block)   # DATA_CONFIG, the single DATA_CONFIGS entry (item 37b), or the named one (item 127)
     src, _, _ = build_dataloader(dataset_cfg=dc, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False, workers=0,
                                  logger=logger, training=True, model_ontology=cfg.get('ONTOLOGY'))
     tcfg, split = calibration_target_config(cfg.DATA_CONFIG_TAR)
@@ -95,18 +111,26 @@ def measure(cfg_file, n, out):
                                fov_heading=dc.get('HIST_DIST_FOV_HEADING', 0.0),
                                skip_point_budget=dc.get('HIST_DIST_BEFORE_POINT_BUDGET', False), pc_range=pc_range)
     np.random.seed(0)
-    res = dict(cfg=cfg_file, calibrated=calibrated, target_split=split, edges=EDGES.tolist(),
-               reference=dc.get('HIST_DIST_REFERENCE_CFG', None), in_grid=bool(dc.get('HIST_DIST_IN_GRID', False)))
+    res = dict(cfg=cfg_file, block=block, calibrated=calibrated, target_split=split, edges=EDGES.tolist(),
+               reference=dc.get('HIST_DIST_REFERENCE_CFG', None), reference_block=dc.get('HIST_DIST_REFERENCE_BLOCK', None),
+               in_grid=bool(dc.get('HIST_DIST_IN_GRID', False)))
     for side, ds in (('source', src), ('target', tgt)):
-        pts, pts_all, vox = [], [], []
+        pts, pts_all, vox, boxes, car_pts = [], [], [], [], []
         for j, i in enumerate(strided(len(ds), n)):
             d = ds[i]
             pts.append(bin_counts(in_voxel_range(d['points'], ds.point_cloud_range)[:, :2]))
             pts_all.append(bin_counts(d['points'][:, :2]))
             vox.append(bin_counts(voxel_xy(d['voxel_coords'], ds.data_processor.voxel_size, ds.point_cloud_range)))
+            if side == 'source':   # the training targets beside the counts (item 127, bug-prevention rule 4)
+                boxes.append(class_counts(d.get('gt_boxes', None), len(cfg.CLASS_NAMES)))
+                car_pts.extend(car_points(d))
             if j % 50 == 0:
                 logger.info('%s %s frame %d / %d' % (cfg_file, side, j, n))
         res[side] = dict(points=summarise(pts), points_all=summarise(pts_all), voxels=summarise(vox))
+        if side == 'source':
+            res[side]['boxes_per_frame'] = {c: float(np.mean([b[k] for b in boxes])) for k, c in enumerate(cfg.CLASS_NAMES)}
+            res[side]['car_points_median'] = float(np.median(car_pts)) if car_pts else None
+            res[side]['car_boxes_under_5_points_share'] = float(np.mean(np.asarray(car_pts) < 5)) if car_pts else None
     with open(out, 'w') as f:
         json.dump(res, f)
     logger.info('wrote %s' % out)
@@ -133,7 +157,7 @@ def report(lat_path, den_path, label=''):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'measure':
-        measure(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+        measure(sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else None)
     elif sys.argv[1] == 'report':
         report(*sys.argv[2:5])
     else:

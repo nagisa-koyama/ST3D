@@ -1,0 +1,86 @@
+# Lyft -> nuScenes, both platforms, the EQUAL-DENSITY control L_L of the lattice row P_L
+# (centerpoint-ringpattern-v2-lyft2nuscenes.yaml): experiments_md 20261003_05 §5 item 127 (design fixed 2026-12-13 22:04 JST),
+# the manuscript's h^eq, as W->N's L_W (item 31e) and P->N's L (item 29). 25781's config (per-bin random thinning per
+# platform) with, per platform:
+#   - KEEP_FRAMES: P_L's lists (every TRAIN frame);
+#   - HIST_DIST_REFERENCE_CFG = P_L's config and HIST_DIST_REFERENCE_BLOCK = the SAME platform's entry: each platform is
+#     thinned to P_L's in-grid count of that platform (training mode), not to nuScenes; HIST_DIST_IN_GRID: both histograms
+#     count only points inside POINT_CLOUD_RANGE, z included;
+#   - drop_empty_gt_boxes after the thinning (the processor-stage recount; the thinning runs after prepare_data's zero-point
+#     filter), as L_L40 / C1-analog;
+#   - Lyft-64 only: RING_FOV_CUT, the rings outside HDL-32E's view dropped before everything (item 121's L), so P_L and L_L
+#     see one field of view; Lyft-40's rings lie inside it (as L_L40).
+# 1,000 frames, 50 bins, 75 m: 25781's values. 1 GPU x 6, seeds 666 / 667, as P_L.
+#
+# Legal: source clouds and labels; P_L's own source as the count reference; HDL-32E's published field of view. No target label.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-global-lyft2nuscenes.yaml
+
+DATA_CONFIGS:
+    LYFT_40BEAM:
+        KEEP_FRAMES:
+            LIST: /home/koyama/data/lyft_rings/v2_40beam/kept_frames_v2_40beam.txt
+            SHA256: PENDING_ITEM127_CACHE_JOB
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access/centerpoint-ringpattern-v2-lyft2nuscenes.yaml
+        HIST_DIST_REFERENCE_BLOCK: LYFT_40BEAM
+        HIST_DIST_IN_GRID: True
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+
+            - NAME: sample_points_hist_based
+              MIN_HIST_BIN_FRACTION: 0.01
+
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+
+            - NAME: transform_points_to_voxels
+              VOXEL_SIZE: [0.1, 0.1, 0.15]
+              MAX_POINTS_PER_VOXEL: 10
+              MAX_NUMBER_OF_VOXELS: {
+                'train': 150000,
+                'test': 150000
+              }
+
+    LYFT_64BEAM:
+        KEEP_FRAMES:
+            LIST: /home/koyama/data/lyft_rings/v2_64beam/kept_frames_v2_64beam.txt
+            SHA256: e10f0fa2fb65e71cf70917e1fe1cc55db5e42b0b66973d80d961a32bde25da31
+        RING_FOV_CUT:
+            PLATFORM: '64'
+            RING_CACHE: /home/koyama/data/lyft_rings/v2_64beam/rings_v2_64beam.pkl   # CPU job 39930
+            SHA256: 6a78d4a90039d7b5290c0a9fe7d8fa7dfb0ec57d78877c16ef9692f7472fe9d0
+            N_RINGS: 64
+            SPACING_DEG: 1.33                 # P_L's lattice spacing: the cut keeps rings within half of it of the view
+            TARGET_FOV_DEG: [-30.67, 10.67]   # HDL-32E published vertical field of view
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access/centerpoint-ringpattern-v2-lyft2nuscenes.yaml
+        HIST_DIST_REFERENCE_BLOCK: LYFT_64BEAM
+        HIST_DIST_IN_GRID: True
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+
+            - NAME: sample_points_hist_based
+              MIN_HIST_BIN_FRACTION: 0.01
+
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+
+            - NAME: transform_points_to_voxels
+              VOXEL_SIZE: [0.1, 0.1, 0.15]
+              MAX_POINTS_PER_VOXEL: 10
+              MAX_NUMBER_OF_VOXELS: {
+                'train': 150000,
+                'test': 150000
+              }
