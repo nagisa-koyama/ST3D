@@ -65,3 +65,17 @@ def test_new_row_is_item51s_row_plus_model_adabn_and_cuts(pair):
     assert not new['SELF_TRAIN'].get('MODEL_TEACHER') and not new['SELF_TRAIN'].get('TEACHER_ADABN')
     from pcdet.utils.adabn_utils import model_adabn_problems
     assert model_adabn_problems(EasyDict(new), False) == []
+
+
+ASTRAINED = D + 'centerpoint-st3dpp-adabnstart-astrainedcuts-nuscenes2kitti.yaml'
+
+
+def test_item126b_differs_from_item126_kitti_in_score_thresh_only():
+    """Item 126b: rule B measured on 25743 as trained (job 28641's pass), rule A and everything else as item 126's N->K row."""
+    base, new = resolved(PAIRS['kitti'][1]), resolved(ASTRAINED)
+    assert diff(base, new) == ['SELF_TRAIN.SCORE_THRESH']
+    assert new['SELF_TRAIN']['SCORE_THRESH'] == [0.20, 0.33, 0.41]
+    assert new['SELF_TRAIN']['NEG_THRESH'] == [0.198, 0.244, 0.193]
+    # step 6 (a SCORE below its NEG is raised) has nothing to raise
+    assert all(s >= n for s, n in zip(new['SELF_TRAIN']['SCORE_THRESH'], new['SELF_TRAIN']['NEG_THRESH']))
+    assert new['SELF_TRAIN']['MODEL_ADABN'] == {'FRAMES': 1000, 'MIX': 1.0}

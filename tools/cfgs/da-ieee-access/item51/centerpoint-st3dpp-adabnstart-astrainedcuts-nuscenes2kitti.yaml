@@ -1,0 +1,13 @@
+# experiments_md 20261003_05 §5 item 126b (prior-method comparison, not a method row of ours): item 126's N->K row
+# (centerpoint-st3dpp-adabnstart-nuscenes2kitti.yaml, ST3D++ from 25743 under AdaBN) with rule B measured on 25743 AS
+# TRAINED, the route this session's user chose for item 94's adapted teacher. This session's user chose this addition
+# (option a, 2026-12-14) after both values of item 126's N->K rows were seen; both pairs of rows are reported.
+# Only SCORE_THRESH differs from the base (a test on the resolved difference).
+_BASE_CONFIG_: cfgs/da-ieee-access/item51/centerpoint-st3dpp-adabnstart-nuscenes2kitti.yaml
+
+SELF_TRAIN:
+    # Rule B (source precision on nuScenes val, 1 sweep) on 25743 epoch 20 as trained: job 28641's pass
+    # (/home/koyama/data/pseudo_labels/genuine_st3d_25743_nuscenes_val_1sweep), Car 0.20, Pedestrian 0.33, Cyclist 0.41,
+    # rerun with the current source_precision_cut.py by scripts/_item126b_cuts_20261214.sh.
+    # Rule A unchanged from the base (cut job 39984): NEG_THRESH 0.198 / 0.244 / 0.193. Step 6 raises nothing.
+    SCORE_THRESH: [0.20, 0.33, 0.41]
