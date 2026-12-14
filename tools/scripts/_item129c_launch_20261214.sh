@@ -5,6 +5,7 @@
 # with the row's own config, eval_checkpoint.sh), the cell = the mean of the two. Submit only with this session's user's
 # approval. Before submission: `analysis/item129c_twin_check.py pre <row>` must print "identical" (it refuses otherwise here).
 #   bash scripts/_item129c_launch_20261214.sh <W2N_P|W2N_L|PS_P|PS_C1|PS_L>      (from ST3D/tools, on the master)
+# EXCLUDE overrides the excluded nodes (default node[01-03]).
 # Records /home/koyama/data/item129/jobs_c.tsv ("<row> <job>"). Do not edit while a submission runs it.
 set -eu
 ROW=${1:?usage: _item129c_launch_20261214.sh <W2N_P|W2N_L|PS_P|PS_C1|PS_L>}
@@ -36,7 +37,7 @@ singularity exec --bind /home/koyama/data/:/storage --bind /home/koyama/code/ST3
   | /usr/bin/grep -E "^$ROW:|only |->" | tee /dev/stderr | /usr/bin/grep -q -- '-> identical' \
   || { echo "item129c: $ROW's config at HEAD differs from its twin's log; not submitted" >&2; exit 1; }
 export WANDB_NOTES="Item 129 (c) (T05 §5; the paper session relaying its user's 「その後1,2,3」 2026-12-14; this session's user approved), ANALYSIS (nuScenes val labels score it): IA-SSD method replication of V-E at seed 667, $WHAT; twin (seed 666) $TWIN. 1 GPU x 6, --seed 667, Car BEV AP_R40 @0.7 at epoch $EP = mean of the in-run scoring and one re-scoring in this job. Read by III-C on P - C1 and P - L at two seeds."
-J=$(scripts/submit.sh --partition=a6000_ada,a6000,a100 --exclude='node[01-03]' --gres=gpu:1 --cpus-per-task=10 --mem=$MEM \
+J=$(scripts/submit.sh --partition=a6000_ada,a6000,a100 --exclude="${EXCLUDE:-node[01-03]}" --gres=gpu:1 --cpus-per-task=10 --mem=$MEM \
   --time=$LIM --job-name=$N --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
   --wrap="bash scripts/run_sourceonly_2gpu.sh $CFG $TAG $RUN --seed 667; K=\$(bash analysis/ckpt_of_job.sh \$SLURM_JOB_ID $EP) && bash analysis/eval_checkpoint.sh $CFG \$K rescore2 $TAG" \
   | sed -n 's/^submitted job \([0-9]*\):.*/\1/p')
