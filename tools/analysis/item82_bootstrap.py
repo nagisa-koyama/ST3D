@@ -54,8 +54,10 @@ N_SAMPLE_PTS = 41
 _EVAL_MODULE = 'pcdet.datasets.kitti.kitti_object_eval_python.eval'
 RULE_A = {'Pandar64': (0, False), 'PandarGT': (1, True)}
 ALL6 = ['KITTI', 'Waymo', 'Pandar64', 'Lyft-64', 'Lyft-40', 'PandarGT']
-LATT = ['KITTI', 'Waymo', 'Pandar64', 'Lyft-40', 'PandarGT']
-ADA = ['KITTI', 'Waymo', 'Pandar64', 'Lyft-40']
+# Lyft-64 joined both lists for T05 item 128 (2026-12-14): item 121's P_L64 / L_L64 rows. A cell is computed only where a
+# manifest names both of its rows, so Lyft-64's AdaBN density and C1 - P cells stay out (no A:O / A:C1 entries).
+LATT = ['KITTI', 'Waymo', 'Pandar64', 'Lyft-64', 'Lyft-40', 'PandarGT']
+ADA = ['KITTI', 'Waymo', 'Pandar64', 'Lyft-64', 'Lyft-40']
 # (order, label, targets, key A, key B): term = AP(A) - AP(B), paired by seed. Keys: item 77's (`item77_pedestrian.key`);
 # the AdaBN block's rows are prefixed 'A:'.
 CELLS = [

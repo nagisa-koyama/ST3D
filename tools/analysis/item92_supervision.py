@@ -57,6 +57,12 @@ TARGETS = {
         'P': (30312, D + 'centerpoint-ringpattern-lyft40-lyft2nuscenes.yaml'),
         'L': (32273, D + 'centerpoint-global-recount-latcount-lyft40-lyft2nuscenes.yaml'),
         'C1': (30313, D + 'centerpoint-global-recount-lyft40-lyft2nuscenes.yaml')}),
+    # T05 item 128 (2026-12-14): Lyft-64 with item 121's lattice rows, settings as Lyft-40's (1,000 strided TRAIN frames).
+    'Lyft-64': dict(frames=1000, rows={
+        'O': (31976, 'cfgs/da-ieee-access-analysis/factorswap-lyft64/centerpoint-factorswap-lyft64-oracle.yaml'),
+        'P': (39935, 'cfgs/da-ieee-access-analysis/factorswap-lyft64/centerpoint-factorswap-lyft64-p-ringpattern.yaml'),
+        'L': (39937, 'cfgs/da-ieee-access-analysis/factorswap-lyft64/centerpoint-factorswap-lyft64-l-latcount.yaml'),
+        'C1': (31977, 'cfgs/da-ieee-access-analysis/factorswap-lyft64/centerpoint-factorswap-lyft64-d-density.yaml')}),
     'PandarGT': dict(frames=None, rows={
         'O': (29328, 'cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml'),
         'P': (37743, 'cfgs/da-ieee-access-analysis/item73/centerpoint-item73-p-lattice.yaml'),
