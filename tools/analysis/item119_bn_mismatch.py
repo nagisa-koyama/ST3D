@@ -13,6 +13,7 @@ density run C1 (h^den, beside), checks that each file comes from the declared jo
 writes per-layer CSVs and per-detector summaries. ANALYSIS: no AP is read, no label is used.
 
     python analysis/item119_bn_mismatch.py [--out /home/koyama/data/item119]
+    python analysis/item119_bn_mismatch.py --rows lyft64      (item 119b: Lyft-64, out /home/koyama/data/item119/lyft64)
 """
 import argparse
 import csv
@@ -28,7 +29,7 @@ N_LAYERS = 34
 
 # (target letter, dataset class in the AdaBN log, detector, seed, job, tag prefix). Tags as item 42a / item 96 wrote them.
 TARGETS = {'K': ('KITTI', 'KittiDataset'), 'W': ('Waymo', 'WaymoDataset'), 'P': ('PandaSet-64', 'PandasetDataset'),
-           'L': ('Lyft-40', 'LyftDataset')}
+           'L': ('Lyft-40', 'LyftDataset'), 'Y': ('Lyft-64', 'LyftDataset')}
 ROWS = [
     ('K', 'O', 666, 26843, 'i42a'), ('K', 'O', 667, 31817, 'i42a'), ('K', 'O', 668, 38091, 'i96'),
     ('K', 'P', 666, 32283, 'i42a'), ('K', 'P', 667, 32284, 'i42a'), ('K', 'P', 668, 38100, 'i96'),
@@ -48,6 +49,18 @@ ROWS = [
     ('L', 'C1', 666, 30313, 'i42a'), ('L', 'C1', 667, 30364, 'i42a'),
 ]
 PRIMARY = ('K', 666)  # the paper session's request: one target, seed 666
+
+# Item 119b (T05 §5 item 119b): Lyft-64. Tags as item 100 part Y (O, C1; job 38423) and item 121's scorings (P, L) wrote
+# them, so each row names its tag. The statistics must come from Lyft-64's TRAIN split (3,402 frames), not all of Lyft.
+ROWS_L64 = [
+    ('Y', 'O', 666, 31976, 'i100_Y_O_s666_31976'), ('Y', 'O', 667, 32126, 'i100_Y_O_s667_32126'),
+    ('Y', 'P', 666, 39935, 'i121_p_s666_39935_ada'), ('Y', 'P', 667, 39939, 'i121_p_s667_39939_ada'),
+    ('Y', 'L', 666, 39937, 'i121_l_s666_39937_ada'), ('Y', 'L', 667, 39941, 'i121_l_s667_39941_ada'),
+    ('Y', 'C1', 666, 31977, 'i100_Y_C1_s666_31977'), ('Y', 'C1', 667, 32350, 'i100_Y_C1_s667_32350'),
+]
+SPLIT_FRAMES = {'Y': 3402}
+ROW_SETS = {'item119': dict(rows='ROWS', primary=('K', 666), out='/home/koyama/data/item119', tagged=False),
+            'lyft64': dict(rows='ROWS_L64', primary=('Y', 666), out='/home/koyama/data/item119/lyft64', tagged=True)}
 
 
 def tag_of(t, det, seed, job, prefix):
@@ -125,10 +138,10 @@ def compare(p, l):
     return 'mixed'
 
 
-def orders(summ):
+def orders(summ, targets=None):
     """Per target: the P-against-L comparison at each seed with both rows read, and the word over the seeds."""
     out = {}
-    for t in TARGETS:
+    for t in (targets if targets is not None else [t for t in TARGETS if t != 'Y']):
         seeds = sorted({s for (tt, d, s) in summ if tt == t})
         per = {s: compare(summ[(t, 'P', s)], summ[(t, 'L', s)]) for s in seeds
                if (t, 'P', s) in summ and (t, 'L', s) in summ}
@@ -147,15 +160,19 @@ def orders(summ):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--out', default='/home/koyama/data/item119')
+    ap.add_argument('--out', default=None, help='default: the row set\'s directory')
+    ap.add_argument('--rows', choices=sorted(ROW_SETS), default='item119')
     ap.add_argument('--root', default=OUTPUT_ROOT)
     ap.add_argument('--logs', default=os.path.join(ST3D_TOOLS, 'logs'))
     a = ap.parse_args(argv)
+    rs = ROW_SETS[a.rows]
+    rows = globals()[rs['rows']]
+    a.out = a.out or rs['out']
     os.makedirs(a.out, exist_ok=True)
     rep = []
     summ, layers, problems = {}, {}, {}
-    for t, det, seed, job, prefix in ROWS:
-        tag = tag_of(t, det, seed, job, prefix)
+    for t, det, seed, job, prefix in rows:
+        tag = prefix if rs['tagged'] else tag_of(t, det, seed, job, prefix)
         key = (t, det, seed)
         hits = find_gap(tag, a.root)
         if len(hits) != 1:
@@ -165,6 +182,8 @@ def main(argv=None):
         logs = sorted(glob.glob(os.path.join(os.path.dirname(hits[0]), 'log_adabn_*.txt')))
         fields = parse_adabn_log(open(logs[-1], errors='replace').read()) if logs else {}
         bad = check_row(gap, fields, run_dir_of_job(job, a.logs), TARGETS[t][1])
+        if t in SPLIT_FRAMES and logs and fields.get('split_frames') != SPLIT_FRAMES[t]:
+            bad.append(f'statistics split of {fields.get("split_frames")} frames, expected {SPLIT_FRAMES[t]}')
         if not logs:
             bad.insert(0, 'no log_adabn_*.txt beside bn_gap.json')
         if bad:
@@ -184,7 +203,7 @@ def main(argv=None):
                             f'{g["mean_shift"]:.6f}', f'{g["log_sd_ratio"]:.6f}', f'{g["max_abs_log_sd_ratio"]:.6f}',
                             f'{g["frac_sd_collapse"]:.6f}'])
     # The request's table: 34 layers x O, P, L (C1 beside) at the primary target and seed.
-    t0, s0 = PRIMARY
+    t0, s0 = rs['primary']
     dets = [d for d in ('O', 'P', 'L', 'C1') if (t0, d, s0) in layers]
     with open(os.path.join(a.out, f'item119_{TARGETS[t0][0]}_s{s0}_34x3.csv'), 'w', newline='') as f:
         w = csv.writer(f)
@@ -195,7 +214,7 @@ def main(argv=None):
                 w.writerow([i + 1, n, layers[(t0, dets[0], s0)][n]['channels']] +
                            [f'{layers[(t0, d, s0)][n][m]:.6f}' for d in dets for m in ('mean_shift', 'log_sd_ratio')])
 
-    rep.append('item 119: stored BN statistics against target re-estimates (AdaBN, 1,000 TRAIN clouds unless noted), '
+    rep.append(('item 119b (Lyft-64)' if a.rows == 'lyft64' else 'item 119') + ': stored BN statistics against target re-estimates (AdaBN, 1,000 TRAIN clouds unless noted), '
                'CenterPoint, 34 layers')
     rep.append('M = mean over layers of mean_c |mu_t - mu_s| / sigma_s; V = mean over layers of mean_c |log sigma_t / sigma_s|')
     for key, bad in problems.items():
@@ -208,7 +227,7 @@ def main(argv=None):
                    f'{s["M"]:7.3f} {s["V"]:7.3f} {s["M_backbone_3d"]:7.3f} {s["V_backbone_3d"]:7.3f} '
                    f'{s["M_backbone_2d"]:7.3f} {s["V_backbone_2d"]:7.3f} {s["M_dense_head"]:7.3f} {s["V_dense_head"]:7.3f} '
                    f'{s["first_M"]:7.3f} {s["first_V"]:7.3f}')
-    o = orders(summ)
+    o = orders(summ, None if a.rows == 'item119' else sorted({r[0] for r in rows}, key=list(TARGETS).index))
     for t, v in o.items():
         rep.append(f'{TARGETS[t][0]}: P against L on both M and V per seed {v["per_seed"]} -> {v["word"]}')
     text = '\n'.join(rep)

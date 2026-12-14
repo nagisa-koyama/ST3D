@@ -145,3 +145,57 @@ def test_parse_real_log_header():
     assert f['stats'] == 'target' and f['mix'] == '1.0' and f['layers'] == 'None'
     assert f['ckpt'].endswith('run-20261108_020021-0i5ai4hn/files/ckpt/checkpoint_epoch_152.pth')
     assert (f['frames'], f['split_frames'], f['dataset']) == (1000, 3712, 'KittiDataset')
+
+
+# Item 119b (T05 §5 item 119b): Lyft-64 rows with explicit tags and the 3,402-frame split check.
+def log_text_split(run_dir, split, dataset='LyftDataset'):
+    return log_text(run_dir, dataset=dataset).replace('of 3712 train frames', f'of {split} train frames')
+
+
+def make_tagged(tmp, rows, split=None):
+    """As make(), for rows whose 5th field is the full tag; split maps job -> statistics split size (default 3402)."""
+    out, lg = tmp / 'out', tmp / 'logs'
+    lg.mkdir(parents=True, exist_ok=True)
+    split = split or {}
+    for i, (t, det, seed, job, tag) in enumerate(rows):
+        d = out / 'cfgdir' / 'cfg' / tag / 'eval' / 'epoch_30' / tag
+        d.mkdir(parents=True)
+        json.dump(gap_json(0.1 + 0.1 * i, 0.05 + 0.05 * i), open(d / 'bn_gap.json', 'w'))
+        rd = f'run-20261213_220000-{job:08d}'[:28]
+        (d / 'log_adabn_20261213-221603.txt').write_text(log_text_split(rd, split.get(job, 3402)))
+        (lg / f'error_{job}_x.txt').write_text(f'wandb: Run data is saved locally in /storage/wandb/{rd}\n')
+    return ['--rows', 'lyft64', '--out', str(tmp / 'res'), '--root', str(out), '--logs', str(lg)]
+
+
+def test_lyft64_rows_declared():
+    rows = R.ROWS_L64
+    assert {(d, s) for t, d, s, _, _ in rows} == {(d, s) for d in ('O', 'P', 'L', 'C1') for s in (666, 667)}
+    assert {t for t, *_ in rows} == {'Y'} and R.TARGETS['Y'] == ('Lyft-64', 'LyftDataset')
+    jobs = {(d, s): j for _, d, s, j, _ in rows}
+    assert jobs == {('O', 666): 31976, ('O', 667): 32126, ('P', 666): 39935, ('P', 667): 39939,
+                    ('L', 666): 39937, ('L', 667): 39941, ('C1', 666): 31977, ('C1', 667): 32350}
+    assert all(str(j) in tag for _, _, _, j, tag in rows)
+    assert len(R.ROWS) == 36 and all(t != 'Y' for t, *_ in R.ROWS)   # item 119's rows unchanged
+
+
+def test_lyft64_pass_and_outputs(tmp_path):
+    assert R.main(make_tagged(tmp_path, R.ROWS_L64)) == 0
+    s = json.load(open(tmp_path / 'res' / 'item119_summary.json'))
+    assert set(s) == {f'Lyft-64|{d}|{x}' for d in ('O', 'P', 'L', 'C1') for x in (666, 667)}
+    assert s['Lyft-64|P|666']['split_frames'] == 3402
+    assert (tmp_path / 'res' / 'item119_Lyft-64_s666_34x3.csv').exists()
+    text = (tmp_path / 'res' / 'item119_read.txt').read_text()
+    assert text.startswith('item 119b (Lyft-64)') and 'Lyft-64: P against L' in text
+    assert 'KITTI' not in text and 'NOT READ' not in text
+
+
+def test_lyft64_split_check(tmp_path):
+    assert R.main(make_tagged(tmp_path, R.ROWS_L64, split={39935: 18900})) == 1
+    p = json.load(open(tmp_path / 'res' / 'item119_problems.json'))
+    assert list(p) == ['Lyft-64|P|666']
+    assert any('statistics split of 18900 frames, expected 3402' in x for x in p['Lyft-64|P|666'])
+
+
+def test_default_orders_leave_out_lyft64():
+    assert 'Y' not in R.orders({})
+    assert set(R.orders({})) == {'K', 'W', 'P', 'L'}
