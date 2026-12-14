@@ -1,4 +1,4 @@
-"""Item 129 (b) (experiments_md 20261003_05 §5 item 129; design fixed there 2026-12-14 21:50 JST, before any by-range number at
+"""Item 129 (b) (experiments_md 20261003_05 §5 item 129; design fixed there 2026-12-14 21:45 JST, before any by-range number at
 seed 667): the lattice term L - P by range band at the SECOND training seed, IA-SSD (item 118's seed-667 x4 rows) and CenterPoint
 (item 42a's seed-667 no-AdaBN scorings) on Waymo, KITTI and Lyft-40, read together with item 110's seed-666 bands. ANALYSIS:
 target labels train the rows and target val labels score them; nothing trains here and nothing feeds a method.
