@@ -1,0 +1,16 @@
+# experiments_md 20261003_05 §5 item 131 (i) (ANALYSIS: a diagnosis of the prior method, not a method row of ours): item
+# 126's N->K ST3D++ row (centerpoint-st3dpp-adabnstart-nuscenes2kitti.yaml, ST3D++ from 25743 under AdaBN) with the
+# released ST3D++ NMS. The release trains one model per class (CVMI-Lab/ST3D @ 8100ff4,
+# secondiou_st3d++_ros_{car,ped,cyc}.yaml), each with POST_PROCESSING NMS_THRESH 0.01 among its own boxes; CenterHead's
+# PER_CLASS_NMS runs NMS within each class at that threshold (absent = class-agnostic, the base's 0.5). The head's
+# post-processing makes both the pseudo-labels and the evaluation, as in the release. A third-party recipe value used as
+# published (decision F), not tuned on our results. Cuts as item 126 (cut job 39984), unchanged. Only these two keys
+# differ from the base (tests/test_item131_per_class_nms.py checks the resolved difference).
+_BASE_CONFIG_: cfgs/da-ieee-access/item51/centerpoint-st3dpp-adabnstart-nuscenes2kitti.yaml
+
+MODEL:
+    DENSE_HEAD:
+        POST_PROCESSING:
+            PER_CLASS_NMS: True
+            NMS_CONFIG:
+                NMS_THRESH: 0.01
