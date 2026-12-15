@@ -5,11 +5,15 @@ boxes of other classes. This reads predictions only (no labels).
 
     python3 analysis/item131_nms_check.py --result A/result.pkl [--result B/result.pkl] [--thr 0.01]
 """
-import _init_path  # noqa: F401  (pcdet from this checkout, before any pcdet import)
 import argparse
 import pickle
+import sys
+from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _init_path  # noqa: F401,E402  (pcdet from this checkout, before any pcdet import)
 
 
 def same_class_pairs(boxes, names, iou_fn, thr):
