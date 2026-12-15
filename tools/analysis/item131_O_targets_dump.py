@@ -24,9 +24,11 @@ def main():
     from pcdet.config import cfg, cfg_from_yaml_file
     from pcdet.datasets import build_dataloader
     from pcdet.models import build_network
+    from pcdet.utils import common_utils
     cfg_from_yaml_file(cfg_file, cfg)
+    logger = common_utils.create_logger()
     ds, _, _ = build_dataloader(cfg.DATA_CONFIG, cfg.CLASS_NAMES, batch_size=8, dist=False, workers=0,
-                                training=True, model_ontology=cfg.get('ONTOLOGY', None))
+                                logger=logger, training=True, model_ontology=cfg.get('ONTOLOGY', None))
     model = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=ds)
     head = model.dense_head
     fmap = [int(s) // cfg.MODEL.DENSE_HEAD.TARGET_ASSIGNER_CONFIG.FEATURE_MAP_STRIDE for s in ds.grid_size[:2]][::-1]
