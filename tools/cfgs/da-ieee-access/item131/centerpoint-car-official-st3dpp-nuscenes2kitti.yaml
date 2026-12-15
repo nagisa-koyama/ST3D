@@ -1,0 +1,115 @@
+# experiments_md 20261003_05 §5 item 131 (O): every setting but the model as released, ST3D++ SELF-TRAINING.
+# ANALYSIS ONLY, never a method row (ROS [0.75, 1.0], the release's SHIFT_COOR, a start and a reading chosen on
+# KITTI val). Starts from the (O) start's best epoch (--pretrained_model, picked by analysis/item131_O_start_pick.py).
+#
+# Source of every value: CVMI-Lab/ST3D @ 8100ff4, tools/cfgs/da-nuscenes-kitti_models/secondiou_st3d/
+# secondiou_st3d++_ros_car.yaml (copy: /home/koyama/data/released_repos/ST3D). Data, voxels, classes, SHIFT_COOR
+# and post-processing come from the (O) start config below. The model stays CenterPoint, so:
+#   - the score is CenterHead's class score where the release scores hybrid_iou_cls (0.8 IoU + 0.2 class); the cuts
+#     0.5 / 0.2 are used as the same numbers on that score;
+#   - the release's source SEP_LOSS_WEIGHTS [cls, box, iou] = [0, 1, 0] become heatmap weight 0 and box weight 1;
+#   - the release backpropagates the source and target losses one after the other, ours their sum in one backward
+#     (BACKWARD_TOGETHER, asserted by train_st_utils.py): the same gradient.
+# Memory voting uses the released paths (KEEP_CLASS / UNION_CLASSES / VOTE_ON_EMPTY off; with one class the first
+# two change nothing). Global batch 32 = 4 GPUs x 8 (BATCH=32 at the launcher). Every epoch scored in-run.
+# Test: tests/test_item131_official_settings.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item131/centerpoint-car-official-start-nuscenes2kitti.yaml
+
+DATA_CONFIG:
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['normalize_object_size']
+        AUG_CONFIG_LIST:
+            - NAME: random_object_scaling
+              SCALE_UNIFORM_NOISE: [0.75, 1.0]
+
+            - NAME: normalize_object_size
+              SIZE_RES: [-0.75, -0.34, -0.2]
+
+            - NAME: random_object_rotation
+              ROT_PROB: 0.8
+              ROT_UNIFORM_NOISE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.3925, 0.3925]
+
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+DATA_CONFIG_TAR:
+    USE_PSEUDO_LABEL: True
+
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['placeholder']
+        AUG_CONFIG_LIST:
+            - NAME: random_object_scaling
+              SCALE_UNIFORM_NOISE: [0.9, 1.1]
+
+            - NAME: random_object_rotation
+              ROT_PROB: 1.0
+              ROT_UNIFORM_NOISE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+OPTIMIZATION:
+    NUM_EPOCHS: 30
+    LR: 0.0015
+    NUM_EPOCHS_TO_EVAL: 30
+    DECAY_STEP_LIST: [35, 45]      # as released; adam_onecycle does not read it
+
+SELF_TRAIN:
+    TEACHER_IS_STUDENT: True
+    DSNORM: True
+    FROZEN_TEACHER_SINGLE_PASS: False
+    EPOCH_FOLLOWS: target
+
+    SCORE_THRESH: [0.5]
+    NEG_THRESH: [0.2]
+    UPDATE_PSEUDO_LABEL: [0]
+    UPDATE_PSEUDO_LABEL_INTERVAL: 2
+    INIT_PS: None
+
+    SRC:
+        USE_DATA: True
+        USE_GRAD: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+        SEP_LOSS_WEIGHTS:
+            HM_CLASS_WEIGHTS: [0.0]
+            LOC_WEIGHT: 1.0
+
+    TAR:
+        USE_DATA: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    PROG_AUG:
+        ENABLED: False
+        UPDATE_AUG: [5, 10, 20, 25]
+        SCALE: 1.05
+
+    MEMORY_ENSEMBLE:
+        ENABLED: True
+        NAME: consistency_ensemble
+        IOU_THRESH: 0.1
+
+        NMS_CONFIG:
+            NMS_TYPE: nms_gpu
+            MULTI_CLASSES_NMS: False
+            NMS_PRE_MAXSIZE: 512
+            NMS_POST_MAXSIZE: 100
+            NMS_THRESH: 0.1
+
+        MEMORY_VOTING:
+            ENABLED: True
+            IGNORE_THRESH: 2
+            RM_THRESH: 3
