@@ -173,3 +173,22 @@ def test_pcnms_config_differs_from_item126_only_in_the_two_nms_keys():
     assert new['MODEL.DENSE_HEAD.POST_PROCESSING.NMS_CONFIG.NMS_THRESH'] == 0.01
     assert base['MODEL.DENSE_HEAD.POST_PROCESSING.NMS_CONFIG.NMS_THRESH'] == 0.5
     assert new['MODEL.DENSE_HEAD.POST_PROCESSING.NMS_CONFIG.NMS_TYPE'] == 'nms_gpu'
+
+
+# --- analysis/item131_nms_check.py: same-class overlapping pairs in a result.pkl -------------------------------------
+sys.path.insert(0, str(ROOT / 'tools' / 'analysis'))
+sys.path.insert(0, str(ROOT / 'tools'))
+import item131_nms_check as nmscheck  # noqa: E402
+
+
+def _iou_np(a, b):
+    return [[_bev_iou(x.tolist(), y.tolist()) for y in b] for x in a]
+
+
+def test_nms_check_counts_same_class_pairs_only():
+    names = ['Car', 'Car', 'Pedestrian', 'Cyclist']
+    got = nmscheck.same_class_pairs(BOXES.numpy(), names, _iou_np, 0.01)
+    assert got == {'Car': 1, 'Pedestrian': 0, 'Cyclist': 0}        # the Car / Pedestrian overlap is not counted
+    n, per_frame, pairs, hit = nmscheck.summarize([(BOXES.numpy(), names), (BOXES.numpy()[:0], [])], _iou_np, 0.01)
+    assert n == 2 and per_frame == 2.0 and pairs['Car'] == 0.5 and hit['Car'] == 1
+    assert nmscheck.same_class_pairs(BOXES.numpy(), names, _iou_np, 0.7) == {'Car': 0, 'Pedestrian': 0, 'Cyclist': 0}
