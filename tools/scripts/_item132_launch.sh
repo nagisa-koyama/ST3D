@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# experiments_md 20261003_05 §5 item 132: ST3D and DTS at their released settings on N->K and W->N (stages A and B; this
+# session's user approved them on 2026-12-16, 「AB」). ANALYSIS rows. Run only after the smokes (_item132_smoke.sh) passed.
+# Every row: one-class CenterPoint, 4 GPUs x 8 = global batch 32, seeds 666 / 667 (667 with --ddp_sampler_seed), every
+# epoch scored in-run on the target val. Every step is chained in Slurm, so the chains survive a master reboot.
+#   A1  ST3D N->K x 2 seeds from (O)'s start (40173's best epoch, /storage/item131/O/start/start_best.pth).
+#   A2  DTS start (50 epochs) -> PICK (CPU, afterany; best epoch by Car moderate BEV on KITTI val) -> DTS N->K x 2 seeds
+#       (afterok), the picked epoch as student and frozen teacher.
+#   B1  Waymo start (30 epochs) -> PICK (CPU, afterany; best epoch by Car BEV on nuScenes val, all objects) -> ST3D W->N
+#       x 2 seeds (afterok).
+# Usage: _item132_launch.sh <A1|A2|B1>... ; job ids go to /home/koyama/data/item132/jobs.txt. DRY=1 prints only.
+set -u
+cd /home/koyama/code/ST3D/tools
+OUT=/home/koyama/data/item132
+D=cfgs/da-ieee-access/item132
+SIF=/home/koyama/code/singularity/st3d_cuda12_ubuntu2404.sif
+H="Item 132 (T05 §5 item 132; ANALYSIS: every setting but the model as released, with a best-epoch start chosen on the target val - never a method row; this session's user approved stages A and B)"
+G="--gres=gpu:4 --cpus-per-task=32 --mem=200G --partition=a6000_ada,a6000"
+jid() { sed -n 's/^submitted job \([0-9]*\):.*/\1/p'; }
+run() { if [ "${DRY:-0}" = 1 ]; then printf '%q ' "$@" >&2; echo >&2; echo "submitted job 0: dry"; else "$@" < /dev/null; fi; }
+rec() { [ "${DRY:-0}" = 1 ] && echo "$*" || echo "$(date '+%F %H:%M') $*" | tee -a $OUT/jobs.txt; }
+mkdir -p $OUT
+
+seeds() {   # $1 tag  $2 cfg  $3 dependency ('' = none)  $4 hours  $5 notes  $6.. extra train.py args
+  local TAG=$1 CFG=$2 DEP=$3 T=$4 N=$5; shift 5
+  local SEED X J R="" DEPARGS=""
+  [ -n "$DEP" ] && DEPARGS="--dependency=afterok:$DEP --kill-on-invalid-dep=yes"
+  for SEED in 666 667; do
+    X=""; [ $SEED = 667 ] && X="--ddp_sampler_seed"
+    J=$(BATCH=32 WANDB_NOTES="$H: $N, seed $SEED; every epoch scored in-run" \
+      run scripts/submit.sh $DEPARGS $G --time=$T:00:00 --exclude='node[01-03]' --job-name=i132${TAG}$SEED \
+      scripts/run_sourceonly_2gpu.sh $CFG i132_${TAG}_s$SEED i132_${TAG}_s$SEED "$@" --seed $SEED $X | jid)
+    [ -n "$J" ] || { echo "$TAG seed $SEED not submitted" >&2; exit 2; }
+    R="$R $J"
+  done
+  echo $R
+}
+
+pick() {   # $1 start job  $2 job name of the start  $3 epochs  $4 out dir  $5 tag
+  WANDB_NOTES="CPU only, no W&B: $H: pick the self-training start of $5 = the best epoch of $1 by Car BEV on the target val (the release's instruction), copy it to $4/start_best.pth" \
+    run scripts/submit.sh --dependency=afterany:$1 --kill-on-invalid-dep=yes --partition=a100,a6000_ada --cpus-per-task=2 \
+    --mem=8G --time=00:30:00 --job-name=i132pk$5 --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
+    --wrap="singularity exec --bind /home/koyama/data/:/storage $SIF python3 analysis/item131_O_start_pick.py pick --log logs/error_${1}_$2.txt --epochs $3 --out_dir $4" | jid
+}
+
+for ROW in "$@"; do
+case $ROW in
+A1)
+  R=$(seeds A1 $D/centerpoint-car-official-st3d-nuscenes2kitti.yaml "" 12 \
+    "A1 ST3D N->K with the released values (target only, no DSNorm, cuts 0.5 / 0.2 on CenterHead's class score, the model under training relabels at epoch 0 and every 2 epochs, memory ensemble consistency 0.1 with voting 2 / 3, PROG_AUG off, target ROS [0.95,1.05] + object rotation p 0.8, score 0.2 / NMS 0.01, 30 epochs, LR 0.0015) from (O)'s start 40173 epoch 38" \
+    --pretrained_model /storage/item131/O/start/start_best.pth) || exit 2
+  rec "A1 st3d_n2k $R"
+  ;;
+A2)
+  [ "${DRY:-0}" = 1 ] || { [ -e $OUT/dts_n2k/start/start_best.pth ] && { echo "DTS start already picked" >&2; exit 1; }; }
+  S=$(BATCH=32 WANDB_NOTES="$H: A2's DTS START. One-class CenterPoint, source only on nuScenes with the released pretraining recipe (= (O)'s start 40173: ROS [0.75,1.0], flip, rot +-pi/4, scale [0.95,1.05], SHIFT 1.8 / KITTI 1.6, 5 pts/voxel, 80k/90k voxels, score 0.1, NMS 0.01, 50 epochs, LR 0.003) plus RBRS up-sampling (32 rings, p 0.5, phi 0.03); seed 666; all 50 epochs scored in-run on KITTI val" \
+    run scripts/submit.sh $G --time=24:00:00 --exclude='node[01-04],node06' --job-name=i132Dst \
+    scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-dts-start-nuscenes2kitti.yaml i132_dts_start i132_dts_start --seed 666 | jid)
+  [ -n "$S" ] || { echo "DTS start not submitted" >&2; exit 2; }
+  P=$(pick $S i132Dst 50 $OUT/dts_n2k/start Dn2k)
+  [ -n "$P" ] || { echo "DTS pick not submitted" >&2; exit 2; }
+  R=$(seeds A2 $D/centerpoint-car-official-dts-nuscenes2kitti.yaml $P 12 \
+    "A2 DTS N->K with the released values on item 51's port (target only, pseudo-labels once at epoch 0 from the frozen start, cuts 0.6 / 0.6 on CenterHead's class score, student 64-ring views at keep 0.75 and the teacher's own 0.75 mask, EMA 0.999, OGA 0.3 x (0.6 inter + 0.4 GLR) + 0.05 object, score 0.2 / NMS 0.01, 10 epochs, LR 0.0015) from the best epoch of the DTS start $S (pick $P)" \
+    --pretrained_model /storage/item132/dts_n2k/start/start_best.pth \
+    --pretrained_model_teacher /storage/item132/dts_n2k/start/start_best.pth) || exit 2
+  rec "A2 dts_start $S pick $P dts_n2k $R"
+  ;;
+B1)
+  [ "${DRY:-0}" = 1 ] || { [ -e $OUT/st3d_w2n/start/start_best.pth ] && { echo "Waymo start already picked" >&2; exit 1; }; }
+  S=$(BATCH=32 WANDB_NOTES="$H: B1's WAYMO START, ST3D's W->N pretraining recipe with CenterPoint: Car only (Waymo Vehicle), boxes with length outside [1, 10] m dropped, every 2nd frame, flip / rot +-pi/4 / scale [0.95,1.05] (no object scaling), SHIFT 0 / nuScenes 1.8, 5 pts/voxel, 80k/90k voxels, score 0.1, NMS 0.01, 30 epochs, LR 0.003; seed 666; all 30 epochs scored in-run on nuScenes val" \
+    run scripts/submit.sh $G --time=40:00:00 --exclude='node[01-03]' --job-name=i132Wst \
+    scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-start-waymo2nuscenes.yaml i132_w_start i132_w_start --seed 666 | jid)
+  [ -n "$S" ] || { echo "Waymo start not submitted" >&2; exit 2; }
+  P=$(pick $S i132Wst 30 $OUT/st3d_w2n/start Bw2n)
+  [ -n "$P" ] || { echo "Waymo pick not submitted" >&2; exit 2; }
+  R=$(seeds B1 $D/centerpoint-car-official-st3d-waymo2nuscenes.yaml $P 12 \
+    "B1 ST3D W->N with the released values (target only, ONE pseudo-label pass at epoch 0, cuts 0.5 / 0.2 on CenterHead's class score, no memory ensemble, PROG_AUG off, target flip / rot +-0.3925 / scale [0.95,1.05], score 0.2 / NMS 0.01, 15 epochs, LR 0.0015) from the best epoch of the Waymo start $S (pick $P)" \
+    --pretrained_model /storage/item132/st3d_w2n/start/start_best.pth) || exit 2
+  rec "B1 w_start $S pick $P st3d_w2n $R"
+  ;;
+*) echo "unknown row $ROW (A1, A2, B1)" >&2; exit 2 ;;
+esac
+done

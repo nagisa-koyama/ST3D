@@ -10,6 +10,9 @@
 #   w_start:      the Waymo start's one-class targets on 40 Waymo frames (length mask [1, 10] m checked), then the Waymo
 #                 start config for three epochs, scored on nuScenes val.
 #   b1 <job>:     ST3D W->N from <job>'s (w_start's) epoch 3, three epochs (one pass, at 0).
+#   a2 O / b1 O:  the same from item 131 (O)'s trained start (40173's best epoch; the identical one-class model), so the
+#                 pass-0 pseudo-labels hold boxes: a 3-epoch smoke start scores under the 0.2 threshold and labels
+#                 nothing (smokes 40229 / 40230).
 set -eu
 STAGE=${1:?a1, dts_start, a2, w_start or b1}
 cd /home/koyama/code/ST3D/tools
@@ -17,11 +20,15 @@ OUT=/home/koyama/data/item132/smoke
 D=cfgs/da-ieee-access/item132
 SIF=/home/koyama/code/singularity/st3d_cuda12_ubuntu2404.sif
 mkdir -p $OUT
-nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits -l 2 > $OUT/mem_$STAGE.csv &
+nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits -l 2 > $OUT/mem_$STAGE${2:-}.csv &
 MON=$!
 RC=0
 
-ps_check() {   # $1 = epochs run; lists the pass-0 pseudo-label classes of this job's run
+ckpt_of() {    # a smoke job id -> its epoch-3 checkpoint; O -> item 131 (O)'s trained start (the same one-class model)
+  if [ "$1" = O ]; then echo /home/koyama/data/item131/O/start/start_best.pth; else bash analysis/ckpt_of_job.sh "$1" 3; fi
+}
+
+ps_check() {   # $1 = epochs run, $2 = nonempty to require boxes; lists the pass-0 pseudo-label classes of this job's run
   local RUN PS
   RUN=$(bash analysis/ckpt_of_job.sh "$SLURM_JOB_ID" "$1" | sed "s#/ckpt/checkpoint_epoch_$1\.pth\$##") || return 1
   PS=$(ls "$RUN"/ps_label/ps_label_e0.pkl 2>/dev/null || true)
@@ -33,6 +40,7 @@ d = pickle.load(open('$PS', 'rb'))
 lab = np.concatenate([v['gt_boxes'][:, 7] for v in d.values()]) if d else np.zeros(0)
 print('frames %d, boxes %d, labels %s' % (len(d), lab.size, dict(zip(*np.unique(lab, return_counts=True)))))
 assert set(np.abs(lab).tolist()) <= {1.0}, 'a label other than Car / Car-ignore'
+assert lab.size or '$2' != 'nonempty', 'pass 0 labelled nothing'
 "
 }
 
@@ -52,13 +60,13 @@ dts_start)
     i132_smoke_dts_start i132_smoke_dts_start --use_subset --epochs 3 --num_epochs_to_eval 1 || RC=1
   ;;
 a2)
-  PREV=${2:?dts_start smoke job id}
-  C=$(bash analysis/ckpt_of_job.sh "$PREV" 3)
+  PREV=${2:?dts_start smoke job id, or O}
+  C=$(ckpt_of "$PREV")
   BATCH=8 bash scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-dts-nuscenes2kitti.yaml \
     i132_smoke_a2 i132_smoke_a2 --pretrained_model "/storage/${C#/home/koyama/data/}" \
     --pretrained_model_teacher "/storage/${C#/home/koyama/data/}" \
     --use_subset --epochs 3 --num_epochs_to_eval 1 || RC=1
-  ps_check 3 || RC=1
+  ps_check 3 "$([ "$PREV" = O ] && echo nonempty)" || RC=1
   ;;
 w_start)
   singularity exec --nv --bind /home/koyama/data/:/storage $SIF \
@@ -69,15 +77,15 @@ w_start)
     i132_smoke_w_start i132_smoke_w_start --use_subset --epochs 3 --num_epochs_to_eval 1 || RC=1
   ;;
 b1)
-  PREV=${2:?w_start smoke job id}
-  C=$(bash analysis/ckpt_of_job.sh "$PREV" 3)
+  PREV=${2:?w_start smoke job id, or O}
+  C=$(ckpt_of "$PREV")
   BATCH=8 bash scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-st3d-waymo2nuscenes.yaml \
     i132_smoke_b1 i132_smoke_b1 --pretrained_model "/storage/${C#/home/koyama/data/}" \
     --use_subset --epochs 3 --num_epochs_to_eval 1 || RC=1
-  ps_check 3 || RC=1
+  ps_check 3 "$([ "$PREV" = O ] && echo nonempty)" || RC=1
   ;;
 *) echo "unknown stage $STAGE" >&2; RC=2 ;;
 esac
 kill $MON || true
-echo "peak GPU memory (MiB used, total): $(sort -t, -k1 -n $OUT/mem_$STAGE.csv | tail -1)"
+echo "peak GPU memory (MiB used, total): $(sort -t, -k1 -n $OUT/mem_$STAGE${2:-}.csv | tail -1)"
 exit $RC
