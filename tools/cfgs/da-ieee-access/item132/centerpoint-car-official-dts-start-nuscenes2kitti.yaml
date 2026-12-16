@@ -3,10 +3,14 @@
 #
 # Source: WoodwindHu/DTS @ 4aad196, tools/cfgs/da-nuscenes-kitti_models/secondiou/secondiou_old_anchor_ros_rbrs.yaml
 # (copy: /home/koyama/data/released_repos/DTS). It equals ST3D's secondiou_old_anchor_ros.yaml (item 131 (O)'s start,
-# the base below) plus one augmentation, so this file adds only that:
+# the base below) plus one augmentation, and DTS's dataset files differ from ST3D's in one value, the input features.
+# This file adds those two:
 #   random_beam_upsample on the nuScenes source: 32 rings, every adjacent pair drawn with probability 0.5, phi threshold
 #   0.03 rad, in training only (item 51's TRAIN_BEAM_UPSAMPLE, pcdet/utils/dts_utils.py, with item 51's departure: rings
-#   from nuScenes' stored ring index about the sensor origin, not a per-frame KMeans of elevation).
+#   from nuScenes' stored ring index about the sensor origin, not a per-frame KMeans of elevation);
+#   x, y, z, intensity as input on both domains (DTS's da_nuscenes_kitti_dataset.yaml / da_kitti_dataset.yaml; ST3D's
+#   have x, y, z), at each loader's raw scale as released: nuScenes 0-255, KITTI 0-1 (no INTENSITY_SCALE). Corrected
+#   2026-12-16 before the start ran (40235 was held, then cancelled; T05 §5 item 132).
 # The release's INTERPOLATION_UPSAMPLE: False changes nothing. 50 epochs, LR 0.003, global batch 32 (4 GPUs x 8), every
 # epoch scored on KITTI val; the best epoch by Car moderate BEV is the DTS start (analysis/item131_O_start_pick.py).
 # Test: tests/test_item132_official_settings.py.
@@ -16,3 +20,15 @@ DATA_CONFIG:
     TRAIN_BEAM_UPSAMPLE:
         BEAM_PROB: 0.5
         PHI_THRESHOLD: 0.03
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity', 'timestamp'],
+    }
+
+DATA_CONFIG_TAR:
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity'],
+    }

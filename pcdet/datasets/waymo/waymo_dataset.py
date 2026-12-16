@@ -66,6 +66,26 @@ class WaymoDataset(DatasetTemplate):
             assert self.ring_pattern_cfg is None and self.dataset_cfg.get('BEAM_DISTILL', None) is None \
                 and self.dataset_cfg.get('BEAM_DROP', None) is None, 'TRAIN_TOP_THIN and another TOP-row thinning both set'
             assert self.train_top_thin_cfg.get('TOP_CALIB', None), 'set TRAIN_TOP_THIN.TOP_CALIB'
+        # TRAIN_BEAM_DOWNSAMPLE {BEAM_PROB: [one keep probability per row index], TOP_CALIB, SIDE_CALIB} (training only;
+        # absent = unchanged): released DTS's `random_beam_downsample` on a Waymo SOURCE (experiments_md T05 §5 item 132
+        # B2). Every stored point is labelled with its range-image row in its own lidar (TOP from the stored order, side
+        # lidars from elevation; waymo_rings.lidar_row_labels), one keep flag is drawn per row index per frame, and a
+        # point stays if its row's flag is up. The zero-point filter keeps the STORED counts, as the release (its
+        # augmentor runs after that filter), so a box the drop empties stays a positive.
+        self.train_beam_downsample_cfg = self.dataset_cfg.get('TRAIN_BEAM_DOWNSAMPLE', None)
+        if self.train_beam_downsample_cfg is not None:
+            bd = self.train_beam_downsample_cfg
+            assert (self.dataset_cfg.get('MAX_SWEEPS', 1) or 1) <= 1, 'TRAIN_BEAM_DOWNSAMPLE drops the rows of one stored scan'
+            assert self.dataset_cfg.get('LIDAR_INDICES', None) is None, 'TRAIN_BEAM_DOWNSAMPLE labels all five lidars'
+            assert self.ring_pattern_cfg is None and self.train_top_thin_cfg is None \
+                and self.dataset_cfg.get('BEAM_DISTILL', None) is None and self.dataset_cfg.get('BEAM_DROP', None) is None \
+                and self.dataset_cfg.get('DTS_VIEWS', None) is None and self.dataset_cfg.get('TRAIN_FACTOR_SWAP', None) is None \
+                and self.dataset_cfg.get('LIT_TRANSLATED', None) is None, \
+                'TRAIN_BEAM_DOWNSAMPLE and another reader of the stored cloud both set'
+            assert bd.get('TOP_CALIB', None) and bd.get('SIDE_CALIB', None), 'set TRAIN_BEAM_DOWNSAMPLE.TOP_CALIB and SIDE_CALIB'
+            assert len(bd.BEAM_PROB) >= 200, 'side lidars have 200 rows: give a keep probability for each row index'
+            assert all(0.0 <= float(p) <= 1.0 for p in bd.BEAM_PROB), 'keep probabilities lie in [0, 1]'
+        self._side_calib = None
         if self.ring_pattern_cfg is not None:
             assert (self.dataset_cfg.get('MAX_SWEEPS', 1) or 1) <= 1, \
                 'RING_PATTERN thins one TOP scan by its row order; accumulated sweeps have no single order'
@@ -218,6 +238,18 @@ class WaymoDataset(DatasetTemplate):
         pc_info = info['point_cloud']
         return np.load(self.data_path / pc_info['lidar_sequence'] / ('%04d.npy' % pc_info['sample_idx']))
 
+    def get_lidar_beam_downsample(self, info):
+        """One training frame after released DTS's per-row beam drop (TRAIN_BEAM_DOWNSAMPLE; waymo_rings.beam_drop_points)."""
+        from .waymo_rings import beam_drop_points
+        bd = self.train_beam_downsample_cfg
+        seq = info['point_cloud']['lidar_sequence']
+        if self._side_calib is None:
+            with open(bd.SIDE_CALIB, 'rb') as f:
+                self._side_calib = pickle.load(f)
+        return beam_drop_points(self._raw_frame(info), info['num_points_of_each_lidar'],
+                                self._top_calibration(bd.TOP_CALIB)[seq], self._side_calib[seq],
+                                list(bd.BEAM_PROB), np.random.default_rng())
+
     def get_lidar_ring_pattern(self, info):
         """One training frame thinned to RING_PATTERN's scan pattern (see __init__ and waymo_rings.py)."""
         from .waymo_rings import ring_pattern_points
@@ -316,6 +348,8 @@ class WaymoDataset(DatasetTemplate):
             return self.get_lidar_eval_top_thin(info)
         if self.train_top_thin_cfg is not None and self.training:
             return self.get_lidar_top_thin(info, self.train_top_thin_cfg, np.random.default_rng())
+        if getattr(self, 'train_beam_downsample_cfg', None) is not None and self.training:
+            return self.get_lidar_beam_downsample(info)
         points = self.get_lidar(pc_info['lidar_sequence'], pc_info['sample_idx'],
                                 info.get('num_points_of_each_lidar', None))
         max_sweeps = self.dataset_cfg.get('MAX_SWEEPS', 1) or 1

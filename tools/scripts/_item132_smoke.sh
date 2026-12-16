@@ -13,8 +13,13 @@
 #   a2 O / b1 O:  the same from item 131 (O)'s trained start (40173's best epoch; the identical one-class model), so the
 #                 pass-0 pseudo-labels hold boxes: a 3-epoch smoke start scores under the 0.2 threshold and labels
 #                 nothing (smokes 40229 / 40230).
+#   dts_w_start:  B2's DTS Waymo start (per-row beam drop, x y z intensity): target dump on 40 Waymo frames, then three epochs
+#                 scored on nuScenes val.
+#   b2 <job>:     DTS W->N (nuScenes up-sampled student view) from <job>'s (dts_w_start's) epoch 3, three epochs.
+#   b2 O:         the same from (O)'s trained start with the input features set to x y z on both domains (--set; (O)'s
+#                 start has three input channels), so pass 0 holds boxes and they cross the up-sampled split.
 set -eu
-STAGE=${1:?a1, dts_start, a2, w_start or b1}
+STAGE=${1:?a1, dts_start, a2, w_start, b1, dts_w_start or b2}
 cd /home/koyama/code/ST3D/tools
 OUT=/home/koyama/data/item132/smoke
 D=cfgs/da-ieee-access/item132
@@ -82,6 +87,26 @@ b1)
   BATCH=8 bash scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-st3d-waymo2nuscenes.yaml \
     i132_smoke_b1 i132_smoke_b1 --pretrained_model "/storage/${C#/home/koyama/data/}" \
     --use_subset --epochs 3 --num_epochs_to_eval 1 || RC=1
+  ps_check 3 "$([ "$PREV" = O ] && echo nonempty)" || RC=1
+  ;;
+dts_w_start)
+  singularity exec --nv --bind /home/koyama/data/:/storage $SIF \
+    python3 analysis/item132_targets_dump.py $D/centerpoint-car-official-dts-start-waymo2nuscenes.yaml 40 0.93 1.07 \
+    --length_range 1.0 10.0 > $OUT/targets_dts_w_start.txt 2>&1 || RC=1
+  tail -6 $OUT/targets_dts_w_start.txt
+  BATCH=8 bash scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-dts-start-waymo2nuscenes.yaml \
+    i132_smoke_dts_w_start i132_smoke_dts_w_start --use_subset --epochs 3 --num_epochs_to_eval 1 || RC=1
+  ;;
+b2)
+  PREV=${2:?dts_w_start smoke job id, or O}
+  C=$(ckpt_of "$PREV")
+  XYZ=()
+  [ "$PREV" = O ] && XYZ=(--set DATA_CONFIG.POINT_FEATURE_ENCODING.used_feature_list "['x','y','z']" \
+                               DATA_CONFIG_TAR.POINT_FEATURE_ENCODING.used_feature_list "['x','y','z']")
+  BATCH=8 bash scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-dts-waymo2nuscenes.yaml \
+    i132_smoke_b2 i132_smoke_b2 --pretrained_model "/storage/${C#/home/koyama/data/}" \
+    --pretrained_model_teacher "/storage/${C#/home/koyama/data/}" \
+    --use_subset --epochs 3 --num_epochs_to_eval 1 ${XYZ[@]+"${XYZ[@]}"} || RC=1
   ps_check 3 "$([ "$PREV" = O ] && echo nonempty)" || RC=1
   ;;
 *) echo "unknown stage $STAGE" >&2; RC=2 ;;

@@ -783,9 +783,15 @@ class DatasetTemplate(torch_data.Dataset):
         from ..utils.dts_utils import beam_keep_mask
         ring, points = self._pop_ring_labels(data_dict['points'])
         cfg = self.dts_views_cfg
-        student = points[beam_keep_mask(ring, cfg.NUM_BEAMS, cfg.KEEP_PROB)]
-        tp = cfg.get('TEACHER_KEEP_PROB', None)
-        teacher = points if tp is None else points[beam_keep_mask(ring, cfg.NUM_BEAMS, tp)]
+        if cfg.get('MODE', 'downsample') == 'upsample':
+            # MODE upsample (nuScenes target, released DTS's W->N; experiments_md T05 §5 item 132 B2): the trailing column is
+            # the interpolation flag, so the student takes the up-sampled cloud and the teacher the original points only.
+            assert set(np.unique(ring).tolist()) <= {0, 1}, 'DTS_VIEWS upsample expects a 0 / 1 interpolation flag'
+            student, teacher = points, points[ring == 0]
+        else:
+            student = points[beam_keep_mask(ring, cfg.NUM_BEAMS, cfg.KEEP_PROB)]
+            tp = cfg.get('TEACHER_KEEP_PROB', None)
+            teacher = points if tp is None else points[beam_keep_mask(ring, cfg.NUM_BEAMS, tp)]
 
         def _stream(pts):
             stream = dict(data_dict)

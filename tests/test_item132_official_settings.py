@@ -6,6 +6,7 @@ post-processing, optimizer and self-training values, with the model kept as item
   A1  ST3D on N->K                 (ST3D  da-nuscenes-kitti_models/secondiou_st3d/secondiou_st3d_car.yaml)
   A2  DTS on N->K, and its start   (DTS   da-nuscenes-kitti_models/secondiou_dts/dts.yaml, secondiou_old_anchor_ros_rbrs.yaml)
   B1  ST3D on W->N, and its start  (ST3D  da-waymo-nus_models/secondiou_st3d/secondiou_st3d.yaml, secondiou/secondiou.yaml)
+  B2  DTS on W->N, and its start   (DTS   da-waymo-nus_models/secondiou_dts/dts.yaml, secondiou/secondiou_rbrs.yaml)
 and that `mask_boxes_outside_length`, which no row of ours had run before B1's start, drops exactly the boxes outside the
 length range and keeps each kept box's class column.
 """
@@ -30,6 +31,8 @@ A2_START = D + 'centerpoint-car-official-dts-start-nuscenes2kitti.yaml'
 A2 = D + 'centerpoint-car-official-dts-nuscenes2kitti.yaml'
 B_START = D + 'centerpoint-car-official-start-waymo2nuscenes.yaml'
 B1 = D + 'centerpoint-car-official-st3d-waymo2nuscenes.yaml'
+B2_START = D + 'centerpoint-car-official-dts-start-waymo2nuscenes.yaml'
+B2 = D + 'centerpoint-car-official-dts-waymo2nuscenes.yaml'
 
 needs_release = pytest.mark.skipif(not (ST3D_REL.exists() and DTS_REL.exists()), reason='released copies not present')
 
@@ -90,6 +93,15 @@ def _post(c, score):
         assert not pp.get('PER_CLASS_NMS', False)
 
 
+def _features(c, root, src_file, tar_file):
+    """The input features are the release's dataset files' (DTS: x, y, z, intensity; ST3D: x, y, z), at each loader's raw
+    intensity scale (no INTENSITY_SCALE), and the source and target agree."""
+    src, tar = _rel(root, src_file), _rel(root, tar_file)
+    assert list(c.DATA_CONFIG.POINT_FEATURE_ENCODING.used_feature_list) == src['POINT_FEATURE_ENCODING']['used_feature_list']
+    assert list(c.DATA_CONFIG_TAR.POINT_FEATURE_ENCODING.used_feature_list) == tar['POINT_FEATURE_ENCODING']['used_feature_list']
+    assert not c.DATA_CONFIG.get('INTENSITY_SCALE', None) and not c.DATA_CONFIG_TAR.get('INTENSITY_SCALE', None)
+
+
 def _model_is_o_start_but_post(c):
     base, new = _flatten(_load(O_START).MODEL), _flatten(c.MODEL)
     diff = {k for k in set(base) | set(new) if base.get(k, '<absent>') != new.get(k, '<absent>')}
@@ -122,6 +134,7 @@ def test_a1_st3d_n2k_matches_the_release():
     _post(c, r['MODEL']['POST_PROCESSING']['SCORE_THRESH'])
     assert r['MODEL']['POST_PROCESSING']['SCORE_THRESH'] == 0.2
     _model_is_o_start_but_post(c)
+    _features(c, ST3D_REL, 'dataset_configs/da_nuscenes_kitti_dataset.yaml', 'dataset_configs/da_kitti_dataset.yaml')
     _optimization(c.OPTIMIZATION, r['OPTIMIZATION'], 30)
     _self_training_keys(c.SELF_TRAIN, r['SELF_TRAIN'], ('SCORE_THRESH', 'NEG_THRESH', 'UPDATE_PSEUDO_LABEL',
                                                          'UPDATE_PSEUDO_LABEL_INTERVAL', 'MEMORY_ENSEMBLE', 'PROG_AUG'))
@@ -147,7 +160,10 @@ def test_a2_dts_start_is_o_start_plus_the_released_upsampling():
     a, b = _flatten(_plain(c)), _flatten(_plain(o))
     diff = {k for k in set(a) | set(b) if a.get(k, '<absent>') != b.get(k, '<absent>')
             and not k.endswith('_BASE_CONFIG_')}                     # bookkeeping: which file a block came from
-    assert diff == {'DATA_CONFIG.TRAIN_BEAM_UPSAMPLE.BEAM_PROB', 'DATA_CONFIG.TRAIN_BEAM_UPSAMPLE.PHI_THRESHOLD'}, diff
+    assert diff == {'DATA_CONFIG.TRAIN_BEAM_UPSAMPLE.BEAM_PROB', 'DATA_CONFIG.TRAIN_BEAM_UPSAMPLE.PHI_THRESHOLD',
+                    'DATA_CONFIG.POINT_FEATURE_ENCODING.used_feature_list',
+                    'DATA_CONFIG_TAR.POINT_FEATURE_ENCODING.used_feature_list'}, diff
+    _features(c, DTS_REL, 'dataset_configs/da_nuscenes_kitti_dataset.yaml', 'dataset_configs/da_kitti_dataset.yaml')
 
 
 @needs_release
@@ -163,6 +179,7 @@ def test_a2_dts_n2k_matches_the_release():
     assert _plain(c.DATA_CONFIG_TAR.DATA_AUGMENTOR) == rest
     _post(c, r['MODEL']['POST_PROCESSING']['SCORE_THRESH'])
     _model_is_o_start_but_post(c)
+    _features(c, DTS_REL, 'dataset_configs/da_nuscenes_kitti_dataset.yaml', 'dataset_configs/da_kitti_dataset_mt.yaml')
     _optimization(c.OPTIMIZATION, r['OPTIMIZATION'], 10)
     st, rs = c.SELF_TRAIN, r['SELF_TRAIN']
     _self_training_keys(st, rs, ('SCORE_THRESH', 'NEG_THRESH', 'UPDATE_PSEUDO_LABEL', 'UPDATE_PSEUDO_LABEL_INTERVAL',
@@ -205,6 +222,7 @@ def test_b_start_matches_the_released_waymo_pretraining():
     assert list(tar.POINT_CLOUD_RANGE) == nb['POINT_CLOUD_RANGE']
     assert list(tar.POINT_FEATURE_ENCODING.used_feature_list) == ['x', 'y', 'z']
     _post(c, r['MODEL']['POST_PROCESSING']['SCORE_THRESH'])
+    _features(c, ST3D_REL, 'dataset_configs/da_waymo_nuscenes_dataset.yaml', 'dataset_configs/da_nuscenes_dataset.yaml')
     _optimization(c.OPTIMIZATION, r['OPTIMIZATION'], 30)
     assert 'SELF_TRAIN' not in c
     a, b = _flatten(_plain(c.MODEL)), _flatten(_plain(_load(O_START).MODEL))
@@ -239,6 +257,64 @@ def test_b1_st3d_w2n_matches_the_release():
     assert passes == [0]
     s, b = _flatten(_plain(c.DATA_CONFIG)), _flatten(_plain(_load(B_START).DATA_CONFIG))
     assert s == b                                                        # the source block is the start's
+
+
+# --- B2: DTS on W->N and its Waymo start --------------------------------------------------------------------------
+@needs_release
+def test_b2_dts_start_is_b1s_start_plus_the_released_beam_drop_and_intensity():
+    c, b = _load(B2_START), _load(B_START)
+    r = _rel(DTS_REL, 'da-waymo-nus_models/secondiou/secondiou_rbrs.yaml')
+    st3d = _rel(ST3D_REL, 'da-waymo-nus_models/secondiou/secondiou.yaml')
+    down = [e for e in r['DATA_CONFIG']['DATA_AUGMENTOR']['AUG_CONFIG_LIST'] if e['NAME'] == 'random_beam_downsample'][0]
+    assert down['BEAM'] == 200 and len(down['BEAM_PROB']) == 200 and 'FILTER_GT_BOXES' not in down
+    assert [float(v) for v in c.DATA_CONFIG.TRAIN_BEAM_DOWNSAMPLE.BEAM_PROB] == [float(v) for v in down['BEAM_PROB']]
+    # the rest of the released augmentation is B1's start's (ST3D's base list), with the same disabled entries
+    wb = _rel(ST3D_REL, 'dataset_configs/da_waymo_nuscenes_dataset.yaml')
+    rest = dict(r['DATA_CONFIG']['DATA_AUGMENTOR'],
+                AUG_CONFIG_LIST=[e for e in r['DATA_CONFIG']['DATA_AUGMENTOR']['AUG_CONFIG_LIST'] if e is not down])
+    assert _enabled(rest) == _enabled(wb['DATA_AUGMENTOR']) == _enabled(c.DATA_CONFIG.DATA_AUGMENTOR)
+    for k in ('OPTIMIZATION', 'MODEL'):
+        assert r[k] == st3d[k], k                                         # the two release start files agree
+    _features(c, DTS_REL, 'dataset_configs/da_waymo_nuscenes_dataset.yaml', 'dataset_configs/da_nuscenes_dataset.yaml')
+    a, bb = _flatten(_plain(c)), _flatten(_plain(b))
+    diff = {k for k in set(a) | set(bb) if a.get(k, '<absent>') != bb.get(k, '<absent>') and not k.endswith('_BASE_CONFIG_')}
+    assert diff == {'DATA_CONFIG.TRAIN_BEAM_DOWNSAMPLE.BEAM_PROB', 'DATA_CONFIG.TRAIN_BEAM_DOWNSAMPLE.TOP_CALIB',
+                    'DATA_CONFIG.TRAIN_BEAM_DOWNSAMPLE.SIDE_CALIB',
+                    'DATA_CONFIG.POINT_FEATURE_ENCODING.used_feature_list',
+                    'DATA_CONFIG_TAR.POINT_FEATURE_ENCODING.used_feature_list'}, diff
+    assert c.DATA_CONFIG.TRAIN_BEAM_DOWNSAMPLE.SIDE_CALIB.startswith('/home/koyama/data/')
+
+
+@needs_release
+def test_b2_dts_w2n_matches_the_release():
+    c, r = _load(B2), _rel(DTS_REL, 'da-waymo-nus_models/secondiou_dts/dts.yaml')
+    tar = r['DATA_CONFIG_TAR']
+    assert tar['DATASET'] == 'NuScenesDatasetMT' and not tar.get('TEACHER_RBRS', False)   # the teacher: original frame
+    up = tar['DATA_AUGMENTOR']['AUG_CONFIG_LIST'][0]
+    assert up['NAME'] == 'random_beam_upsample' and up['BEAM'] == 32 and set(up['BEAM_PROB']) == {0.5}
+    assert _plain(c.DATA_CONFIG_TAR.DTS_VIEWS) == {'MODE': 'upsample', 'BEAM_PROB': 0.5, 'PHI_THRESHOLD': up['PHI_THRESHOLD']}
+    rest = dict(tar['DATA_AUGMENTOR'], AUG_CONFIG_LIST=tar['DATA_AUGMENTOR']['AUG_CONFIG_LIST'][1:])
+    assert _enabled(c.DATA_CONFIG_TAR.DATA_AUGMENTOR) == _enabled(rest)
+    assert list(c.DATA_CONFIG_TAR.SHIFT_COOR) == tar['SHIFT_COOR'] and c.DATA_CONFIG_TAR.MAX_SWEEPS == tar['MAX_SWEEPS'] == 1
+    assert c.DATA_CONFIG_TAR.USE_PSEUDO_LABEL is True
+    _features(c, DTS_REL, 'dataset_configs/da_waymo_nuscenes_dataset.yaml', 'dataset_configs/da_nuscenes_dataset.yaml')
+    _post(c, r['MODEL']['POST_PROCESSING']['SCORE_THRESH'])
+    _optimization(c.OPTIMIZATION, r['OPTIMIZATION'], 15)
+    st, rs = c.SELF_TRAIN, r['SELF_TRAIN']
+    _self_training_keys(st, rs, ('SCORE_THRESH', 'NEG_THRESH', 'UPDATE_PSEUDO_LABEL', 'UPDATE_PSEUDO_LABEL_INTERVAL',
+                                 'PROG_AUG'))
+    assert st.MEMORY_ENSEMBLE.ENABLED is False and rs['MEMORY_ENSEMBLE']['ENABLED'] is False
+    assert st.FROZEN_TEACHER_SINGLE_PASS is True and st.TEACHER_IS_STUDENT is False
+    m = r['MODEL']
+    assert st.DTS.EMA_MODEL_ALPHA == m['EMA_MODEL_ALPHA'] and _plain(st.DTS.CONSISTENCY_LOSS) == m['CONSISTENCY_LOSS']
+    assert st.DTS.INTER_GRAPH_THRESHOLD == m['INTER_GRAPH_THRESHOLD']
+    t, s = _flatten(_plain(st.MODEL_TEACHER)), _flatten(_plain(c.MODEL))
+    assert {k for k in t if k not in s} == {'CLASS_NAMES', 'ONTOLOGY'}
+    assert {k for k in s if t.get(k, '<absent>') != s[k]} == set()
+    assert _flatten(_plain(c.DATA_CONFIG)) == _flatten(_plain(_load(B2_START).DATA_CONFIG))   # the start's source block
+    passes = [e for e in range(c.OPTIMIZATION.NUM_EPOCHS)
+              if e in st.UPDATE_PSEUDO_LABEL or (e % st.UPDATE_PSEUDO_LABEL_INTERVAL == 0 and e != 0)]
+    assert passes == [0]
 
 
 # --- mask_boxes_outside_length (first used by B's start) -------------------------------------------------------------

@@ -1,0 +1,60 @@
+# experiments_md 20261003_05 §5 item 132 B2: DTS's Waymo START at its RELEASED settings, every value but the model as
+# released. ANALYSIS ONLY, never a method row: the start is the best epoch on nuScenes val, and SHIFT_COOR is the release's
+# chosen offset. No object-size statistic is used.
+#
+# Source: WoodwindHu/DTS @ 4aad196, tools/cfgs/da-waymo-nus_models/secondiou/secondiou_rbrs.yaml and its dataset files
+# (copy: /home/koyama/data/released_repos/DTS). It equals ST3D's secondiou.yaml (B1's Waymo start, the base below) plus
+# one augmentation, and DTS's dataset files differ from ST3D's in the input features. This file adds those two:
+#   random_beam_downsample, BEAM 200 (TRAIN_BEAM_DOWNSAMPLE, training only; pcdet/datasets/waymo/waymo_rings.py): every
+#     stored point labelled with its range-image row in its own lidar (TOP rows 0-63 from the stored order, side lidars'
+#     rows 0-199 from elevation and the per-segment side calibration), one keep flag drawn per row index per frame with
+#     the release's 200 probabilities below, a point kept if its row's flag is up. One flag drops TOP row i and row i of
+#     every side lidar together, as the release. The zero-point filter keeps the stored counts, as the release, so a box
+#     the drop empties stays a positive;
+#   x, y, z, intensity as input on both domains (DTS's da_waymo_nuscenes_dataset.yaml / da_nuscenes_dataset.yaml; ST3D's
+#     have x, y, z), at each loader's raw scale as released: Waymo tanh(intensity), nuScenes 0-255.
+# Departure: the processed files hold the first return (as B1's and ST3D's); the release's extraction labels two returns
+# while it stores one, which cannot index as written (T05 §5 item 132 B2). 30 epochs, LR 0.003, global batch 32
+# (4 GPUs x 8), every epoch scored on nuScenes val; the best epoch by Car BEV is the start.
+# Test: tests/test_item132_official_settings.py; port: tests/test_item132_b2_port.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item132/centerpoint-car-official-start-waymo2nuscenes.yaml
+
+DATA_CONFIG:
+    TRAIN_BEAM_DOWNSAMPLE:
+        TOP_CALIB: /home/koyama/data/waymo_top_calib/top_calib.pkl
+        SIDE_CALIB: /home/koyama/data/waymo_side_calib/side_calib.pkl
+        BEAM_PROB: [
+            0.532386, 0.5530835, 0.530295, 0.5075155, 0.4911735, 0.4841575, 0.4703735, 0.458613, 0.46233, 0.4830745,
+            0.4381075, 0.4229, 0.414903, 0.405715, 0.396594, 0.405042, 0.3918055, 0.370481, 0.370486, 0.3578405,
+            0.340017, 0.343171, 0.3481505, 0.306295, 0.319499, 0.2876225, 0.2845675, 0.2778025, 0.2755555, 0.266948,
+            0.2397945, 0.229783, 0.231592, 0.2193625, 0.2213705, 0.2126275, 0.200208, 0.1758475, 0.1772715, 0.1640345,
+            0.160751, 0.149885, 0.156518, 0.1246995, 0.1485895, 0.1452645, 0.139593, 0.15828, 0.1524965, 0.1420405,
+            0.1425655, 0.13872, 0.136245, 0.1651625, 0.1467685, 0.147889, 0.14083, 0.1373445, 0.140193, 0.1527495,
+            0.156713, 0.1430685, 0.1531535, 0.1531535, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5
+        ]
+
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity', 'elongation'],
+    }
+
+DATA_CONFIG_TAR:
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity', 'timestamp'],
+    }

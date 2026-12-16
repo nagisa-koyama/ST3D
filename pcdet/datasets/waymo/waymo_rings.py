@@ -248,3 +248,81 @@ def eval_top_thin_points(raw, num_points_of_each_lidar, calib, mode, stride=2, r
     out = np.array(pts[:, 0:5], dtype=raw.dtype)
     out[:, 3] = np.tanh(out[:, 3])
     return out
+
+
+# ---- DTS's per-row beam drop on a Waymo source (TRAIN_BEAM_DOWNSAMPLE; experiments_md T05 §5 item 132 B2) -------------
+# Released DTS (WoodwindHu/DTS @ 4aad196, `random_beam_downsample` with BEAM 200 on a Waymo source) labels every point with
+# its range-image ROW in its own lidar (waymo_utils.get_beam_labels_from_range_image: TOP rows 0-63, side lidars 0-199,
+# row 0 at the top), draws one keep flag per row index per frame, and keeps a point if its row's flag is up. One flag
+# therefore drops TOP row i and row i of every side lidar together.
+
+def side_rows(xyz, extrinsic, inc_desc):
+    """(range-image row of each point of ONE side lidar, |elevation - row inclination| in rad).
+
+    Side lidars are not motion-compensated, so a stored point's elevation about its sensor is exactly its row's
+    inclination (up to float32 rounding). `inc_desc` is the row table with row 0 at the top (waymo_side_calib_cache.py),
+    `extrinsic` the sensor -> vehicle transform; `xyz` in the vehicle frame of the processed file.
+    """
+    inc = np.asarray(inc_desc, dtype=np.float64)
+    if len(xyz) == 0:
+        return np.zeros(0, dtype=np.int64), np.zeros(0)
+    E = np.asarray(extrinsic, dtype=np.float64)
+    Einv = np.linalg.inv(E)
+    ps = np.asarray(xyz, dtype=np.float64)[:, :3] @ Einv[:3, :3].T + Einv[:3, 3]
+    el = np.arctan2(ps[:, 2], np.hypot(ps[:, 0], ps[:, 1]))
+    asc = inc[::-1]
+    assert np.all(np.diff(asc) > 0), 'a side-lidar row table must fall strictly from row 0 down'
+    j = np.clip(np.searchsorted(asc, el), 1, len(asc) - 1)
+    j = j - ((el - asc[j - 1]) < (asc[j] - el)).astype(np.int64)
+    row = len(asc) - 1 - j
+    return row, np.abs(el - inc[row])
+
+
+def lidar_row_labels(raw, num_points_of_each_lidar, top_calib, side_calib, return_diag=False):
+    """Range-image row (0 = top) of every STORED point in its own lidar, as released DTS's beam labels.
+
+    raw: a processed file (stored order: TOP, FRONT, SIDE_LEFT, SIDE_RIGHT, REAR, each block row-major, first return);
+    TOP rows from the stored order (top_beam_ids; beam 0 = highest declared beam = range-image row 0); side rows from
+    elevation (side_rows) against side_calib[k] for stored block k = 1..4. Returns int64 labels (and, with return_diag,
+    {'top': top_beam_ids' diagnostics, 'side_max_resid_deg': [...], 'side_rows': [n rows]}).
+    """
+    counts = np.asarray(num_points_of_each_lidar).astype(np.int64)
+    assert len(counts) == 5, 'expected five lidar blocks, got %d' % len(counts)
+    assert counts.sum() == len(raw), 'per-lidar counts %s do not add up to the %d stored points' % (counts, len(raw))
+    ends = np.cumsum(counts)
+    starts = ends - counts
+    label = np.empty(len(raw), dtype=np.int64)
+    diag = {'top': None, 'side_max_resid_deg': [], 'side_rows': []}
+    if counts[0]:
+        beam, _, _, _, d = top_beam_ids(raw[:counts[0], :3], top_calib['extrinsic'], top_calib['inclinations'])
+        label[:counts[0]] = beam
+        diag['top'] = d
+    for k in range(1, 5):
+        c = side_calib[k]
+        row, resid = side_rows(raw[starts[k]:ends[k], :3], c['extrinsic'], c['inc_desc'])
+        label[starts[k]:ends[k]] = row
+        diag['side_max_resid_deg'].append(float(np.degrees(resid.max())) if len(resid) else 0.0)
+        diag['side_rows'].append(int(len(np.unique(row))))
+    return (label, diag) if return_diag else label
+
+
+def beam_drop_keep(label, beam_prob, rng):
+    """DTS's draw: one keep flag per row index (`rng.random(n) < beam_prob`, as `np.random.rand(BEAM) < BEAM_PROB`), a
+    point kept if its row's flag is up. A label outside [0, len(beam_prob)) raises (no wrap-around indexing)."""
+    probs = np.asarray(beam_prob, dtype=np.float64)
+    label = np.asarray(label)
+    if len(label):
+        assert label.min() >= 0 and label.max() < len(probs), \
+            'row labels %d..%d outside the %d keep probabilities' % (label.min(), label.max(), len(probs))
+    flags = rng.random(len(probs)) < probs
+    return flags[label]
+
+
+def beam_drop_points(raw, num_points_of_each_lidar, top_calib, side_calib, beam_prob, rng):
+    """One stored frame after DTS's per-row beam drop, returned as `get_lidar` returns it (no-label-zone filter, then
+    tanh(intensity)). Rows are labelled on the full stored blocks, before the filter, as the release labels them."""
+    label = lidar_row_labels(raw, num_points_of_each_lidar, top_calib, side_calib)
+    keep = beam_drop_keep(label, beam_prob, rng) & (raw[:, 5] == -1)
+    out = np.array(raw[keep, 0:5], dtype=raw.dtype)
+    out[:, 3] = np.tanh(out[:, 3])
+    return out
