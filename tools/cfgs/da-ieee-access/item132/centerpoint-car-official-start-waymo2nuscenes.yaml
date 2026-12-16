@@ -1,0 +1,101 @@
+# experiments_md 20261003_05 §5 item 132 B1: the Waymo START (source only) of ST3D's W->N release, every value but the
+# model as released. ANALYSIS ONLY, never a method row: the start is the best epoch on nuScenes val (the release's
+# GETTING_STARTED.md), and SHIFT_COOR is the release's chosen offset. No object-size statistic is used.
+#
+# Source of every value: CVMI-Lab/ST3D @ 8100ff4, tools/cfgs/da-waymo-nus_models/secondiou/secondiou.yaml and
+# dataset_configs/da_waymo_nuscenes_dataset.yaml / da_nuscenes_dataset.yaml (copy: /home/koyama/data/released_repos/ST3D).
+# What stays ours is the MODEL: CenterPoint (VoxelResBackBone8x, CenterHead), with one class.
+#
+#   classes             Car only (Waymo 'Vehicle' -> Car through the kitti ontology, as the release's ['Vehicle'];
+#                       nuScenes 'car' -> Car, its other classes are background)
+#   boxes               Waymo boxes with length outside [1.0, 10.0] m dropped (mask_boxes_outside_length, first)
+#   frames              every 2nd Waymo TRAIN frame (79,041), as ours
+#   SHIFT_COOR          Waymo 0 (as ours), nuScenes 1.8 (ours 1.75)
+#   voxels              5 points per voxel, 80,000 train / 90,000 test voxels (both domains); Waymo shuffled in test too
+#   source augmentation flip x y, world rotation +-pi/4, world scaling [0.95, 1.05]; NO object scaling or rotation
+#   post-processing     SCORE_THRESH 0.1, NMS 0.01 at both CenterPoint blocks
+#   schedule            30 epochs, adam_onecycle LR 0.003, global batch 32 = 4 GPUs x 8 (BATCH=32 at the launcher)
+#   reading             every epoch scored on nuScenes val in-run (Car, all objects); the best by BEV is the start
+# Unchanged and equal to the release already: 1 sweep, x y z input, range [-75.2, 75.2] x [-2, 4] m, voxel size.
+# Test: tests/test_item132_official_settings.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml
+
+CLASS_NAMES: ['Car']
+
+DATA_CONFIG:
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['random_object_rotation', 'random_object_scaling', 'normalize_object_size']
+        AUG_CONFIG_LIST:
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+    DATA_PROCESSOR:
+        - NAME: mask_boxes_outside_length
+          LENGTH_RANGE: [1.0, 10.0]
+
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': True
+          }
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 5
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 80000,
+            'test': 90000
+          }
+
+DATA_CONFIG_TAR:
+    SHIFT_COOR: [0.0, 0.0, 1.8]
+
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 5
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 80000,
+            'test': 90000
+          }
+
+MODEL:
+    DENSE_HEAD:
+        CLASS_NAMES_EACH_HEAD: [
+            ['Car'],
+        ]
+
+        POST_PROCESSING:
+            SCORE_THRESH: 0.1
+            NMS_CONFIG:
+                NMS_THRESH: 0.01
+
+    POST_PROCESSING:
+        SCORE_THRESH: 0.1
+        NMS_CONFIG:
+            NMS_THRESH: 0.01
+
+OPTIMIZATION:
+    NUM_EPOCHS: 30
+    BATCH_SIZE_PER_GPU: 8
+    LR: 0.003
+    NUM_EPOCHS_TO_EVAL: 30
+    DECAY_STEP_LIST: [35, 45]      # as released; adam_onecycle does not read it

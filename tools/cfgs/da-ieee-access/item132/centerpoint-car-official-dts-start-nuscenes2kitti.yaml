@@ -1,0 +1,18 @@
+# experiments_md 20261003_05 §5 item 132 A2: DTS's START (source only) at its RELEASED settings, the model kept.
+# ANALYSIS ONLY, never a method row (ROS [0.75, 1.0] is a KITTI size interval; the start is the best epoch on KITTI val).
+#
+# Source: WoodwindHu/DTS @ 4aad196, tools/cfgs/da-nuscenes-kitti_models/secondiou/secondiou_old_anchor_ros_rbrs.yaml
+# (copy: /home/koyama/data/released_repos/DTS). It equals ST3D's secondiou_old_anchor_ros.yaml (item 131 (O)'s start,
+# the base below) plus one augmentation, so this file adds only that:
+#   random_beam_upsample on the nuScenes source: 32 rings, every adjacent pair drawn with probability 0.5, phi threshold
+#   0.03 rad, in training only (item 51's TRAIN_BEAM_UPSAMPLE, pcdet/utils/dts_utils.py, with item 51's departure: rings
+#   from nuScenes' stored ring index about the sensor origin, not a per-frame KMeans of elevation).
+# The release's INTERPOLATION_UPSAMPLE: False changes nothing. 50 epochs, LR 0.003, global batch 32 (4 GPUs x 8), every
+# epoch scored on KITTI val; the best epoch by Car moderate BEV is the DTS start (analysis/item131_O_start_pick.py).
+# Test: tests/test_item132_official_settings.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item131/centerpoint-car-official-start-nuscenes2kitti.yaml
+
+DATA_CONFIG:
+    TRAIN_BEAM_UPSAMPLE:
+        BEAM_PROB: 0.5
+        PHI_THRESHOLD: 0.03
