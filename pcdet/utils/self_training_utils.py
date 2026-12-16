@@ -100,10 +100,12 @@ def save_pseudo_label_epoch(model, val_loader, rank, leave_pbar, ps_label_dir, c
         ps_label_dir: dir to save pseudo label
         cur_epoch
     """
-    # Override point feature encoder to use only xyz
-    point_feature_encoder_orig = val_loader.dataset.dataset.point_feature_encoder
-    val_loader.dataset.dataset.point_feature_encoder.point_encoding_config.used_feature_list = ['x', 'y', 'z']
-    val_loader.dataset.dataset.point_feature_encoder.used_feature_list = ['x', 'y', 'z']
+    # The pass reads the target with its own configured input features, which are the teacher's (the teacher and the
+    # student share the target dataset). From a024ec7 (2025-05-03, for an x, y, z teacher over an x, y, z, intensity
+    # student) until 2026-12-16 this function forced x, y, z here and never undid it: its "restore" re-bound the same
+    # mutated encoder. With an x, y, z target that changed nothing. With an x, y, z, intensity target the voxel
+    # generator, sized from the configured encoding, refused the 3-column points (spconv assert; experiments_md T05
+    # §5 item 132, smoke 40246). tests/test_ps_pass_input_features.py.
 
     # DALI PTSN: the generation loader's dataset scales its points in the worker, so the boxes
     # coming back are in scaled metres and have to be divided by the same factor before anything
@@ -166,9 +168,6 @@ def save_pseudo_label_epoch(model, val_loader, rank, leave_pbar, ps_label_dir, c
 
     if rank == 0:
         pbar.close()
-
-    # Set original point feature encoder back
-    val_loader.dataset.dataset.point_feature_encoder = point_feature_encoder_orig
 
     gather_and_dump_pseudo_label_result(rank, ps_label_dir, cur_epoch)
 

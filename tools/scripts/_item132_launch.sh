@@ -8,7 +8,9 @@
 #       (afterok), the picked epoch as student and frozen teacher.
 #   B1  Waymo start (30 epochs) -> PICK (CPU, afterany; best epoch by Car BEV on nuScenes val, all objects) -> ST3D W->N
 #       x 2 seeds (afterok).
-# Usage: _item132_launch.sh <A1|A2|B1>... ; job ids go to /home/koyama/data/item132/jobs.txt. DRY=1 prints only.
+#   B2  DTS Waymo start (30 epochs, per-row beam drop) -> PICK -> DTS W->N x 2 seeds (afterok), the picked epoch as student and
+#       frozen teacher.
+# Usage: _item132_launch.sh <A1|A2|B1|B2>... ; job ids go to /home/koyama/data/item132/jobs.txt. DRY=1 prints only.
 set -u
 cd /home/koyama/code/ST3D/tools
 OUT=/home/koyama/data/item132
@@ -53,14 +55,14 @@ A1)
   ;;
 A2)
   [ "${DRY:-0}" = 1 ] || { [ -e $OUT/dts_n2k/start/start_best.pth ] && { echo "DTS start already picked" >&2; exit 1; }; }
-  S=$(BATCH=32 WANDB_NOTES="$H: A2's DTS START. One-class CenterPoint, source only on nuScenes with the released pretraining recipe (= (O)'s start 40173: ROS [0.75,1.0], flip, rot +-pi/4, scale [0.95,1.05], SHIFT 1.8 / KITTI 1.6, 5 pts/voxel, 80k/90k voxels, score 0.1, NMS 0.01, 50 epochs, LR 0.003) plus RBRS up-sampling (32 rings, p 0.5, phi 0.03); seed 666; all 50 epochs scored in-run on KITTI val" \
+  S=$(BATCH=32 WANDB_NOTES="$H: A2's DTS START. One-class CenterPoint, source only on nuScenes with the released pretraining recipe (= (O)'s start 40173: ROS [0.75,1.0], flip, rot +-pi/4, scale [0.95,1.05], SHIFT 1.8 / KITTI 1.6, 5 pts/voxel, 80k/90k voxels, score 0.1, NMS 0.01, 50 epochs, LR 0.003) plus RBRS up-sampling (32 rings, p 0.5, phi 0.03) and DTS's x y z intensity input at raw scales (nuScenes 0-255, KITTI 0-1); seed 666; all 50 epochs scored in-run on KITTI val" \
     run scripts/submit.sh $G --time=24:00:00 --exclude='node[01-04],node06' --job-name=i132Dst \
     scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-dts-start-nuscenes2kitti.yaml i132_dts_start i132_dts_start --seed 666 | jid)
   [ -n "$S" ] || { echo "DTS start not submitted" >&2; exit 2; }
   P=$(pick $S i132Dst 50 $OUT/dts_n2k/start Dn2k)
   [ -n "$P" ] || { echo "DTS pick not submitted" >&2; exit 2; }
   R=$(seeds A2 $D/centerpoint-car-official-dts-nuscenes2kitti.yaml $P 12 \
-    "A2 DTS N->K with the released values on item 51's port (target only, pseudo-labels once at epoch 0 from the frozen start, cuts 0.6 / 0.6 on CenterHead's class score, student 64-ring views at keep 0.75 and the teacher's own 0.75 mask, EMA 0.999, OGA 0.3 x (0.6 inter + 0.4 GLR) + 0.05 object, score 0.2 / NMS 0.01, 10 epochs, LR 0.0015) from the best epoch of the DTS start $S (pick $P)" \
+    "A2 DTS N->K with the released values on item 51's port (x y z intensity input, target only, pseudo-labels once at epoch 0 from the frozen start, cuts 0.6 / 0.6 on CenterHead's class score, student 64-ring views at keep 0.75 and the teacher's own 0.75 mask, EMA 0.999, OGA 0.3 x (0.6 inter + 0.4 GLR) + 0.05 object, score 0.2 / NMS 0.01, 10 epochs, LR 0.0015) from the best epoch of the DTS start $S (pick $P)" \
     --pretrained_model /storage/item132/dts_n2k/start/start_best.pth \
     --pretrained_model_teacher /storage/item132/dts_n2k/start/start_best.pth) || exit 2
   rec "A2 dts_start $S pick $P dts_n2k $R"
@@ -78,6 +80,20 @@ B1)
     --pretrained_model /storage/item132/st3d_w2n/start/start_best.pth) || exit 2
   rec "B1 w_start $S pick $P st3d_w2n $R"
   ;;
-*) echo "unknown row $ROW (A1, A2, B1)" >&2; exit 2 ;;
+B2)
+  [ "${DRY:-0}" = 1 ] || { [ -e $OUT/dts_w2n/start/start_best.pth ] && { echo "DTS Waymo start already picked" >&2; exit 1; }; }
+  S=$(BATCH=32 WANDB_NOTES="$H: B2's DTS WAYMO START = B1's Waymo start recipe (Car only, length mask [1, 10] m, every 2nd frame, flip / rot +-pi/4 / scale, SHIFT 0 / 1.8, 5 pts/voxel, 80k/90k voxels, score 0.1, NMS 0.01, 30 epochs, LR 0.003) plus DTS's per-row beam drop (BEAM 200 keep probabilities over the range-image rows of all five lidars, one flag per row index per frame) and x y z intensity input (Waymo tanh, nuScenes 0-255); seed 666; all 30 epochs scored in-run on nuScenes val" \
+    run scripts/submit.sh $G --time=40:00:00 --exclude='node[01-03]' --job-name=i132DWst \
+    scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-dts-start-waymo2nuscenes.yaml i132_dts_w_start i132_dts_w_start --seed 666 | jid)
+  [ -n "$S" ] || { echo "DTS Waymo start not submitted" >&2; exit 2; }
+  P=$(pick $S i132DWst 30 $OUT/dts_w2n/start Dw2n)
+  [ -n "$P" ] || { echo "DTS Waymo pick not submitted" >&2; exit 2; }
+  R=$(seeds B2 $D/centerpoint-car-official-dts-waymo2nuscenes.yaml $P 12 \
+    "B2 DTS W->N with the released values (x y z intensity input, target only, pseudo-labels once at epoch 0 from the frozen start, cuts 0.5 / 0.2 on CenterHead's class score, student = RBRS-up-sampled nuScenes frame (32 rings, p 0.5, phi 0.03), teacher = its original points, EMA 0.999, OGA 0.3 x (0.6 inter + 0.4 GLR) + 0.05 object, target flip / rot +-0.3925 / scale, score 0.2 / NMS 0.01, 15 epochs, LR 0.0015) from the best epoch of the DTS Waymo start $S (pick $P)" \
+    --pretrained_model /storage/item132/dts_w2n/start/start_best.pth \
+    --pretrained_model_teacher /storage/item132/dts_w2n/start/start_best.pth) || exit 2
+  rec "B2 dts_w_start $S pick $P dts_w2n $R"
+  ;;
+*) echo "unknown row $ROW (A1, A2, B1, B2)" >&2; exit 2 ;;
 esac
 done
