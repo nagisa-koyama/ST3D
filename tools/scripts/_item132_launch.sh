@@ -94,6 +94,32 @@ B2)
     --pretrained_model_teacher /storage/item132/dts_w2n/start/start_best.pth) || exit 2
   rec "B2 dts_w_start $S pick $P dts_w2n $R"
   ;;
-*) echo "unknown row $ROW (A1, A2, B1, B2)" >&2; exit 2 ;;
+A1R)
+  # A1 after the /home quota failure of 2026-12-17 ~01:02 (T05 item 132): 40233 (seed 666) died writing ps_label_e24.pkl,
+  # 40234 (seed 667) lost node12 at 00:50 and its requeued restart died on the quota. Each seed resumes from the last
+  # checkpoint before the failure whose pseudo-labels are whole (torch.load checked): seed 666 from epoch 23 (its
+  # ps_label_e24.pkl is truncated, and epoch 23 reads e22), seed 667 from epoch 21 (reads e20); resume_pseudo_labels
+  # takes the newest ps_label_e<k>.pkl with k <= the start epoch from the first run. The first runs' checkpoints were
+  # never scored (the end-of-run scoring never ran), so a 1-GPU job scores them now with test.py --eval_all.
+  R=""
+  for X in "666 run-20261216_223431-ub10l9et 23" "667 run-20261216_223322-o9qpzrud 21"; do
+    set -- $X; SEED=$1; RUNDIR=$2; EP=$3
+    XS=""; [ $SEED = 667 ] && XS="--ddp_sampler_seed"
+    J=$(BATCH=32 WANDB_NOTES="$H: A1 ST3D N->K seed $SEED RESUMED from $RUNDIR epoch $EP after the 2026-12-17 /home quota failure; same config and args plus --ckpt; epochs after $EP scored in-run" \
+      run scripts/submit.sh $G --time=6:00:00 --exclude='node[01-03]' --job-name=i132A1R$SEED \
+      scripts/run_sourceonly_2gpu.sh $D/centerpoint-car-official-st3d-nuscenes2kitti.yaml i132_A1_s${SEED}_resume i132_A1_s${SEED}_resume \
+      --pretrained_model /storage/item131/O/start/start_best.pth \
+      --ckpt /storage/wandb/$RUNDIR/files/ckpt/checkpoint_epoch_$EP.pth --seed $SEED $XS | jid)
+    [ -n "$J" ] || { echo "A1 seed $SEED resume not submitted" >&2; exit 2; }
+    E=$(WANDB_NOTES="$H: score every checkpoint of A1 seed $SEED's first run $RUNDIR (epochs 1-$EP used; the resumed run $J supplies the later ones) on KITTI val, same config, test.py --eval_all" \
+      run scripts/submit.sh --partition=a6000_ada,a6000 --exclude='node[01-03]' --gres=gpu:1 --cpus-per-task=8 --mem=64G --time=03:00:00 \
+      --job-name=i132A1E$SEED --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
+      --wrap="bash analysis/eval_checkpoint.sh $D/centerpoint-car-official-st3d-nuscenes2kitti.yaml /home/koyama/data/wandb/$RUNDIR/files/ckpt/checkpoint_epoch_1.pth i132_A1_s${SEED}_first i132_A1_s${SEED}_first --eval_all --ckpt_dir /storage/wandb/$RUNDIR/files/ckpt" | jid)
+    [ -n "$E" ] || { echo "A1 seed $SEED first-run scoring not submitted" >&2; exit 2; }
+    R="$R $J eval $E"
+  done
+  rec "A1R st3d_n2k_resume$R"
+  ;;
+*) echo "unknown row $ROW (A1, A1R, A2, B1, B2)" >&2; exit 2 ;;
 esac
 done
