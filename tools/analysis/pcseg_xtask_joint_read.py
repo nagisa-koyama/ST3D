@@ -23,14 +23,21 @@ Checks before anything is read (the script stops otherwise):
   - each row's run directory holds its own config, a 115-epoch summary and one evaluation at epoch 115, with points
     scored for the segmentation (20261211_01 §8: a joint row once returned an empty segmentation score);
   - J's predictions are the val frames in the GT cache's order;
-  - each reference's own-val evaluation job repeats its in-run evaluation within 0.05 BEV AP (J, all frames) and 0.05
+  - each reference's own-val evaluation repeats its in-run evaluation within 0.05 BEV AP (J, all frames) and 0.05
     IoU points (J and S, car, pedestrian and the mean), and its cross evaluation is the same checkpoint on the other
     sensor's val;
+  - except for a reference given with --lost: its checkpoint was lost, so it has neither evaluation. Its in-run
+    evaluation is read like any other row's, and the gaps that need its cross score stay empty (J R_64, job 40256,
+    lost to the full /home quota on 2026-12-17; the user chose this on 12-18, before any number was read, 20261213_01
+    §3, §6.1);
   - the D file is 20261212_03's reading, which passed its own checks.
 
     python3 analysis/pcseg_xtask_joint_read.py --job J R_gt <id> ... --job S a4 <id> \
-        --eval J R_gt <own> <cross> ... --det /home/koyama/data/pcseg/xtask/det_terms_s666.json --out <json>
+        --eval J R_gt <own> <cross> ... --lost J R_64 \
+        --det /home/koyama/data/pcseg/xtask/det_terms_s666.json --out <json>
 A smoke gives --row GROUP ROW <W&B files dir> instead of --job and --epochs 1.
+A reference row's job holds three W&B runs (training, then its own-val and cross evaluations, which the submitter runs
+in the same job): --job resolves it to the training run.
 """
 import argparse
 import glob
@@ -38,6 +45,7 @@ import json
 import math
 import os
 import pickle
+import re
 import sys
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -57,10 +65,36 @@ BAR = X.BAR                  # AP or IoU points, one run per term
 SAME = X.SAME                # BEV AP, and IoU points for the segmentation rescore
 EPOCHS = X.EPOCHS
 DET_FILE = '/home/koyama/data/pcseg/xtask/det_terms_s666.json'
+WANDB = '/home/koyama/data/wandb'
 
 
 def cfg_name(group, row):
     return X.ROWS[row][0] + '-' + GROUPS[group]
+
+
+def train_run_dir(job, logs='logs', root=WANDB):
+    """The W&B files dir of the job's training run. X.run_dir wants one W&B run per job and refuses a reference row's
+    job, whose log also holds the two evaluation runs; only the training run writes train_summary.json."""
+    text = ''.join(open(f, errors='ignore').read() for f in sorted(glob.glob('%s/*_%s_*.txt' % (logs, job))))
+    runs = sorted(set(re.findall(r'Run data is saved locally in /storage/wandb/(run-[0-9_]+-[a-z0-9]+)', text)))
+    train = [r for r in runs if os.path.exists(os.path.join(root, r, 'files', 'train_summary.json'))]
+    if len(train) != 1:
+        raise RuntimeError('job %s: %d training runs among its W&B runs %s, expected 1' % (job, len(train), runs))
+    if 'pcseg multi-task finished' not in text:
+        raise RuntimeError('job %s did not finish' % job)
+    return os.path.join(root, train[0], 'files')
+
+
+def check_args(rows, evals, lost):
+    """Every group and row once; an evaluation pair for every reference except the lost ones, which must be
+    references."""
+    want = sorted((g, r) for g in GROUPS for r in X.ROWS)
+    if sorted(rows) != want:
+        raise SystemExit('give --job (or --row) for each group J, S and row %s' % ', '.join(X.ROWS))
+    if len(set(lost)) != len(lost) or not set(lost) <= set(CROSS):
+        raise SystemExit('--lost names references, each once: %s' % sorted(CROSS))
+    if sorted(evals) != sorted(set(CROSS) - set(lost)):
+        raise SystemExit('give --eval for each of %s that is not --lost' % sorted(CROSS))
 
 
 def seg_scores(path):
@@ -114,14 +148,15 @@ def _dir(term):
 
 def read(det, seg):
     """det: model ('D', 'J') -> label -> class -> BEV AP on one frame set; seg: model ('S', 'J') -> label -> class ->
-    IoU points. Labels are the rows and '<ref>_cross'. Gaps, terms, their changes, the listed categories and the own
-    effect of joint training on every row."""
+    IoU points. Labels are the rows and '<ref>_cross'; a lost reference has no '<ref>_cross', and the gaps that need
+    it are None. Gaps, terms, their changes, the listed categories and the own effect of joint training on every row."""
     vals = {'detection': det, 'segmentation': seg}
     single = {'detection': 'D', 'segmentation': 'S'}
     classes = {'detection': READ, 'segmentation': tuple(SEG)}
     out = {'gaps': {}, 'terms': {}, 'own_effect': {}}
     for task, by_model in vals.items():
-        out['gaps'][task] = {m: {d: {c: v[own][c] - v[other + '_cross'][c] for c in classes[task]}
+        out['gaps'][task] = {m: {d: {c: v[own][c] - v[other + '_cross'][c] if other + '_cross' in v else None
+                                     for c in classes[task]}
                                  for d, (own, other) in X.GAPS.items()} for m, v in by_model.items()}
     for t, (arm, ref, d) in X.TERMS.items():
         out['terms'][t] = {}
@@ -133,7 +168,7 @@ def read(det, seg):
                 s, j = (by_model[m][ref][c] - by_model[m][arm][c] for m in (single[task], 'J'))
                 gap = out['gaps'][task]['J'][d][c]
                 cell[task] = {'single': s, 'joint': j, 'delta': j - s, 'change': change(j - s),
-                              'joint_share': j / gap if gap else None}
+                              'joint_share': j / gap if gap is not None and gap != 0 else None}
             if c in READ:
                 cell['categories'] = {
                     'single (D, S)': X.category(_dir(cell['detection']['single']), _dir(cell['segmentation']['single'])),
@@ -151,15 +186,16 @@ def main():
     ap.add_argument('--row', nargs=3, action='append', default=[], metavar=('GROUP', 'ROW', 'FILES'), help='smokes')
     ap.add_argument('--epochs', type=int, default=EPOCHS, help='smokes')
     ap.add_argument('--eval', nargs=4, action='append', default=[], metavar=('GROUP', 'REF', 'OWN_DIR', 'CROSS_DIR'))
+    ap.add_argument('--lost', nargs=2, action='append', default=[], metavar=('GROUP', 'REF'),
+                    help='a reference whose checkpoint was lost: no evaluation pair, its gaps stay empty')
     ap.add_argument('--det', default=DET_FILE)
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     rows = a.job or a.row
-    want = sorted((g, r) for g in GROUPS for r in X.ROWS)
-    if (a.job and a.row) or sorted((g, r) for g, r, _ in rows) != want or \
-            sorted((g, r) for g, r, _, _ in a.eval) != sorted(CROSS):
-        raise SystemExit('give --job (or --row) for each group J, S and row %s, and --eval for each of %s'
-                         % (', '.join(X.ROWS), sorted(CROSS)))
+    if a.job and a.row:
+        raise SystemExit('give --job or --row, not both')
+    lost = [tuple(x) for x in a.lost]
+    check_args([(g, r) for g, r, _ in rows], [(g, r) for g, r, _, _ in a.eval], lost)
     D = json.load(open(a.det))
     if 'labelled' not in D.get('readings', {}) or sorted(D['rows']) != sorted(X.ROWS):
         raise SystemExit('%s is not a finished reading of 20261212_03 step 3' % a.det)
@@ -196,8 +232,8 @@ def main():
         g, d = [gts[dev][i] for i in idx], [dets[i] for i in idx]
         return {c: [float(x) for x in P.score(g, d, True, 'rule_A', official, c)] for c in READ}
 
-    files = {(g, r): X.run_dir(j) for g, r, j in a.job} or {(g, r): os.path.abspath(f) for g, r, f in a.row}
-    out = {'rows': {g: {} for g in GROUPS}, 'procedure': {}, 'readings': {}}
+    files = {(g, r): train_run_dir(j) for g, r, j in a.job} or {(g, r): os.path.abspath(f) for g, r, f in a.row}
+    out = {'rows': {g: {} for g in GROUPS}, 'procedure': {}, 'lost': ['%s/%s' % x for x in lost], 'readings': {}}
     preds, segs = {}, {}
     for g, r, job in rows:
         d, summary = check_row(g, r, files[(g, r)], a.epochs)
@@ -221,13 +257,16 @@ def main():
     for r in X.ROWS:
         out['rows']['J'][r]['ap'] = ap_j[r]
     for g, r in CROSS:
+        if (g, r) in lost:
+            continue
         p = {'seg': {c: segs[(g, r + '_own')][c] - segs[(g, r)][c] for c in SEG}}
         out['rows'][g][r]['seg_own_eval'], out['rows'][g][r]['seg_cross'] = segs[(g, r + '_own')], segs[(g, r + '_cross')]
         if g == 'J':
             p['det'] = {c: ap_j[r + '_own']['all'][c][0] - ap_j[r]['all'][c][0] for c in READ}
             out['rows'][g][r]['ap_own_eval'], out['rows'][g][r]['ap_cross'] = ap_j[r + '_own'], ap_j[r + '_cross']
         out['procedure']['%s/%s' % (g, r)] = p
-    print('own-val evaluation job - in-run evaluation:', json.dumps(out['procedure']))
+    print('own-val evaluation job - in-run evaluation:', json.dumps(out['procedure']),
+          '; lost, not checked: %s' % (out['lost'] or 'none'))
     ok = all(abs(x) <= SAME for p in out['procedure'].values() for v in p.values() for x in v.values())
     for g in GROUPS:
         for r in X.ROWS:
@@ -240,9 +279,11 @@ def main():
                    'J': {r: {c: ap_j[r][f][c][0] for c in READ} for r in X.ROWS}}
             for ref in ('R_gt', 'R_64'):
                 det['D'][ref + '_cross'] = {c: D['rows'][ref]['cross'][f][c][0] for c in READ}
-                det['J'][ref + '_cross'] = {c: ap_j[ref + '_cross'][f][c][0] for c in READ}
+                if ('J', ref) not in lost:
+                    det['J'][ref + '_cross'] = {c: ap_j[ref + '_cross'][f][c][0] for c in READ}
             seg = {g: dict({r: segs[(g, r)] for r in X.ROWS},
-                           **{ref + '_cross': segs[(g, ref + '_cross')] for ref in ('R_gt', 'R_64')})
+                           **{ref + '_cross': segs[(g, ref + '_cross')] for ref in ('R_gt', 'R_64')
+                              if (g, ref) not in lost})
                    for g in ('S', 'J')}
             out['readings'][f] = read(det, seg)
         for t, v in out['readings']['labelled']['terms'].items():

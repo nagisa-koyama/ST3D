@@ -122,3 +122,71 @@ def test_every_config_the_reading_names_exists():
             assert os.path.exists(os.path.join(TOOLS, 'cfgs/pcseg/xtask/%s.yaml' % J.cfg_name(g, r)))
     for name in J.CROSS.values():
         assert os.path.exists(os.path.join(TOOLS, 'cfgs/pcseg/xtask/%s.yaml' % name))
+
+
+def _job(tmp_path, job, runs, trained, finished=True):
+    """A job's logs naming W&B `runs`; only the runs in `trained` wrote a training summary."""
+    logs, root = tmp_path / 'logs', tmp_path / 'wandb'
+    logs.mkdir(exist_ok=True)
+    text = ''.join('wandb: Run data is saved locally in /storage/wandb/%s\n' % r for r in runs)
+    (logs / ('output_%s_xj.txt' % job)).write_text(text)
+    (logs / ('error_%s_xj.txt' % job)).write_text('pcseg multi-task finished\n' if finished else '')
+    for r in runs:
+        (root / r / 'files').mkdir(parents=True, exist_ok=True)
+        if r in trained:
+            (root / r / 'files' / 'train_summary.json').write_text('{}')
+    return str(logs), str(root)
+
+
+def test_a_reference_rows_job_resolves_to_its_training_run(tmp_path):
+    # The submitter evaluates a reference row in its own job, so its log names three W&B runs (40360). X.run_dir,
+    # which the reader used, refused such a job: the reading job would have stopped at the first reference row.
+    runs = ['run-20261217_132514-rp6optmt', 'run-20261217_224542-3psiohm5', 'run-20261217_224653-o20ikbbh']
+    logs, root = _job(tmp_path, 40360, runs, trained=runs[:1])
+    with pytest.raises(RuntimeError):
+        J.X.run_dir(40360, logs)
+    assert J.train_run_dir(40360, logs, root) == os.path.join(root, runs[0], 'files')
+    logs, root = _job(tmp_path, 40361, ['run-20261217_132515-yzujkox3'], trained=['run-20261217_132515-yzujkox3'])
+    assert J.train_run_dir(40361, logs, root).endswith('yzujkox3/files')
+
+
+@pytest.mark.parametrize('trained,finished', [((), True), (('run-1-a', 'run-1-b'), True), (('run-1-a',), False)])
+def test_a_job_without_exactly_one_finished_training_run_is_refused(tmp_path, trained, finished):
+    logs, root = _job(tmp_path, 1, ['run-1-a', 'run-1-b'], trained, finished)
+    with pytest.raises(RuntimeError):
+        J.train_run_dir(1, logs, root)
+
+
+def _all_rows():
+    return [(g, r) for g in J.GROUPS for r in J.X.ROWS]
+
+
+def test_only_a_lost_reference_may_go_without_its_evaluations():
+    every = sorted(J.CROSS)
+    J.check_args(_all_rows(), every, [])
+    J.check_args(_all_rows(), [x for x in every if x != ('J', 'R_64')], [('J', 'R_64')])
+    for evals, lost in ((every[1:], []),                                       # an evaluation pair missing
+                        (every, [('J', 'R_64')]),                              # lost but evaluated
+                        ([x for x in every if x != ('J', 'a4')], [('J', 'a4')]),   # not a reference
+                        ([x for x in every if x != ('J', 'R_64')], [('J', 'R_64')] * 2)):
+        with pytest.raises(SystemExit):
+            J.check_args(_all_rows(), evals, lost)
+    with pytest.raises(SystemExit):
+        J.check_args(_all_rows()[1:], every, [])
+
+
+def test_a_lost_reference_empties_only_the_gap_it_measures():
+    det = {'D': _vals(J.READ, a1=77.0, a4=83.0), 'J': _vals(J.READ, a1=72.0, a4=82.0)}
+    seg = {'S': _vals(J.SEG), 'J': _vals(J.SEG, a4=84.0)}
+    for m in (det['J'], seg['J']):
+        del m['R_64_cross']                                            # J R_64's checkpoint was lost
+    out = J.read(det, seg)
+    for task in ('detection', 'segmentation'):
+        assert set(out['gaps'][task]['J']['P_s->P_f'].values()) == {None}     # R_gt - R_64 on PandarGT
+        assert None not in out['gaps'][task]['J']['P_f->P_s'].values()
+    assert out['gaps']['detection']['D']['P_s->P_f']['Car'] == 10.0
+    a1 = out['terms']['a1']['Car']['detection']
+    assert (a1['joint'], a1['delta'], a1['joint_share']) == (8.0, 5.0, None)
+    a4 = out['terms']['a4']['Car']
+    assert (a4['detection']['single'], a4['detection']['joint']) == (2.0, 3.0)        # R_64's in-run score is read
+    assert a4['detection']['joint_share'] == 3.0 / 7.0 and a4['segmentation']['joint'] == 1.0
