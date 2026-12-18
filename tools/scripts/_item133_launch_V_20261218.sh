@@ -32,12 +32,12 @@ jid() { sed -n 's/^submitted job \([0-9]*\):.*/\1/p'; }
 H="Item 133 V (T05 §5, design fixed 2026-12-18 13:10 JST; the paper session's B2 for the eleventh review), ANALYSIS, CPU only, no W&B"
 declare -A NAME=([k]=KITTI [w]=Waymo [p]=PandaSet-64)
 # One job per target (the Slurm cap of 20 submissions): its four rows in turn, then the report, as one && list (--wrap
-# runs under /bin/sh, which takes && and >).
+# runs under /bin/sh, which takes && and >). No EST_H: it makes submit.sh size the job for a GPU (job 40909, cancelled).
 for t in k w p; do
   CMDS=""
   for r in O P L C1; do CMDS="$CMDS $SI python3 analysis/item133_voxel_stats.py measure ${CFG[${t}_$r]} 1000 $OUT/${t}_$r.json &&"; done
   CMDS="$CMDS $SI python3 analysis/item133_voxel_stats.py report '${NAME[$t]}' $OUT/${t}_O.json $OUT/${t}_P.json $OUT/${t}_L.json $OUT/${t}_C1.json > $OUT/report_$t.md"
-  J=$(EST_H=3 WANDB_NOTES="$H: ${NAME[$t]} O, h^lat, h^eq, h^den in turn, 1,000 strided TRAIN frames each, as trained and augmentation off, then the report" \
+  J=$(WANDB_NOTES="$H: ${NAME[$t]} O, h^lat, h^eq, h^den in turn, 1,000 strided TRAIN frames each, as trained and augmentation off, then the report" \
     scripts/submit.sh --partition=a100,a6000_ada --cpus-per-task=4 --mem=64G --time=12:00:00 --job-name=i133V_$t \
     --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt --wrap="$CMDS" < /dev/null | jid)
   [ -n "$J" ] || { echo "submission of ${NAME[$t]} failed" >&2; exit 3; }
