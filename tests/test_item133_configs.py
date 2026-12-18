@@ -113,10 +113,23 @@ def test_m_twin_resolves_to_its_eval_config_plus_the_cut(monkeypatch, tmp_path, 
     assert got == want
 
 
-@pytest.mark.parametrize('twin', [t for t in m133.m_written_twins() if t[0] == 'K'], ids=lambda t: '%s_%s' % t[:2])
-def test_kitti_m_twins_are_generated_not_hand_edited(twin):
+@pytest.mark.parametrize('twin', m133.m_written_twins(), ids=lambda t: '%s_%s' % t[:2])
+def test_m_twins_are_generated_not_hand_edited(twin):
     part, row, base = twin
+    if part != 'K' and m133.rates(part) is None:
+        pytest.skip('item 133 V has not written the rates of part %s' % part)
     assert (TOOLS / m133.m_twin_path(part, row)).read_text() == m133.render_m(part, row, base)
+
+
+@pytest.mark.parametrize('part', ['W', 'P'])
+def test_written_twins_carry_v_s_rates(monkeypatch, part):
+    rate = m133.rates(part)
+    if rate is None:
+        pytest.skip('item 133 V has not written the rates of part %s' % part)
+    monkeypatch.chdir(TOOLS)
+    for p in sorted({r[6] for r in m133.M_ROWS if r[0] == part}):
+        rk = plain(resolved(p))['DATA_CONFIG_TAR']['EVAL_FACTOR_SWAP']['RANGE_KEEP']
+        assert rk == {'EDGES': m133.EDGES, 'RATE': rate}, p
 
 
 @pytest.mark.parametrize('row', [r for r in m133.M_ROWS if r[5] == 'none'], ids=lambda r: m133.m_tag(*r[:4], r[5]))

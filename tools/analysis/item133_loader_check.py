@@ -6,8 +6,9 @@ config reads), N strided val frames, `points` after the full __getitem__:
   2. determinism: the same frame read twice with h^eq's rates gives the same points;
   3. kept share: with h^eq's rates (item 133 V), kept / base over the frames within 0.01 of the rate-weighted expectation
      (each base point weighted by the rate of its 1.5-m horizontal-radius bin; beyond 75 m the last rate);
-  4. training mode untouched: a TRAINING-mode dataset with the keys set gives the base block's training points (augmentation
-     off, the same np.random seed per frame);
+  4. training mode untouched: a TRAINING-mode dataset with the keys set gives the training points of the block without the
+     evaluation-only keys (augmentation off, the same np.random seed per frame; the training keys LIDAR_INDICES / RING_FOV_CUT
+     stay on both sides);
   5. (PandaSet) RING_FOV_CUT.APPLY_AT_EVAL keeps exactly the base points whose channel lies in the cut (the training rows'
      mask, pandaset_rings.channels_in_fov over the cached labels), in order;
   6. (Waymo) the twin's LIDAR_INDICES [0] block with rate 1 equals LIDAR_INDICES [0] alone (identity under the TOP cut).
@@ -115,6 +116,10 @@ def main():
     tidx = list(range(0, len(tr_base), max(1, len(tr_base) // args.train_frames)))[:args.train_frames]
     if args.part == 'W':   # LIDAR_INDICES is not an evaluation-only key: compare against a training block with it alone
         tr_base = build(with_keys(rate, top=True, rk=False), cfg, True, logger)
+    else:                  # RING_FOV_CUT acts in training by design; only APPLY_AT_EVAL and EVAL_FACTOR_SWAP are evaluation keys
+        b = copy.deepcopy(base)
+        b['RING_FOV_CUT'] = EasyDict(m133.pandaset_fov_cut())
+        tr_base = build(b, cfg, True, logger)
     n_tr = sum(int(np.array_equal(pts(tr_keys, i, seed=i), pts(tr_base, i, seed=i))) for i in tidx)
     res['training_frames_equal'] = n_tr
     if n_tr != len(tidx):
@@ -137,7 +142,7 @@ def main():
             got = pts(fov, i)
             # the data processor's range mask (x, y) then decides which of them reach `points`: count and rows must agree
             want = want[mask_points_by_range(want, ev_base.point_cloud_range)]
-            rows = lambda a: set(map(tuple, np.round(a, 5).tolist()))  # noqa: E731
+            rows = lambda a: set(map(tuple, np.round(a[:, :3], 5).tolist()))  # noqa: E731  (x y z: the block may feed only these)
             n_fov += int(len(got) == len(want) and rows(got) == rows(want))
             share.append(len(got) / max(1, len(b)))
         res['fov_subset_frames'] = n_fov

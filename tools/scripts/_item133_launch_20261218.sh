@@ -2,7 +2,8 @@
 # experiments_md 20261003_05 §5 item 133 (design fixed 2026-12-18 13:10 JST, before any number; M and F approved by this
 # session's user 2026-12-18, F at two seeds): submission of M and F. ANALYSIS (target labels train F and score every row).
 #   bash scripts/_item133_launch_20261218.sh M <K|W|P>
-#       CPU procedure check 1 (analysis/item133_thin_check.py, 20 frames), then one 1-GPU evaluation job (afterok) running
+#       W / P: CPU loader check (analysis/item133_loader_check.py) first; then CPU procedure check 1 (analysis/item133_thin_check.py,
+#       20 frames), then one 1-GPU evaluation job (afterok) running
 #       scripts/_item133_evals_20261218.sh M <part> (16 rows: 8 checkpoints x none / target).
 #   bash scripts/_item133_launch_20261218.sh F gate
 #       CPU count gate on the cropped clouds: arm_point_count_bins.py measure F's P_K and L_K (300 frames each), report, gate
@@ -28,9 +29,20 @@ python3 analysis/make_item133_configs.py --check > /dev/null || { echo "item 133
 
 case "${1:-}/${2:-}" in
 M/K|M/W|M/P)
-  part=$2; room 2; mkdir -p $OUT/M
+  part=$2; mkdir -p $OUT/M; DEP0=""
+  if [ $part != K ]; then   # the evaluation-only loader keys on real frames first (bug-prevention rules 8 and 9)
+    room 4
+    LC=$(WANDB_NOTES="CPU only, no W&B: $H M loader check, part $part (RANGE_KEEP at rate 1 = identity on 40 val frames, determinism, kept share within 0.01, training mode untouched$( [ $part = P ] && echo ', RING_FOV_CUT.APPLY_AT_EVAL = the training channel cut'))" \
+      scripts/submit.sh --partition=a100,a6000_ada --cpus-per-task=4 --mem=96G --time=03:00:00 --job-name=i133lc$part \
+      --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
+      --wrap="$SI python3 analysis/item133_loader_check.py --part $part --frames 40 --out $OUT/M/loader_check_$part.json" < /dev/null | jid)
+    [ -n "$LC" ] || { echo "loader check submission failed" >&2; exit 3; }
+    DEP0="--dependency=afterok:$LC --kill-on-invalid-dep=yes"
+  else
+    room 2
+  fi
   T=$(WANDB_NOTES="CPU only, no W&B: $H M procedure check 1, part $part (S'' thins both loaders under half on every frame, equal counts per frame across rows, S'' TRAIN in-grid within 10 % of h^eq's gate)" \
-    scripts/submit.sh --partition=a100,a6000_ada --cpus-per-task=4 --mem=64G --time=02:00:00 --job-name=i133chk$part \
+    scripts/submit.sh $DEP0 --partition=a100,a6000_ada --cpus-per-task=4 --mem=96G --time=02:00:00 --job-name=i133chk$part \
     --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
     --wrap="$SI python3 analysis/item133_thin_check.py --part $part --frames 20 --out $OUT/M/thin_check_$part.json" < /dev/null | jid)
   [ -n "$T" ] || { echo "check submission failed" >&2; exit 3; }
@@ -41,7 +53,15 @@ M/K|M/W|M/P)
     --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
     --wrap="bash scripts/_item133_evals_20261218.sh M $part" < /dev/null | jid)
   [ -n "$E" ] || { echo "evaluation submission failed (check $T in)" >&2; exit 3; }
-  echo "item133 M $part: check $T -> evaluations $E"
+  RA=""
+  if [ $part = P ]; then   # PandaSet-64 by rule A, as item 47 (afterany: a missing row is reported, the rest scored)
+    RA=$(WANDB_NOTES="CPU only, no W&B: $H M PandaSet-64 rule A of the 16 rows of $E (analysis/item133_rule_a.py)" \
+      scripts/submit.sh --dependency=afterany:$E --kill-on-invalid-dep=yes --partition=a100,a6000_ada --cpus-per-task=4 \
+      --mem=32G --time=03:00:00 --job-name=i133rA --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
+      --wrap="$SI python3 analysis/item133_rule_a.py --out $OUT/M/rule_a.json" < /dev/null | jid)
+    [ -n "$RA" ] || { echo "rule A submission failed (evaluations $E in)" >&2; exit 3; }
+  fi
+  echo "item133 M $part: ${LC:+loader check $LC -> }check $T -> evaluations $E${RA:+ -> rule A $RA}"
   ;;
 F/gate)
   room 1; mkdir -p $OUT/F
