@@ -27,27 +27,20 @@ declare -A CFG=(
   [p_C1]=$DA/centerpoint-global-fovcut-recount-pandaset2nuscenes.yaml
 )
 for k in "${!CFG[@]}"; do [ -f "${CFG[$k]}" ] || { echo "missing ${CFG[$k]}" >&2; exit 2; }; done
-Q=$(squeue -u koyama -h | wc -l); [ $((Q + 15)) -le 20 ] || { echo "only $((20 - Q)) submissions left, need 15" >&2; exit 2; }
+Q=$(squeue -u koyama -h | wc -l); [ $((Q + 3)) -le 20 ] || { echo "only $((20 - Q)) submissions left, need 3" >&2; exit 2; }
 jid() { sed -n 's/^submitted job \([0-9]*\):.*/\1/p'; }
 H="Item 133 V (T05 §5, design fixed 2026-12-18 13:10 JST; the paper session's B2 for the eleventh review), ANALYSIS, CPU only, no W&B"
-declare -A J
-for t in k w p; do
-  for r in O P L C1; do
-    key=${t}_$r
-    J[$key]=$(EST_H=2 WANDB_NOTES="$H: occupied voxels and points per voxel of $key (${CFG[$key]}), 1,000 strided TRAIN frames, as trained and augmentation off" \
-      scripts/submit.sh --partition=a100,a6000_ada --cpus-per-task=4 --mem=64G --time=08:00:00 --job-name=i133V_$key \
-      --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
-      --wrap="$SI python3 analysis/item133_voxel_stats.py measure ${CFG[$key]} 1000 $OUT/$key.json" < /dev/null | jid)
-    [ -n "${J[$key]}" ] || { echo "submission of $key failed" >&2; exit 3; }
-  done
-done
 declare -A NAME=([k]=KITTI [w]=Waymo [p]=PandaSet-64)
+# One job per target (the Slurm cap of 20 submissions): its four rows in turn, then the report, as one && list (--wrap
+# runs under /bin/sh, which takes && and >).
 for t in k w p; do
-  R=$(EST_H=0.1 WANDB_NOTES="$H: report of ${NAME[$t]} (O, h^lat, h^eq, h^den)" \
-    scripts/submit.sh --dependency=afterok:${J[${t}_O]}:${J[${t}_P]}:${J[${t}_L]}:${J[${t}_C1]} --kill-on-invalid-dep=yes \
-    --partition=a100,a6000_ada --cpus-per-task=1 --mem=8G --time=00:20:00 --job-name=i133Vr_$t \
-    --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
-    --wrap="$SI python3 analysis/item133_voxel_stats.py report '${NAME[$t]}' $OUT/${t}_O.json $OUT/${t}_P.json $OUT/${t}_L.json $OUT/${t}_C1.json > $OUT/report_$t.md" \
-    < /dev/null | jid)
-  echo "item133 V ${NAME[$t]}: O ${J[${t}_O]} P ${J[${t}_P]} L ${J[${t}_L]} C1 ${J[${t}_C1]} -> report $R"
+  CMDS=""
+  for r in O P L C1; do CMDS="$CMDS $SI python3 analysis/item133_voxel_stats.py measure ${CFG[${t}_$r]} 1000 $OUT/${t}_$r.json &&"; done
+  CMDS="$CMDS $SI python3 analysis/item133_voxel_stats.py report '${NAME[$t]}' $OUT/${t}_O.json $OUT/${t}_P.json $OUT/${t}_L.json $OUT/${t}_C1.json > $OUT/report_$t.md"
+  J=$(EST_H=3 WANDB_NOTES="$H: ${NAME[$t]} O, h^lat, h^eq, h^den in turn, 1,000 strided TRAIN frames each, as trained and augmentation off, then the report" \
+    scripts/submit.sh --partition=a100,a6000_ada --cpus-per-task=4 --mem=64G --time=12:00:00 --job-name=i133V_$t \
+    --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt --wrap="$CMDS" < /dev/null | jid)
+  [ -n "$J" ] || { echo "submission of ${NAME[$t]} failed" >&2; exit 3; }
+  echo "item133 V ${NAME[$t]}: $J -> $OUT/report_$t.md"
 done
+
