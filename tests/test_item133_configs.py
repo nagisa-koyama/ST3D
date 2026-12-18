@@ -1,0 +1,177 @@
+"""Item 133 M and F configs and row tables (experiments_md 20261003_05 §5 item 133, design fixed 2026-12-18 13:10 JST). CPU only,
+no dataset files.
+
+M scores item 47's 24 checkpoints on S'', the target's val thinned by h^eq's own training cut, `none` and `target`. Its twins must
+resolve to the row's item 42 eval config plus exactly the cut and nothing else. F trains the four KITTI rows inside the camera's
+field of view: each config must resolve to the row's item 42 training config plus the crop keys in both data blocks.
+"""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from easydict import EasyDict
+
+TOOLS = Path(__file__).resolve().parents[1] / 'tools'
+sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(TOOLS / 'analysis'))
+import _init_path  # noqa: E402,F401
+import make_item42_configs as m42  # noqa: E402
+import make_item133_configs as m133  # noqa: E402
+from test_item42_configs import PERTURBING, plain, keys_anywhere  # noqa: E402
+
+_CACHE = {}
+
+
+def resolved(path):
+    from pcdet.config import cfg_from_yaml_file
+    key = str(path)
+    if key not in _CACHE:
+        _CACHE[key] = cfg_from_yaml_file(key, EasyDict())
+    return _CACHE[key]
+
+
+def fake_rates(tmp_path, part, rate=None):
+    rate = rate if rate is not None else [round(0.05 + 0.01 * k, 4) for k in range(50)]
+    name = {'W': 'w_L.json', 'P': 'p_L.json'}[part]
+    (tmp_path / name).write_text(json.dumps({'rates': dict(rate=rate, bins=50, max_dist=75.0, in_grid=True)}))
+    return rate
+
+
+# ---- M ------------------------------------------------------------------------------------------------------------------
+def test_m_row_table_covers_the_design():
+    assert len(m133.M_ROWS) == 48
+    for part in ('K', 'W', 'P'):
+        for row in ('O', 'P', 'L', 'C1'):
+            for stats in ('none', 'target'):
+                seeds = sorted(r[2] for r in m133.M_ROWS if r[0] == part and r[1] == row and r[5] == stats)
+                assert seeds == [666, 667], (part, row, stats, seeds)
+    tags = [m133.m_tag(*r[:4], r[5]) for r in m133.M_ROWS]
+    assert len(set(tags)) == 48
+    assert m133.M_ROWS[0][:6] == ('K', 'L', 666, 32289, 152, 'none')   # procedure check 2 against 42a' first
+
+
+def test_m_checkpoints_are_item_42_ones():
+    m42rows = {(r[0], r[1], r[2]): (r[3], r[4], r[6]) for r in m42.ROWS}
+    for r in m133.M_ROWS:
+        assert m42rows[(r[0], r[1], r[2])] == (r[3], r[4], r[7]), r
+
+
+def test_m_rows_of_a_part_share_one_cut_and_waymo_one_twin():
+    assert len({r[6] for r in m133.M_ROWS if r[0] == 'W'}) == 1
+    assert len({r[6] for r in m133.M_ROWS if r[0] == 'K'}) == 4
+    assert len({r[6] for r in m133.M_ROWS if r[0] == 'P'}) == 4
+
+
+def test_rates_refuse_a_wrong_binning(tmp_path):
+    assert m133.rates('W', tmp_path) is None   # V not read yet: no twin is written
+    (tmp_path / 'w_L.json').write_text(json.dumps({'rates': dict(rate=[0.5] * 50, bins=50, max_dist=80.0, in_grid=True)}))
+    with pytest.raises(AssertionError):
+        m133.rates('W', tmp_path)
+    (tmp_path / 'p_L.json').write_text(json.dumps({'rates': dict(rate=[1.2] + [0.5] * 49, bins=50, max_dist=75.0,
+                                                                  in_grid=True)}))
+    with pytest.raises(AssertionError):
+        m133.rates('P', tmp_path)
+
+
+def test_edges_are_the_hist_sampler_bins():
+    assert len(m133.EDGES) == 51 and m133.EDGES[0] == 0.0 and m133.EDGES[-1] == 75.0
+    assert all(abs(b - a - 1.5) < 1e-9 for a, b in zip(m133.EDGES, m133.EDGES[1:]))
+
+
+def _twin(tmp_path, part, row, base):
+    text = m133.render_m(part, row, base, tmp_path)
+    p = tmp_path / ('%s_%s.yaml' % (part, row))
+    p.write_text(text)
+    return p
+
+
+@pytest.mark.parametrize('twin', m133.m_written_twins(), ids=lambda t: '%s_%s' % t[:2])
+def test_m_twin_resolves_to_its_eval_config_plus_the_cut(monkeypatch, tmp_path, twin):
+    monkeypatch.chdir(TOOLS)
+    part, row, base = twin
+    rate = fake_rates(tmp_path, part) if part != 'K' else None
+    got = plain(resolved(_twin(tmp_path, part, row, base)))
+    want = plain(resolved(base))
+    tar = got['DATA_CONFIG_TAR']
+    swap = tar.pop('EVAL_FACTOR_SWAP')
+    assert 'EVAL_FACTOR_SWAP' not in want['DATA_CONFIG_TAR']
+    if part == 'K':
+        assert swap == {'RANGE_KEEP': m133.kitti_range_keep()}
+        assert swap['RANGE_KEEP'] == yaml.safe_load(open(TOOLS / m133.L_K_TRAIN))['DATA_CONFIG']['TRAIN_FACTOR_SWAP']['RANGE_KEEP']
+    else:
+        assert swap == {'RANGE_KEEP': {'EDGES': m133.EDGES, 'RATE': rate}}
+    if part == 'W':
+        assert tar.pop('LIDAR_INDICES') == [0]
+        assert want['DATA_CONFIG_TAR'].pop('LIDAR_INDICES', None) is None   # base: all five LiDARs
+    if part == 'P':
+        cut = tar.pop('RING_FOV_CUT')
+        assert 'RING_FOV_CUT' not in want['DATA_CONFIG_TAR']
+        l_train = plain(resolved(m133.L_P_TRAIN)).get('DATA_CONFIG')['RING_FOV_CUT']
+        assert cut == dict(l_train, APPLY_AT_EVAL=True)
+    assert got == want
+
+
+@pytest.mark.parametrize('twin', [t for t in m133.m_written_twins() if t[0] == 'K'], ids=lambda t: '%s_%s' % t[:2])
+def test_kitti_m_twins_are_generated_not_hand_edited(twin):
+    part, row, base = twin
+    assert (TOOLS / m133.m_twin_path(part, row)).read_text() == m133.render_m(part, row, base)
+
+
+@pytest.mark.parametrize('row', [r for r in m133.M_ROWS if r[5] == 'none'], ids=lambda r: m133.m_tag(*r[:4], r[5]))
+def test_m_eval_config_builds_the_trained_model(monkeypatch, tmp_path, row):
+    monkeypatch.chdir(TOOLS)
+    part, name = row[0], row[1]
+    base = [t[2] for t in m133.m_written_twins() if t[0] == part and (part == 'W' or t[1] == name)][0]
+    if part != 'K':
+        fake_rates(tmp_path, part)
+    ev, tr = resolved(_twin(tmp_path, part, name, base)), resolved(row[7])
+    assert plain(ev.MODEL) == plain(tr.MODEL)
+    assert list(ev.CLASS_NAMES) == list(tr.CLASS_NAMES)
+
+
+def test_rule_a_rows_point_at_the_adabn_output_dirs():
+    rows = [r for r in m133.M_ROWS if r[0] == 'P']
+    paths = [str(m133.m_result_pkl(*r[:7])) for r in rows]
+    assert len(set(paths)) == len(rows) == 16
+    for r, p in zip(rows, paths):
+        t = m133.m_tag(*r[:4], r[5])
+        assert p.endswith('/%s/eval/epoch_115/%s/result.pkl' % (t, t)), p
+
+
+# ---- F ------------------------------------------------------------------------------------------------------------------
+def test_f_row_table():
+    assert [(r[0], r[1]) for r in m133.F_ROW_TABLE] == [(row, s) for s in (666, 667) for row in ('O', 'P', 'L', 'C1')]
+    assert len({r[3] for r in m133.F_ROW_TABLE}) == len({r[4] for r in m133.F_ROW_TABLE}) == 8
+
+
+@pytest.mark.parametrize('row', m133.F_ROWS)
+def test_f_config_is_generated_not_hand_edited(row):
+    assert (TOOLS / m133.f_cfg_path(row)).read_text() == m133.render_f(row)
+
+
+@pytest.mark.parametrize('row', m133.F_ROWS)
+def test_f_config_is_the_training_config_plus_the_crop(monkeypatch, row):
+    monkeypatch.chdir(TOOLS)
+    got, want = plain(resolved(m133.f_cfg_path(row))), plain(resolved(m133.f_train_cfg(row)))
+    for block in ('DATA_CONFIG', 'DATA_CONFIG_TAR'):
+        assert want[block]['FOV_POINTS_ONLY'] is False and 'ALLOW_FOV_POINTS_ONLY' not in want[block]
+        assert got[block].pop('FOV_POINTS_ONLY') is True and got[block].pop('ALLOW_FOV_POINTS_ONLY') is True
+        want[block].pop('FOV_POINTS_ONLY')
+        assert got[block]['DATASET'] == 'KittiDataset'
+    assert got == want
+    # the KITTI-target rule: the camera-FOV box filter at evaluation stays on
+    assert got['DATA_CONFIG_TAR']['TEST']['BOX_FILTER']['FOV_FILTER'] is True
+
+
+@pytest.mark.parametrize('row', m133.F_ROWS)
+def test_f_swaps_are_item42_training_swaps(monkeypatch, row):
+    monkeypatch.chdir(TOOLS)
+    got = plain(resolved(m133.f_cfg_path(row)))
+    swap = got['DATA_CONFIG'].get('TRAIN_FACTOR_SWAP')
+    want = plain(resolved(m133.f_train_cfg(row)))['DATA_CONFIG'].get('TRAIN_FACTOR_SWAP')
+    assert swap == want
+    assert (swap is None) == (row == 'O')
+    tar = dict(got['DATA_CONFIG_TAR'])
+    assert not (keys_anywhere(tar) & set(PERTURBING))

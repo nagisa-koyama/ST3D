@@ -60,3 +60,28 @@ def test_points_above_or_below_the_voxel_grid_are_not_input():
                   [75.3, 0, 0.0, 1], [-75.1, 0, 0.0, 1]], np.float32)
     kept = ab.in_voxel_range(p, pcr)
     assert kept[:, 2].tolist() == [0.0, -2.0, 0.0] and kept[:, 0].tolist() == [50.0, 50.0, np.float32(-75.1)]
+
+
+def _arm(tmp_path, name, lat_mean, den_mean, tgt_mean):
+    def block(m):
+        return {'points': {'mean': list(m)}}
+    lat = {'cfg': 'lat.yaml', 'source': block(lat_mean)}
+    den = {'cfg': 'den.yaml', 'source': block(den_mean), 'target': block(tgt_mean)}
+    lp, dp = tmp_path / ('%s_lat.json' % name), tmp_path / ('%s_den.json' % name)
+    import json
+    lp.write_text(json.dumps(lat))
+    dp.write_text(json.dumps(den))
+    return str(lp), str(dp)
+
+
+def test_gate_exit_code_follows_the_reading(tmp_path):
+    """Item 133 F's afterok step: exit 0 only when the points read MATCHED (0-70 m, both bands)."""
+    tgt = [100.0] * 15
+    assert ab.gate(*_arm(tmp_path, 'same', [50.0] * 15, [50.0] * 15, tgt)) == 0
+    assert ab.gate(*_arm(tmp_path, 'total', [60.0] * 15, [50.0] * 15, tgt)) == 1        # 1.2 per frame
+    one_bin = [50.0] * 15
+    one_bin[3] = 70.0                                                                    # 1.4 in one counted bin
+    assert ab.gate(*_arm(tmp_path, 'bin', one_bin, [50.0] * 15, tgt)) == 1
+    beyond = [50.0] * 15
+    beyond[14] = 500.0                                                                   # 70-75 m does not decide
+    assert ab.gate(*_arm(tmp_path, 'beyond', beyond, [50.0] * 15, tgt)) == 0

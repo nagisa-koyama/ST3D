@@ -3,13 +3,14 @@
 # per occupied voxel in the training inputs of O, h^lat (P), h^eq (L) and h^den (C1) on KITTI, Waymo and PandaSet-64, and the
 # achieved match of h^eq to h^lat. CPU only, ANALYSIS, descriptive. 1,000 strided TRAIN frames, two views (as trained,
 # augmentation off). The calibrated h^eq / h^den rows also write their per-bin rates (item 133 M reads L's).
-# Run once: bash scripts/_item133_launch_V_20261218.sh
+# Run once: bash scripts/_item133_launch_V_20261218.sh [k] [w] [p]   (default all three targets)
 set -euo pipefail
 cd /home/koyama/code/ST3D/tools
 IMG=/home/koyama/code/singularity/st3d_cuda12_ubuntu2404.sif
 OUT=/home/koyama/data/item133/V
 mkdir -p $OUT
-SI="singularity exec --bind /home/koyama/data/:/storage $IMG"
+# /root/ST3D: PandaSet's infos bake in absolute /root/ST3D/... paths (job 40915 failed on them, nothing computed).
+SI="singularity exec --bind /home/koyama/data/:/storage --bind /home/koyama/code/ST3D:/root/ST3D $IMG"
 DA=cfgs/da-ieee-access
 S2=cfgs/da-ieee-access-analysis/factorswap-s2
 declare -A CFG=(
@@ -33,7 +34,7 @@ H="Item 133 V (T05 §5, design fixed 2026-12-18 13:10 JST; the paper session's B
 declare -A NAME=([k]=KITTI [w]=Waymo [p]=PandaSet-64)
 # One job per target (the Slurm cap of 20 submissions): its four rows in turn, then the report, as one && list (--wrap
 # runs under /bin/sh, which takes && and >). No EST_H: it makes submit.sh size the job for a GPU (job 40909, cancelled).
-for t in k w p; do
+for t in ${@:-k w p}; do
   CMDS=""
   for r in O P L C1; do CMDS="$CMDS $SI python3 analysis/item133_voxel_stats.py measure ${CFG[${t}_$r]} 1000 $OUT/${t}_$r.json &&"; done
   CMDS="$CMDS $SI python3 analysis/item133_voxel_stats.py report '${NAME[$t]}' $OUT/${t}_O.json $OUT/${t}_P.json $OUT/${t}_L.json $OUT/${t}_C1.json > $OUT/report_$t.md"

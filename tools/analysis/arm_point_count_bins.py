@@ -16,6 +16,8 @@ No label is read beyond what the training loader itself reads.
     python analysis/arm_point_count_bins.py measure <cfg> <frames> <out.json> [<DATA_CONFIGS entry>]
 (the entry, e.g. LYFT_64BEAM, picks one platform of a multi-source config: experiments_md T05 item 127)
     python analysis/arm_point_count_bins.py report <lattice.json> <density.json> [<label>]
+    python analysis/arm_point_count_bins.py gate <lattice.json> <density.json>   # exit 1 unless `points` reads MATCHED
+(the gate is the `afterok` step before item 133 F's GPU rows; experiments_md T05 item 133)
 """
 import json
 import sys
@@ -155,7 +157,19 @@ def report(lat_path, den_path, label=''):
               f'{[f"{5 * i}-{5 * i + 5}" for i in r["bins_outside"]]} -> {"MATCHED" if r["matched"] else "DIFFER"}\n')
 
 
+def gate(lat_path, den_path):
+    """0 if the pre-declared reading of the in-grid points reads MATCHED, else 1 (the report's verdict as an exit code)."""
+    lat, den = (json.load(open(p)) for p in (lat_path, den_path))
+    r = reading(lat['source']['points'], den['source']['points'], den['target']['points'])
+    print('gate %s / %s: lattice / density per frame (0-70 m) %.3f, bins outside %s: %s -> %s'
+          % (lat['cfg'], den['cfg'], r['frame_ratio'], BIN_BAND, [f'{5 * i}-{5 * i + 5}' for i in r['bins_outside']],
+             'MATCHED' if r['matched'] else 'DIFFER'))
+    return 0 if r['matched'] else 1
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == 'gate':
+        sys.exit(gate(sys.argv[2], sys.argv[3]))
     if sys.argv[1] == 'measure':
         measure(sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else None)
     elif sys.argv[1] == 'report':
