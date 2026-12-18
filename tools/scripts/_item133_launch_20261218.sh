@@ -26,6 +26,7 @@ fcfg() { python3 analysis/make_item133_configs.py --f_rows | awk -v r="$1" -v s=
 ftag() { python3 analysis/make_item133_configs.py --f_rows | awk -v r="$1" -v s="$2" '$1==r && $2==s {print $4, $5}'; }
 split_rs() { [[ $1 =~ ^(O|P|L|C1)(666|667|668)$ ]] || { echo "bad row $1" >&2; exit 2; }; R=${BASH_REMATCH[1]}; S=${BASH_REMATCH[2]}; }
 python3 analysis/make_item133_configs.py --check > /dev/null || { echo "item 133 configs differ from the generator" >&2; exit 2; }
+source scripts/gate_dep.sh
 
 case "${1:-}/${2:-}" in
 M/K|M/W|M/P)
@@ -78,13 +79,15 @@ F/rows)
   shift 2; GATE=${1:?gate job}; shift; AFTER=""
   if [[ ${1:-} == after=* ]]; then AFTER=":${1#after=}"; shift; fi
   room $#
+  GD=$(gate_dep "$GATE")   # empty once the controller has forgotten a gate that passed (seed 668, 2026-12-19)
+  deps=$GD; [ -z "$AFTER" ] || deps="${deps:+$deps,}afterany$AFTER"
+  dep=""; [ -z "$deps" ] || dep="--dependency=$deps"
   declare -A NOTE=([O]="O, the KITTI oracle" [P]="h^lat (P_K), training clouds thinned to nuScenes' scan pattern" \
                    [L]="h^eq (L_K), random thinning to P_K's in-grid count per 1.5-m bin" [C1]="h^den (C1 = R3), nuScenes' points per 1.5-m bin")
   for rs in "$@"; do
     split_rs "$rs"; cfg=$(fcfg $R $S); read -r tag run <<< "$(ftag $R $S)"
     [ -f "$cfg" ] || { echo "missing $cfg" >&2; exit 2; }
     extra=""; [ "$S" = 666 ] || extra="--seed $S"
-    dep="--dependency=afterok:$GATE"; [ -z "$AFTER" ] || dep="--dependency=afterok:$GATE,afterany${AFTER}"
     J=$(EST_H=10 WANDB_NOTES="$H: F row ${NOTE[$R]}, trained and scored inside KITTI's camera field of view (FOV_POINTS_ONLY in both blocks; thinning before the crop), seed $S, 1 GPU x 6, 152 epochs. lattice = L - P, density = O - C1 by seed; readings fixed in T05 item 133." \
       scripts/submit.sh $dep --kill-on-invalid-dep=yes --partition=a100,a6000_ada,a6000,rtx8000 --gres=gpu:1 --cpus-per-task=6 \
       --mem=96G --time=1-00:00:00 --job-name=i133F$R$S scripts/run_sourceonly_2gpu.sh $cfg $tag $run $extra < /dev/null | jid)
