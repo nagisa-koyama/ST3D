@@ -45,7 +45,7 @@ P_FOV_TRAIN = 'cfgs/da-ieee-access/centerpoint-global-fovcut-recount-pandaset2nu
 W_EVAL = 'cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml'
 EDGES = [round(1.5 * k, 1) for k in range(51)]          # 0, 1.5, ..., 75.0 (50 bins; beyond 75 m -> the last bin)
 STATS = ('none', 'target')
-F_SEEDS = (666, 667)
+F_SEEDS = (666, 667, 668)   # 668 added 2026-12-18 ~19:20 JST (this session's user, on the paper session's request; T05 item 133)
 F_ROWS = ('O', 'P', 'L', 'C1')
 
 

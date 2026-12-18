@@ -155,8 +155,8 @@ def test_rule_a_rows_point_at_the_adabn_output_dirs():
 
 # ---- F ------------------------------------------------------------------------------------------------------------------
 def test_f_row_table():
-    assert [(r[0], r[1]) for r in m133.F_ROW_TABLE] == [(row, s) for s in (666, 667) for row in ('O', 'P', 'L', 'C1')]
-    assert len({r[3] for r in m133.F_ROW_TABLE}) == len({r[4] for r in m133.F_ROW_TABLE}) == 8
+    assert [(r[0], r[1]) for r in m133.F_ROW_TABLE] == [(row, s) for s in (666, 667, 668) for row in ('O', 'P', 'L', 'C1')]
+    assert len({r[3] for r in m133.F_ROW_TABLE}) == len({r[4] for r in m133.F_ROW_TABLE}) == 12
 
 
 @pytest.mark.parametrize('row', m133.F_ROWS)

@@ -24,7 +24,7 @@ jid() { sed -n 's/^submitted job \([0-9]*\):.*/\1/p'; }
 room() { local Q; Q=$(squeue -u koyama -h | wc -l); [ $((Q + $1)) -le 20 ] || { echo "only $((20 - Q)) submissions left, need $1" >&2; exit 2; }; }
 fcfg() { python3 analysis/make_item133_configs.py --f_rows | awk -v r="$1" -v s="$2" '$1==r && $2==s {print $3}'; }
 ftag() { python3 analysis/make_item133_configs.py --f_rows | awk -v r="$1" -v s="$2" '$1==r && $2==s {print $4, $5}'; }
-split_rs() { [[ $1 =~ ^(O|P|L|C1)(666|667)$ ]] || { echo "bad row $1" >&2; exit 2; }; R=${BASH_REMATCH[1]}; S=${BASH_REMATCH[2]}; }
+split_rs() { [[ $1 =~ ^(O|P|L|C1)(666|667|668)$ ]] || { echo "bad row $1" >&2; exit 2; }; R=${BASH_REMATCH[1]}; S=${BASH_REMATCH[2]}; }
 python3 analysis/make_item133_configs.py --check > /dev/null || { echo "item 133 configs differ from the generator" >&2; exit 2; }
 
 case "${1:-}/${2:-}" in
