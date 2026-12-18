@@ -109,6 +109,17 @@ def lattice_count_mask(points, sub, frame_key):
     return keep
 
 
+def eval_range_keep(points, eval_swap, frame_key):
+    """EVAL_FACTOR_SWAP on the Waymo and PandaSet loaders (ANALYSIS, evaluation only; absent = unchanged; experiments_md
+    20261003_05 §5 item 133 M): RANGE_KEEP, and nothing else, on the EVALUATION cloud, to score a detector on val thinned the
+    way h^eq's training clouds were (its per-bin rates, binned as sample_points_hist_based bins: horizontal radius about the
+    loader origin, beyond the last edge the last rate). The draw is seeded by the frame key, so every row and rerun cuts a
+    frame the same way, and the AdaBN statistics loader (eval mode) sees the same cut."""
+    arms = [k for k in eval_swap.keys()]
+    assert arms == ['RANGE_KEEP'], 'EVAL_FACTOR_SWAP on Waymo / PandaSet takes RANGE_KEEP only, got %s' % arms
+    return apply_points(points, 'RANGE_KEEP', eval_swap, frame_key)
+
+
 def apply_points(points, arm, cfg, frame_key):
     """The kept points (rows in their order) of one arm; cfg is the TRAIN_FACTOR_SWAP block."""
     sub = cfg[arm]

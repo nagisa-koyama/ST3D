@@ -10,7 +10,10 @@
 #       x 2 seeds (afterok).
 #   B2  DTS Waymo start (30 epochs, per-row beam drop) -> PICK -> DTS W->N x 2 seeds (afterok), the picked epoch as student and
 #       frozen teacher.
-# Usage: _item132_launch.sh <A1|A2|B1|B2>... ; job ids go to /home/koyama/data/item132/jobs.txt. DRY=1 prints only.
+#   B2R B2 restarted with nuScenes intensity / 255 (this session's user, 2026-12-18 ~18:15 JST, 「255で割って再開」): the Waymo
+#       start 40601 kept, its 30 checkpoints rescored on nuScenes val with intensity / 255 (1 GPU, test.py --eval_all) -> PICK
+#       from that log -> DTS W->N x 2 seeds with intensity / 255 (afterok).
+# Usage: _item132_launch.sh <A1|A2|B1|B2|B2R>... ; job ids go to /home/koyama/data/item132/jobs.txt. DRY=1 prints only.
 set -u
 cd /home/koyama/code/ST3D/tools
 OUT=/home/koyama/data/item132
@@ -120,6 +123,27 @@ A1R)
   done
   rec "A1R st3d_n2k_resume$R"
   ;;
-*) echo "unknown row $ROW (A1, A1R, A2, B1, B2)" >&2; exit 2 ;;
+B2R)
+  # B2 stopped on 2026-12-18 17:23 JST (T05 item 132): as released, the Waymo start trains on tanh intensity (0-1) and met
+  # nuScenes intensity at 0-255; 40601 scored Car BEV 0.00 on nuScenes val from epoch 4, and 40.24 at epoch 30 with
+  # INTENSITY_SCALE 255 (diagnostic 40939). Training the start never reads nuScenes, so 40601 is kept: its checkpoints are
+  # rescored with the division, the pick reads that log, and the seeds run B2's values with the division (the one change).
+  [ "${DRY:-0}" = 1 ] || { [ -e $OUT/dts_w2n/start_int255/start_best.pth ] && { echo "B2R start already picked" >&2; exit 1; }; }
+  RUN=run-20261218_083941-zr1wq6vh
+  TW=cfgs/da-ieee-access-analysis/item132/centerpoint-car-official-dts-start-waymo2nuscenes-eval-intensity255.yaml
+  E=$(WANDB_NOTES="$H: B2R, the DTS Waymo start 40601 ($RUN), all 30 checkpoints rescored on nuScenes val with nuScenes intensity / 255 (INTENSITY_SCALE; in-run with raw 0-255 it scored 0.00 BEV from epoch 4); the pick reads this log" \
+    run scripts/submit.sh --partition=a6000_ada,a6000 --exclude='node[01-03]' --gres=gpu:1 --cpus-per-task=8 --mem=64G \
+    --time=04:00:00 --job-name=i132DWr255 --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
+    --wrap="bash analysis/eval_checkpoint.sh $TW /home/koyama/data/wandb/$RUN/files/ckpt/checkpoint_epoch_1.pth i132_dts_w_start_int255 i132_dts_w_start_int255 --eval_all --ckpt_dir /storage/wandb/$RUN/files/ckpt" | jid)
+  [ -n "$E" ] || { echo "B2R rescoring not submitted" >&2; exit 2; }
+  P=$(pick $E i132DWr255 30 $OUT/dts_w2n/start_int255 Dw2n255)
+  [ -n "$P" ] || { echo "B2R pick not submitted (rescoring $E in)" >&2; exit 2; }
+  R=$(seeds B2R $D/centerpoint-car-official-dts-waymo2nuscenes-int255.yaml $P 12 \
+    "B2R DTS W->N with the released values except nuScenes intensity / 255 (INTENSITY_SCALE, the one change; x y z intensity input, target only, pseudo-labels once at epoch 0 from the frozen start, cuts 0.5 / 0.2 on CenterHead's class score, RBRS-up-sampled student, EMA 0.999, OGA, 15 epochs, LR 0.0015) from the best epoch of the DTS Waymo start 40601 rescored with the division ($E, pick $P)" \
+    --pretrained_model /storage/item132/dts_w2n/start_int255/start_best.pth \
+    --pretrained_model_teacher /storage/item132/dts_w2n/start_int255/start_best.pth) || exit 2
+  rec "B2R dts_w_start_rescore $E pick $P dts_w2n_int255 $R"
+  ;;
+*) echo "unknown row $ROW (A1, A1R, A2, B1, B2, B2R)" >&2; exit 2 ;;
 esac
 done

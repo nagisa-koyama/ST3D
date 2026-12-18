@@ -414,6 +414,13 @@ class WaymoDataset(DatasetTemplate):
                 reflection_keep = waymo_factor_swap.reflection_keep(points, is_top, calib['extrinsic'], swap,
                                                                     info['frame_id'])
             points = waymo_factor_swap.apply_points(points, swap, info['frame_id'])
+        # EVAL_FACTOR_SWAP (ANALYSIS, evaluation only; absent = unchanged; experiments_md 20261003_05 §5 item 133 M):
+        # RANGE_KEEP on the EVALUATION cloud (lattice_swap.eval_range_keep), seeded by frame_id. Waymo's SHIFT_COOR is
+        # 0 / z only, so the horizontal radius is the one the training rows' sample_points_hist_based binned.
+        eval_swap = self.dataset_cfg.get('EVAL_FACTOR_SWAP', None)
+        if eval_swap is not None and not self.training:
+            from ..lattice_swap import eval_range_keep
+            points = eval_range_keep(points, eval_swap, info['frame_id'])
         if self.dataset_cfg.get('SHIFT_COOR', None):
             points[:, 0:3] += np.array(self.dataset_cfg.SHIFT_COOR, dtype=np.float32)
 

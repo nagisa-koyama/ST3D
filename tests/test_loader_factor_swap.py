@@ -335,6 +335,7 @@ def _lyft(dataset_cfg, training=True):
     ds.map_ontology_dataset_to_model = L2K
     ds._merge_all_iters_to_one_epoch = False
     ds.ring_pattern_cfg = None
+    ds.ring_fov_cut_cfg = None   # set by __init__ since item 121 (8eb190c); the stub lacked it, so this test failed from 12-13
     ds.infos = [{'lidar_path': 'lidar/host-a004_lidar1_1234.bin', 'token': 't',
                  'gt_boxes': boxes.astype(np.float64), 'gt_names': names}]
     ds.get_lidar_with_sweeps = lambda index, max_sweeps=1: points.copy()

@@ -1,0 +1,9 @@
+# experiments_md 20261003_05 §5 item 132 B2R (this session's user, 2026-12-18 ~18:15 JST: 「255で割って再開」): B2, DTS W->N with the
+# released values, except that nuScenes intensity is divided by 255 (INTENSITY_SCALE, the loader's existing key, applied in
+# __getitem__ after both the plain and the DTS up-sampled reads, so the pseudo-label pass, the student and the teacher all see
+# it). Why: as released, the Waymo start trains on tanh intensity (0-1) and meets nuScenes intensity at 0-255; the start 40601
+# scored Car BEV 0.00 on nuScenes val from epoch 4, and 40.24 at epoch 30 with the division (diagnostic 40939). This is the
+# one value changed from the release; disclosed. ANALYSIS (best-epoch start on nuScenes val labels), never a method row.
+_BASE_CONFIG_: cfgs/da-ieee-access/item132/centerpoint-car-official-dts-waymo2nuscenes.yaml
+DATA_CONFIG_TAR:
+    INTENSITY_SCALE: 255.0

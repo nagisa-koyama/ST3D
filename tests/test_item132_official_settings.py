@@ -317,6 +317,22 @@ def test_b2_dts_w2n_matches_the_release():
     assert passes == [0]
 
 
+B2R = D + 'centerpoint-car-official-dts-waymo2nuscenes-int255.yaml'
+B2_START_EVAL255 = 'cfgs/da-ieee-access-analysis/item132/centerpoint-car-official-dts-start-waymo2nuscenes-eval-intensity255.yaml'
+
+
+@pytest.mark.parametrize('twin, base', [(B2R, B2), (B2_START_EVAL255, B2_START)])
+def test_b2r_changes_only_nuscenes_intensity_scale(twin, base):
+    """B2R (this session's user, 2026-12-18: 「255で割って再開」) and the start's rescoring twin: the released values with ONE
+    change, nuScenes intensity / 255 on the target block (the start trains on Waymo tanh intensity, 0-1)."""
+    a, b = _flatten(_plain(_load(twin))), _flatten(_plain(_load(base)))
+    diff = {k for k in set(a) | set(b) if a.get(k, '<absent>') != b.get(k, '<absent>') and not k.endswith('_BASE_CONFIG_')}
+    assert diff == {'DATA_CONFIG_TAR.INTENSITY_SCALE'}, diff
+    assert a['DATA_CONFIG_TAR.INTENSITY_SCALE'] == 255.0
+    assert a['DATA_CONFIG_TAR.DATASET'].startswith('NuScenes') and 'DATA_CONFIG.INTENSITY_SCALE' not in a
+    assert 'intensity' in a['DATA_CONFIG_TAR.POINT_FEATURE_ENCODING.used_feature_list']
+
+
 # --- mask_boxes_outside_length (first used by B's start) -------------------------------------------------------------
 def test_mask_boxes_outside_length_drops_only_boxes_outside_the_range():
     from pcdet.datasets.processor.data_processor import DataProcessor
