@@ -66,3 +66,11 @@ def test_voxels_per_sample_counts_empty_samples():
     import numpy as np
     coords = np.array([[0, 1, 1, 1], [0, 2, 2, 2], [2, 0, 0, 0]])
     assert vmp.voxels_per_sample({'voxel_coords': coords}, 3) == [2, 0, 1]
+
+
+def test_probe_driver_binds_root_st3d_for_pandaset():
+    """41340: PandaSet's infos hold absolute /root/ST3D/... paths; without the bind every PandaSet depth failed."""
+    for drv in (TOOLS / 'scripts').glob('_voxel_probe_*.sh'):
+        text = drv.read_text()
+        if 'pandaset' in text.lower():
+            assert '--bind /home/koyama/code/ST3D:/root/ST3D' in text, drv.name

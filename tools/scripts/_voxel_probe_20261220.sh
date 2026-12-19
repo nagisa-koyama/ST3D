@@ -6,6 +6,9 @@
 # 14), the trained depths as checks against W&B's recorded peaks (29354 7.6 GB; 29327 9.5 GB), and Boston 100 as a stress
 # point. One process per depth (profile_throughput.py's lesson); a failed depth does not stop the rest. ANALYSIS, source
 # labels only. Do not edit while a job runs it.
+# PandaSet's infos bake in absolute /root/ST3D/... paths, so the checkout is also bound there (as run_sourceonly_2gpu.sh and
+# eval_checkpoint.sh do); 41340 lacked the bind and its three PandaSet depths failed (PermissionError). ONLY="<names>" runs
+# a subset.
 set -u
 cd /home/koyama/code/ST3D/tools
 SIF=/home/koyama/code/singularity/st3d_cuda12_ubuntu2404.sif
@@ -16,8 +19,9 @@ PANDA=cfgs/da-ieee-access-b1/centerpoint-accum-pandaset-spin2flash-115ep.yaml
 echo "=== voxel probe, code at $(git -C /home/koyama/code/ST3D rev-parse --short HEAD), node $(hostname), $(date '+%F %T') ==="
 F=0
 probe() {  # name cfg block depth
+  if [ -n "${ONLY:-}" ] && ! [[ " $ONLY " == *" $1 "* ]]; then return; fi
   echo "=== $1: $3 at N = $4 ($(date '+%F %T')) ==="
-  singularity exec --nv --bind /home/koyama/data/:/storage $SIF \
+  singularity exec --nv --bind /home/koyama/data/:/storage --bind /home/koyama/code/ST3D:/root/ST3D $SIF \
     python analysis/voxel_memory_probe.py --cfg_file "$2" --block "$3" --max_sweeps "$4" \
       --batch_size 3 --workers 4 --warmup 3 --measure 20 --out $OUT/$1.json 2>&1 | /usr/bin/grep -v "alloc_conf"
   local s=${PIPESTATUS[0]}; echo "exit $s"; [ $s -eq 0 ] || F=$((F+1))
