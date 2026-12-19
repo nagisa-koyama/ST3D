@@ -199,3 +199,31 @@ def test_lyft64_split_check(tmp_path):
 def test_default_orders_leave_out_lyft64():
     assert 'Y' not in R.orders({})
     assert set(R.orders({})) == {'K', 'W', 'P', 'L'}
+
+
+# Item 133 FE (g) (T05 §5 item 133 FE): KITTI's cropped F rows, tags as F's AdaBN jobs wrote them, jobs = the training jobs.
+def test_item133f_rows_declared():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('m133_for_119', ROOT / 'tools' / 'analysis' / 'make_item133_configs.py')
+    rows = R.ROWS_I133F
+    assert len(rows) == 12 and {t for t, *_ in rows} == {'K'}
+    assert {(d, s) for _, d, s, _, _ in rows} == {(d, s) for d in ('O', 'P', 'L', 'C1') for s in (666, 667, 668)}
+    assert all(tag == f'i133F_{d}_s{s}_adabn' for _, d, s, _, tag in rows)
+    # the same training jobs as the config generator's table (one source of truth checked against the other)
+    src = (ROOT / 'tools' / 'analysis' / 'make_item133_configs.py').read_text()
+    for _, d, s, j, _ in rows:
+        assert f"('{d}', {s}): {j}" in src
+    assert R.ROW_SETS['item133F']['tagged'] is True and R.ROW_SETS['item133F']['out'].startswith('/home/koyama/data/item133')
+    assert spec is not None
+
+
+def test_item133f_pass_and_outputs(tmp_path):
+    args = make_tagged(tmp_path, R.ROWS_I133F, split={j: 3712 for _, _, _, j, _ in R.ROWS_I133F})
+    args[1] = 'item133F'
+    for p in (tmp_path / 'out').rglob('log_adabn_*.txt'):   # KITTI rows log KittiDataset
+        p.write_text(p.read_text().replace('LyftDataset', 'KittiDataset'))
+    assert R.main(args) == 0
+    s = json.load(open(tmp_path / 'res' / 'item119_summary.json'))
+    assert set(s) == {f'KITTI|{d}|{x}' for d in ('O', 'P', 'L', 'C1') for x in (666, 667, 668)}
+    text = (tmp_path / 'res' / 'item119_read.txt').read_text()
+    assert text.startswith('item 133 FE (g)') and 'KITTI: P against L' in text and 'NOT READ' not in text

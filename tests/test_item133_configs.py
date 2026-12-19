@@ -248,3 +248,50 @@ def test_fr_ln_rows_train_on_the_f_rows_data_with_layer_norm(monkeypatch, row):
     assert got['DATA_CONFIG'] == f['DATA_CONFIG'] and got['DATA_CONFIG_TAR'] == f['DATA_CONFIG_TAR']
     assert got['MODEL'].pop('NORM_SWAP') == {'TYPE': 'layer'} and 'NORM_SWAP' not in f['MODEL']
     assert got['MODEL'] == f['MODEL']
+
+
+# ---- FE: the evaluation-only items on F's cropped checkpoints (T05 item 133 FE, design fixed 2026-12-19 14:55 JST) ----------
+def test_fe_rows():
+    for part in ('M', 'B'):
+        rows = m133.fe_rows(part)
+        body = rows[1:] if part == 'M' else rows
+        assert len(body) == 24 and len({r[0] for r in rows}) == len(rows)
+        assert {(r[1], r[2], r[4]) for r in body} == {(m133.fe_twin_path(part, row), m133.F_JOBS[(row, s)], st)
+                                                     for row in m133.F_ROWS for s in m133.F_SEEDS for st in ('none', 'target')}
+        assert all(r[3] == 152 for r in rows)
+    first = m133.fe_rows('M')[0]   # procedure check 2: F's O seed 666 `none` on F's own config
+    assert first[1:] == (m133.f_cfg_path('O'), 40943, 152, 'none')
+    assert not any(r[1] == m133.f_cfg_path('O') for r in m133.fe_rows('B'))
+
+
+def test_fe_jobs_are_f_table_jobs():
+    # T05 item 133 F's results table (W&B runs b6sji31y ...): seed-major, O / P / L / C1
+    want = dict(zip([(row, s) for s in (666, 667, 668) for row in ('O', 'P', 'L', 'C1')],
+                    [40943, 40944, 40945, 40946, 40947, 40948, 40949, 40950, 41023, 41024, 41025, 41026]))
+    assert m133.F_JOBS == want
+
+
+@pytest.mark.parametrize('part', ['M', 'B'])
+@pytest.mark.parametrize('row', m133.F_ROWS)
+def test_fe_twin_is_generated_not_hand_edited(part, row):
+    assert (TOOLS / m133.fe_twin_path(part, row)).read_text() == m133.render_fe(part, row)
+
+
+@pytest.mark.parametrize('part', ['M', 'B'])
+@pytest.mark.parametrize('row', m133.F_ROWS)
+def test_fe_twin_is_the_f_config_plus_one_eval_cut(monkeypatch, part, row):
+    monkeypatch.chdir(TOOLS)
+    got, want = plain(resolved(m133.fe_twin_path(part, row))), plain(resolved(m133.f_cfg_path(row)))
+    assert 'EVAL_FACTOR_SWAP' not in want['DATA_CONFIG_TAR']
+    cut = got['DATA_CONFIG_TAR'].pop('EVAL_FACTOR_SWAP')
+    assert got == want   # the crop stays in both blocks, the training swap and the model unchanged
+    if part == 'M':      # M's KITTI cut, exactly as M's full-cloud twin and L_K's training swap
+        m_tw = plain(resolved(m133.m_twin_path('K', row)))['DATA_CONFIG_TAR']['EVAL_FACTOR_SWAP']
+        l_k = plain(resolved(m133.L_K_TRAIN))['DATA_CONFIG']['TRAIN_FACTOR_SWAP']
+        assert cut == m_tw == {'RANGE_KEEP': l_k['RANGE_KEEP']}
+    else:                # item 47's KITTI cut, exactly as its full-cloud twin and P_K's training swap
+        import make_item47_configs as m47
+        i47 = plain(resolved(m47.twin_path('K', row)))['DATA_CONFIG_TAR']['EVAL_FACTOR_SWAP']
+        p_k = plain(resolved(m47.P_K_TRAIN))['DATA_CONFIG']['TRAIN_FACTOR_SWAP']
+        assert cut == i47 == p_k and list(cut) == ['RING_THIN']
+    assert got['DATA_CONFIG_TAR']['FOV_POINTS_ONLY'] is True and got['DATA_CONFIG_TAR']['TEST']['BOX_FILTER']['FOV_FILTER']

@@ -1,0 +1,9 @@
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 FE (design fixed 2026-12-19 14:55 JST, before any number): F's
+# cropped KITTI L row scored on S', val thinned to nuScenes' lattice by P_K's RING_THIN pattern (item 47's KITTI cut, copied exactly), then cropped, with and without full AdaBN on the same clouds of the TRAIN split (adabn_eval.py
+# --stats target reads this DATA_CONFIG_TAR's train split in the eval-mode view). Base: the row's F config, unchanged; the
+# KITTI loader applies EVAL_FACTOR_SWAP to the full scan before the crop, the order F trained in.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item133/centerpoint-item133-f-kitti-fovcrop-l.yaml
+DATA_CONFIG_TAR:
+    EVAL_FACTOR_SWAP:
+        RING_THIN: {MODE: pattern, SPACING_DEG: 1.33, AZ_RES_DEG: 0.332}

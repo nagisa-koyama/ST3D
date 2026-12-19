@@ -11,6 +11,9 @@ processor (what the network sees) is compared with the unthinned target oracle's
 Exit 1 if any check fails. CPU only, run as a Slurm CPU job (never on the master):
 
     python3 analysis/item47_thin_check.py --part K --frames 20 --out /home/koyama/data/item47/thin_check_K.json
+
+--fe (part K only): the same checks on item 133 FE's (e) twins (F's cropped configs + this item's KITTI cut; T05 item 133 FE,
+design fixed 2026-12-19 14:55 JST), against F's cropped O config.
 """
 import argparse
 import json
@@ -55,19 +58,28 @@ def main():
     p.add_argument('--part', choices=['K', 'P', 'W'], required=True)
     p.add_argument('--frames', type=int, default=20)
     p.add_argument('--out', required=True)
+    p.add_argument('--fe', action='store_true',
+                   help="item 133 FE's (e) twins: F's cropped configs + this item's KITTI cut, against F's cropped O (part K only)")
     args = p.parse_args()
     import _init_path  # noqa: F401
     import make_item47_configs as m47
     from pcdet.utils import common_utils
     os.chdir(TOOLS)
     logger = common_utils.create_logger(rank=0)
-    cfgs = sorted({r[6] for r in m47.ROWS if r[0] == args.part})
-    res = {'part': args.part, 'frames': args.frames, 'configs': {}, 'failures': []}
-    s_ds, s_idx, v_ds = loaders(ORACLE[args.part], logger)
+    if args.fe:
+        import make_item133_configs as m133
+        assert args.part == 'K', '--fe is KITTI only'
+        cfgs = sorted({m133.fe_twin_path('B', row) for row in m133.F_ROWS})
+        oracle = m133.f_cfg_path('O')
+    else:
+        cfgs = sorted({r[6] for r in m47.ROWS if r[0] == args.part})
+        oracle = ORACLE[args.part]
+    res = {'part': args.part, 'fe': args.fe, 'frames': args.frames, 'configs': {}, 'failures': []}
+    s_ds, s_idx, v_ds = loaders(oracle, logger)
     s_pick, v_pick = pick(s_idx, args.frames), pick(list(range(len(v_ds))), args.frames)
     ref = {'stats': counts(s_ds, s_pick), 'val': counts(v_ds, v_pick)}
-    res['reference'] = dict(cfg=ORACLE[args.part], stats_frames=s_pick, val_frames=v_pick, **ref)
-    print('reference %s: stats mean %.0f, val mean %.0f points' % (ORACLE[args.part], sum(ref['stats']) / len(ref['stats']),
+    res['reference'] = dict(cfg=oracle, stats_frames=s_pick, val_frames=v_pick, **ref)
+    print('reference %s: stats mean %.0f, val mean %.0f points' % (oracle, sum(ref['stats']) / len(ref['stats']),
                                                                   sum(ref['val']) / len(ref['val'])), flush=True)
     for c in cfgs:
         s_ds, s_idx2, v_ds = loaders(c, logger)

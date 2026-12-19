@@ -24,6 +24,7 @@ the crop, so every row trains on its existing thinned clouds cut to the camera's
     python analysis/make_item133_configs.py --rows K|W|P     # "tag eval_cfg job epoch stats" per M row of a part
     python analysis/make_item133_configs.py --f_rows         # "name seed cfg tag run_name" per F training row
     python analysis/make_item133_configs.py --fr_rows        # the same per FR training row (R1's retraining, T05 item 133 FR)
+    python analysis/make_item133_configs.py --fe_rows M|B    # "tag eval_cfg job epoch stats" per FE evaluation (T05 item 133 FE)
     python analysis/make_item133_configs.py --rule_a_json    # M's PandaSet-64 rows for analysis/pandaset_eval_protocols.py
 
 Tests: tests/test_item133_configs.py.
@@ -244,9 +245,68 @@ def render_fr(row):
             + 'DATA_CONFIG_TAR:\n' + crop)
 
 
+# ---- FE: the evaluation-only items on F's cropped checkpoints (T05 item 133 FE, design fixed 2026-12-19 14:55 JST, before any
+# number). (d) M's KITTI cut and (e) item 47's KITTI cut, each added to F's config: the KITTI loader applies EVAL_FACTOR_SWAP to
+# the full scan before the crop, the order F trained in. ------------------------------------------------------------------
+# F's training jobs, (row, seed) -> job (T05 item 133 F's results table)
+F_JOBS = {('O', 666): 40943, ('P', 666): 40944, ('L', 666): 40945, ('C1', 666): 40946,
+          ('O', 667): 40947, ('P', 667): 40948, ('L', 667): 40949, ('C1', 667): 40950,
+          ('O', 668): 41023, ('P', 668): 41024, ('L', 668): 41025, ('C1', 668): 41026}
+FE_PARTS = {'M': 'on-heq-cut', 'B': 'on-nuscenes-lattice'}
+FE_CHECK = ('O', 666, 'none')   # procedure check 2: F's O seed 666 on F's own config, against its logged 84.30; goes first
+
+
+def fe_twin_path(part, row):
+    return '%s/centerpoint-item133-fe-kitti-fovcrop-%s-%s.yaml' % (OUT_DIR, row.lower(), FE_PARTS[part])
+
+
+def fe_tag(part, row, seed, job, stats):
+    return 'i133FE%s_%s_%s_s%d_%d' % (part, row, stats, seed, job)
+
+
+def fe_rows(part):
+    """(tag, eval config, training job, epoch, stats) per FE evaluation of a part; part M starts with procedure check 2."""
+    out = []
+    if part == 'M':
+        row, seed, stats = FE_CHECK
+        job = F_JOBS[(row, seed)]
+        out.append(('i133FEchk_%s_%s_s%d_%d' % (row, stats, seed, job), f_cfg_path(row), job, 152, stats))
+    for seed in F_SEEDS:
+        for row in F_ROWS:
+            for stats in STATS:
+                job = F_JOBS[(row, seed)]
+                out.append((fe_tag(part, row, seed, job, stats), fe_twin_path(part, row), job, 152, stats))
+    return out
+
+
+HEADER_FE = """\
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 FE (design fixed 2026-12-19 14:55 JST, before any number): F's
+# cropped KITTI {row} row scored on {what}, with and without full AdaBN on the same clouds of the TRAIN split (adabn_eval.py
+# --stats target reads this DATA_CONFIG_TAR's train split in the eval-mode view). Base: the row's F config, unchanged; the
+# KITTI loader applies EVAL_FACTOR_SWAP to the full scan before the crop, the order F trained in.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+"""
+
+
+def render_fe(part, row):
+    if part == 'M':
+        rk = kitti_range_keep()
+        body = ('DATA_CONFIG_TAR:\n    EVAL_FACTOR_SWAP:\n        RANGE_KEEP:\n            EDGES: %s\n            RATE: %s\n'
+                % (flow(rk['EDGES']), flow(rk['RATE'])))
+        what = "S'', val thinned by L_K's TRAIN_FACTOR_SWAP RANGE_KEEP (M's KITTI cut, copied exactly), then cropped"
+    else:
+        import make_item47_configs as m47
+        arm = m47.kitti_cut()['RING_THIN']
+        body = ('DATA_CONFIG_TAR:\n    EVAL_FACTOR_SWAP:\n        RING_THIN: {MODE: %s, SPACING_DEG: %s, AZ_RES_DEG: %s}\n'
+                % (arm['MODE'], flow(arm['SPACING_DEG']), flow(arm['AZ_RES_DEG'])))
+        what = "S', val thinned to nuScenes' lattice by P_K's RING_THIN pattern (item 47's KITTI cut, copied exactly), then cropped"
+    return HEADER_FE.format(row=row, what=what) + '_BASE_CONFIG_: %s\n' % f_cfg_path(row) + body
+
+
 def all_files(rates_dir=RATES_DIR):
     out = [(f_cfg_path(row), render_f(row)) for row in F_ROWS]
     out += [(fr_cfg_path(row), render_fr(row)) for row in FR_ROWS]
+    out += [(fe_twin_path(part, row), render_fe(part, row)) for part in FE_PARTS for row in F_ROWS]
     for part, row, base in m_written_twins():
         text = render_m(part, row, base, rates_dir)
         if text is not None:
@@ -260,6 +320,7 @@ def main():
     p.add_argument('--rows', choices=['K', 'W', 'P'])
     p.add_argument('--f_rows', action='store_true')
     p.add_argument('--fr_rows', action='store_true')
+    p.add_argument('--fe_rows', choices=sorted(FE_PARTS))
     p.add_argument('--rule_a_json', action='store_true')
     args = p.parse_args()
     if args.rows:
@@ -273,6 +334,10 @@ def main():
         return
     if args.fr_rows:
         for row in FR_ROW_TABLE:
+            print(*[str(x) for x in row])
+        return
+    if args.fe_rows:
+        for row in fe_rows(args.fe_rows):
             print(*[str(x) for x in row])
         return
     if args.rule_a_json:   # [label, result.pkl, device 0 = spin, cone False] as analysis/pandaset_eval_protocols.py reads

@@ -7,11 +7,14 @@
 #              42a', 66.89 / 66.12).
 #   F <cfg>:<job>:<tag> ...: an F row's final checkpoint (epoch 152) after full AdaBN on 1,000 strided frames of the cropped
 #              KITTI TRAIN split (`target`).
+#   FE <M|B>:  item 133 FE (design fixed 2026-12-19 14:55 JST): F's 12 cropped checkpoints scored on M's KITTI cut (M) or item
+#              47's (B), each added to F's config, stats `none` and `target`. Rows from make_item133_configs.py --fe_rows; part M
+#              starts with procedure check 2 (F's O seed 666 `none` on F's own config, against its logged 84.30).
 # Each row resolves its checkpoint from the training job's log (analysis/ckpt_of_job.sh), logs its exit status, and the next
 # row runs regardless; exit 1 if any row failed. Do not edit while a job runs it. ANALYSIS: target labels score only.
 set -u
 cd /home/koyama/code/ST3D/tools
-[ $# -ge 2 ] || { echo "usage: _item133_evals_20261218.sh M <K|W|P> | F <cfg>:<job>:<tag> ..." >&2; exit 2; }
+[ $# -ge 2 ] || { echo "usage: _item133_evals_20261218.sh M <K|W|P> | F <cfg>:<job>:<tag> ... | FE <M|B>" >&2; exit 2; }
 H="Item 133 (T05 §5 item 133, design fixed 2026-12-18 13:10 JST), labelled ANALYSIS, eval-only"
 declare -A TGT=([K]="S'' = KITTI val thinned by L_K's own RANGE_KEEP (moderate, camera-FOV filter)" \
                 [W]="S'' = Waymo val (every 5th frame), TOP LiDAR, thinned by L_W's per-bin rates (RANGE_KEEP)" \
@@ -41,6 +44,15 @@ elif [ "$mode" = F ]; then
     IFS=: read -r cfg job tag <<< "$spec"
     row "$tag" "$cfg" "$job" 152 target "F, KITTI val moderate cropped to the camera field of view; lattice = L - P, density = O - C1 by seed"
   done
+elif [ "$mode" = FE ]; then
+  part=$1
+  rows=$(python3 analysis/make_item133_configs.py --fe_rows "$part") || { echo "item133: no FE rows for part $part"; exit 2; }
+  declare -A FEW=([M]="S'' = KITTI val thinned by L_K's own RANGE_KEEP, then cropped to the camera FOV (moderate, FOV filter); mirror = L - P" \
+                  [B]="S' = KITTI val thinned to nuScenes' lattice by P_K's RING_THIN, then cropped to the camera FOV (moderate, FOV filter); reverse = P - L")
+  while read -r tag cfg job epoch stats; do
+    [ -n "$tag" ] || continue
+    row "$tag" "$cfg" "$job" "$epoch" "$stats" "FE on ${FEW[$part]}, paired by seed, readings fixed in T05 item 133 FE"
+  done <<< "$rows"
 else
   echo "unknown mode $mode" >&2; exit 2
 fi

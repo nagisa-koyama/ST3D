@@ -14,6 +14,9 @@ oracle's config on the SAME frames (item47_thin_check.loaders):
 Exit 1 if any check fails. CPU only, run as a Slurm CPU job (never on the master):
 
     python3 analysis/item133_thin_check.py --part K --frames 20 --out /home/koyama/data/item133/M/thin_check_K.json
+
+--fe (part K only): the same checks on item 133 FE's (d) twins (F's cropped configs + M's KITTI cut; T05 item 133 FE, design
+fixed 2026-12-19 14:55 JST), against F's cropped O config and F's L gate (FE_GATE, job 40942).
 """
 import argparse
 import json
@@ -30,6 +33,7 @@ sys.path.insert(0, str(TOOLS / 'analysis'))
 GATE = {'K': '/home/koyama/data/arm_point_counts/k-latcount.json',
         'W': '/home/koyama/data/arm_point_counts/w2n-latcount.json',
         'P': '/home/koyama/data/arm_point_counts/p2n-latcount.json'}
+FE_GATE = '/home/koyama/data/item133/F/k-fov-latcount.json'   # F's L (cropped), arm_point_count_bins, job 40942
 GATE_BAND = 0.10
 THIN_MAX = 0.5
 
@@ -65,6 +69,7 @@ def main():
     p.add_argument('--part', choices=['K', 'W', 'P'], required=True)
     p.add_argument('--frames', type=int, default=20)
     p.add_argument('--out', required=True)
+    p.add_argument('--fe', action='store_true', help="item 133 FE's (d) twins on F's cropped configs (part K only)")
     args = p.parse_args()
     import _init_path  # noqa: F401
     import item47_thin_check as t47
@@ -72,16 +77,21 @@ def main():
     from pcdet.utils import common_utils
     os.chdir(TOOLS)
     logger = common_utils.create_logger(rank=0)
-    cfgs = sorted({r[6] for r in m133.M_ROWS if r[0] == args.part})
+    if args.fe:
+        assert args.part == 'K', '--fe is KITTI only'
+        cfgs = sorted({m133.fe_twin_path('M', row) for row in m133.F_ROWS})
+        oracle, gate_file = m133.f_cfg_path('O'), FE_GATE
+    else:
+        cfgs = sorted({r[6] for r in m133.M_ROWS if r[0] == args.part})
+        oracle, gate_file = t47.ORACLE[args.part], GATE[args.part]
     for c in cfgs:
         assert (TOOLS / c).exists(), 'twin not written yet: %s' % c
-    res = {'part': args.part, 'frames': args.frames, 'configs': {}, 'failures': []}
-    oracle = t47.ORACLE[args.part]
+    res = {'part': args.part, 'fe': args.fe, 'frames': args.frames, 'configs': {}, 'failures': []}
     s_ds, s_idx, v_ds = t47.loaders(oracle, logger)
     s_pick, v_pick = t47.pick(s_idx, args.frames), t47.pick(list(range(len(v_ds))), args.frames)
     ref = {'stats': t47.counts(s_ds, s_pick), 'val': t47.counts(v_ds, v_pick)}
     res['reference'] = dict(cfg=oracle, stats_frames=s_pick, val_frames=v_pick, **ref)
-    gate = gate_points(GATE[args.part])
+    gate = gate_points(gate_file)
     for c in cfgs:
         s_ds, s_idx2, v_ds = t47.loaders(c, logger)
         if s_idx2 != s_idx:

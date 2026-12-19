@@ -59,8 +59,18 @@ ROWS_L64 = [
     ('Y', 'C1', 666, 31977, 'i100_Y_C1_s666_31977'), ('Y', 'C1', 667, 32350, 'i100_Y_C1_s667_32350'),
 ]
 SPLIT_FRAMES = {'Y': 3402}
+
+# Item 133 FE (g) (T05 §5 item 133 FE, design fixed 2026-12-19 14:55 JST): KITTI's O / P / L / C1 trained and scored inside the
+# camera's field of view (item 133 F), full AdaBN on 1,000 strided cropped TRAIN frames (jobs 40951 / 40952 / 41027). The job
+# is the TRAINING job (the checkpoint check); the tag is the AdaBN run's.
+F_TRAIN_JOBS = {('O', 666): 40943, ('P', 666): 40944, ('L', 666): 40945, ('C1', 666): 40946,
+                ('O', 667): 40947, ('P', 667): 40948, ('L', 667): 40949, ('C1', 667): 40950,
+                ('O', 668): 41023, ('P', 668): 41024, ('L', 668): 41025, ('C1', 668): 41026}
+ROWS_I133F = [('K', det, seed, F_TRAIN_JOBS[(det, seed)], f'i133F_{det}_s{seed}_adabn')
+              for seed in (666, 667, 668) for det in ('O', 'P', 'L', 'C1')]
 ROW_SETS = {'item119': dict(rows='ROWS', primary=('K', 666), out='/home/koyama/data/item119', tagged=False),
-            'lyft64': dict(rows='ROWS_L64', primary=('Y', 666), out='/home/koyama/data/item119/lyft64', tagged=True)}
+            'lyft64': dict(rows='ROWS_L64', primary=('Y', 666), out='/home/koyama/data/item119/lyft64', tagged=True),
+            'item133F': dict(rows='ROWS_I133F', primary=('K', 666), out='/home/koyama/data/item133/FE/bnstats', tagged=True)}
 
 
 def tag_of(t, det, seed, job, prefix):
@@ -214,7 +224,8 @@ def main(argv=None):
                 w.writerow([i + 1, n, layers[(t0, dets[0], s0)][n]['channels']] +
                            [f'{layers[(t0, d, s0)][n][m]:.6f}' for d in dets for m in ('mean_shift', 'log_sd_ratio')])
 
-    rep.append(('item 119b (Lyft-64)' if a.rows == 'lyft64' else 'item 119') + ': stored BN statistics against target re-estimates (AdaBN, 1,000 TRAIN clouds unless noted), '
+    rep.append({'lyft64': 'item 119b (Lyft-64)', 'item133F': 'item 133 FE (g), KITTI cropped to the camera FOV'}.get(a.rows, 'item 119')
+               + ': stored BN statistics against target re-estimates (AdaBN, 1,000 TRAIN clouds unless noted), '
                'CenterPoint, 34 layers')
     rep.append('M = mean over layers of mean_c |mu_t - mu_s| / sigma_s; V = mean over layers of mean_c |log sigma_t / sigma_s|')
     for key, bad in problems.items():
