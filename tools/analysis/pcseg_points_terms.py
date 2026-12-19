@@ -145,6 +145,13 @@ def sparse_dense(per_bin):
 
 # --- data -------------------------------------------------------------------------------------------------------------
 
+def det_result(row, files):
+    """The detection row's stored predictions, found and checked as 20261212_03's reading found them (its own config,
+    115 epochs, one evaluation at epoch 115: <files>/eval/epoch_115/result.pkl)."""
+    import pcseg_xtask_read as X
+    return X.check_row(row, files)[0]
+
+
 def is_class(names, cls, mapping):
     return np.array([mapping.get(n, n) == cls for n in names], dtype=bool)
 
@@ -270,7 +277,7 @@ def part_det(a):
         rows = [r for r in DEVICE if DEVICE[r] == dev]
         preds = {}
         for r in rows:
-            p = pickle.load(open(os.path.join(det['rows'][r]['files'], 'eval', 'epoch_115', 'val', 'result.pkl'), 'rb'))
+            p = pickle.load(open(det_result(r, det['rows'][r]['files']), 'rb'))
             if len(p) != len(s['gts']) or any(x['frame_id'] != g['frame_idx'] for x, g in zip(p, s['gts'])):
                 raise ValueError('%s: predictions not in the GT order' % r)
             preds[r] = p

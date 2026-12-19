@@ -1,9 +1,11 @@
 """The per-bin pieces of tools/analysis/pcseg_points_terms.py (experiments_md episodes/20261219_03): the bins, which
 predictions a bin keeps, the per-object recall, and the declared readings. CPU only."""
+import json
 import os
 import sys
 
 import numpy as np
+import pytest
 
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools')
 sys.path.insert(0, TOOLS)
@@ -75,3 +77,16 @@ def test_sparse_minus_dense_uses_the_first_and_last_read_bins():
     assert T.sparse_dense([([1.0], True), ([4.0], True)])[0] == 'concentrated in dense objects'
     assert T.sparse_dense([([1.0], True), ([2.0], True)])[0] == 'no change with the points is shown'
     assert T.sparse_dense([([1.0], True), ([9.0], False)])[0].startswith('not read')
+
+
+def test_a_detection_row_is_read_where_its_run_stored_the_evaluation(tmp_path):
+    """41273 looked for eval/epoch_115/val/result.pkl; the rows store eval/epoch_115/result.pkl."""
+    import pcseg_xtask_read as X
+    files = tmp_path / 'files'
+    (files / 'eval' / 'epoch_115').mkdir(parents=True)
+    (files / 'eval' / 'epoch_115' / 'result.pkl').write_bytes(b'')
+    (files / ('%s.yaml' % X.ROWS['a3'][0])).write_text('')
+    (files / 'train_summary.json').write_text(json.dumps({'epochs': [{}] * 115}))
+    assert T.det_result('a3', str(files)) == str(files / 'eval' / 'epoch_115' / 'result.pkl')
+    with pytest.raises(RuntimeError):
+        T.det_result('a4', str(files))                    # another row's config: refused
