@@ -23,6 +23,7 @@ the crop, so every row trains on its existing thinned clouds cut to the camera's
     python analysis/make_item133_configs.py [--check]        # from ST3D/tools; --check: exit 1 if a file on disk differs
     python analysis/make_item133_configs.py --rows K|W|P     # "tag eval_cfg job epoch stats" per M row of a part
     python analysis/make_item133_configs.py --f_rows         # "name seed cfg tag run_name" per F training row
+    python analysis/make_item133_configs.py --fr_rows        # the same per FR training row (R1's retraining, T05 item 133 FR)
     python analysis/make_item133_configs.py --rule_a_json    # M's PandaSet-64 rows for analysis/pandaset_eval_protocols.py
 
 Tests: tests/test_item133_configs.py.
@@ -194,8 +195,58 @@ def render_f(row):
             + 'DATA_CONFIG_TAR:\n' + crop)
 
 
+# ---- FR: R1's retraining on cropped KITTI clouds (T05 item 133 FR, design fixed 2026-12-19 14:20 JST, before any run;
+# this session's user: 24 runs, every row at two seeds, the in-box row R8 added) -----------------------------------------
+_S2 = 'cfgs/da-ieee-access-analysis/factorswap-s2/centerpoint-factorswap-s2-'
+_I72 = 'cfgs/da-ieee-access-analysis/item72/centerpoint-item72-kitti-'
+_I83 = 'cfgs/da-ieee-access-analysis/item83/centerpoint-item83-kitti-'
+# row -> full-cloud training config, in the submission order the paper session asked for (box scale first)
+FR_BASE = {
+    'R6': _S2 + 'r6-labelsize.yaml',
+    'OI': _I72 + 'oracle-xyzi.yaml',
+    'I': _I72 + 'imap.yaml',
+    'R5': _S2 + 'r5-pitch.yaml',
+    'R7': _S2 + 'r7-labelrange.yaml',
+    'R11': _S2 + 'r11-reflection.yaml',
+    'R9': _S2 + 'r9-bg050.yaml',
+    'R8': _S2 + 'r8-fg050.yaml',
+    'OLN': _I83 + 'o-ln.yaml',
+    'PLN': _I83 + 'p-ln.yaml',
+    'LLN': _I83 + 'l-ln.yaml',
+    'C1LN': _I83 + 'c1-ln.yaml',
+}
+FR_ROWS = tuple(FR_BASE)
+FR_SEEDS = (666, 667)
+FR_REGION = ('R8', 'R9')                                   # box-region thinning, acts on the cropped cloud
+FR_LN_DATA = {'OLN': 'O', 'PLN': 'P', 'LLN': 'L', 'C1LN': 'C1'}   # LN row -> the F row whose data it trains on
+
+
+def fr_cfg_path(row):
+    return '%s/centerpoint-item133-fr-kitti-fovcrop-%s.yaml' % (OUT_DIR, row.lower())
+
+
+# row, seed, config, W&B extra tag, run name; in FR_BASE's order, both seeds of a row together: R6 666, R6 667, OI 666, ...
+FR_ROW_TABLE = [(row, seed, fr_cfg_path(row), 'i133FR_%s_s%d' % (row, seed), 'item133-fr-kitti-fovcrop-%s-s%d' % (row.lower(), seed))
+                for row in FR_ROWS for seed in FR_SEEDS]
+
+HEADER_FR = """\
+# experiments_md 20261003_05 §5 item 133 FR (design fixed 2026-12-19 14:20 JST, before any run): R1's retraining of KITTI's
+# {row} row inside the camera's field of view. The base is the row's full-cloud training config, unchanged; only the crop is
+# added, to the training and the evaluation blocks, as F. kitti_dataset.py applies point swaps to the full scan before the crop,
+# box and label swaps after it, and the box-region thinning (REGION_THIN) to the cropped cloud.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (KITTI TRAIN labels).
+"""
+
+
+def render_fr(row):
+    crop = '    FOV_POINTS_ONLY: True\n    ALLOW_FOV_POINTS_ONLY: True\n'
+    return (HEADER_FR.format(row=row) + '_BASE_CONFIG_: %s\n' % FR_BASE[row] + 'DATA_CONFIG:\n' + crop
+            + 'DATA_CONFIG_TAR:\n' + crop)
+
+
 def all_files(rates_dir=RATES_DIR):
     out = [(f_cfg_path(row), render_f(row)) for row in F_ROWS]
+    out += [(fr_cfg_path(row), render_fr(row)) for row in FR_ROWS]
     for part, row, base in m_written_twins():
         text = render_m(part, row, base, rates_dir)
         if text is not None:
@@ -208,6 +259,7 @@ def main():
     p.add_argument('--check', action='store_true')
     p.add_argument('--rows', choices=['K', 'W', 'P'])
     p.add_argument('--f_rows', action='store_true')
+    p.add_argument('--fr_rows', action='store_true')
     p.add_argument('--rule_a_json', action='store_true')
     args = p.parse_args()
     if args.rows:
@@ -217,6 +269,10 @@ def main():
         return
     if args.f_rows:
         for row in F_ROW_TABLE:
+            print(*[str(x) for x in row])
+        return
+    if args.fr_rows:
+        for row in FR_ROW_TABLE:
             print(*[str(x) for x in row])
         return
     if args.rule_a_json:   # [label, result.pkl, device 0 = spin, cone False] as analysis/pandaset_eval_protocols.py reads

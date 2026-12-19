@@ -188,3 +188,63 @@ def test_f_swaps_are_item42_training_swaps(monkeypatch, row):
     assert (swap is None) == (row == 'O')
     tar = dict(got['DATA_CONFIG_TAR'])
     assert not (keys_anywhere(tar) & set(PERTURBING))
+
+
+# ---- FR: R1's retraining on cropped KITTI clouds (T05 item 133 FR, design fixed 2026-12-19 14:20 JST) -------------------
+def test_fr_row_table():
+    rows = [(r[0], r[1]) for r in m133.FR_ROW_TABLE]
+    assert len(rows) == 24 and rows[:2] == [('R6', 666), ('R6', 667)]   # box scale first (the paper session's order)
+    assert {r for r, _ in rows} == {'R6', 'OI', 'I', 'R5', 'R7', 'R11', 'R9', 'R8', 'OLN', 'PLN', 'LLN', 'C1LN'}
+    assert all(s in (666, 667) for _, s in rows) and len(set(rows)) == 24
+    assert len({r[3] for r in m133.FR_ROW_TABLE}) == len({r[4] for r in m133.FR_ROW_TABLE}) == 24
+    assert not ({r[3] for r in m133.FR_ROW_TABLE} & {r[3] for r in m133.F_ROW_TABLE})
+
+
+@pytest.mark.parametrize('row', m133.FR_ROWS)
+def test_fr_config_is_generated_not_hand_edited(row):
+    assert (TOOLS / m133.fr_cfg_path(row)).read_text() == m133.render_fr(row)
+
+
+@pytest.mark.parametrize('row', m133.FR_ROWS)
+def test_fr_config_is_the_full_cloud_config_plus_the_crop(monkeypatch, row):
+    monkeypatch.chdir(TOOLS)
+    got, want = plain(resolved(m133.fr_cfg_path(row))), plain(resolved(m133.FR_BASE[row]))
+    for block in ('DATA_CONFIG', 'DATA_CONFIG_TAR'):
+        assert want[block]['FOV_POINTS_ONLY'] is False and 'ALLOW_FOV_POINTS_ONLY' not in want[block]
+        assert got[block].pop('FOV_POINTS_ONLY') is True and got[block].pop('ALLOW_FOV_POINTS_ONLY') is True
+        want[block].pop('FOV_POINTS_ONLY')
+        assert got[block]['DATASET'] == 'KittiDataset'
+    assert got == want
+    assert got['DATA_CONFIG_TAR']['TEST']['BOX_FILTER']['FOV_FILTER'] is True
+    # the evaluation side carries no training swap (val stays unperturbed, only cropped)
+    assert not (keys_anywhere(dict(got['DATA_CONFIG_TAR'])) & set(PERTURBING))
+
+
+@pytest.mark.parametrize('row', ['R5', 'R6', 'R7', 'R11', 'I', 'R8', 'R9'])
+def test_fr_swap_rows_carry_one_training_swap(monkeypatch, row):
+    monkeypatch.chdir(TOOLS)
+    swap = plain(resolved(m133.fr_cfg_path(row)))['DATA_CONFIG']['TRAIN_FACTOR_SWAP']
+    want = {'R5': 'PITCH_DEG', 'R6': 'GT_DIM_SCALE', 'R7': 'GT_IGNORE_BY_RANGE', 'R11': 'REFLECTION_DROP',
+            'I': 'INTENSITY_MAP', 'R8': 'REGION_THIN', 'R9': 'REGION_THIN'}[row]
+    assert want in swap
+    if row in m133.FR_REGION:
+        assert swap['REGION_THIN'] == {'SIDE': {'R8': 'foreground', 'R9': 'background'}[row], 'KEEP': 0.5}
+
+
+@pytest.mark.parametrize('row', ['OI', 'I'])
+def test_fr_intensity_rows_take_intensity_in_both_blocks(monkeypatch, row):
+    monkeypatch.chdir(TOOLS)
+    got = plain(resolved(m133.fr_cfg_path(row)))
+    for block in ('DATA_CONFIG', 'DATA_CONFIG_TAR'):
+        assert got[block]['POINT_FEATURE_ENCODING']['used_feature_list'] == ['x', 'y', 'z', 'intensity']
+    assert ('TRAIN_FACTOR_SWAP' in got['DATA_CONFIG']) == (row == 'I')
+
+
+@pytest.mark.parametrize('row', sorted(m133.FR_LN_DATA))
+def test_fr_ln_rows_train_on_the_f_rows_data_with_layer_norm(monkeypatch, row):
+    monkeypatch.chdir(TOOLS)
+    got = plain(resolved(m133.fr_cfg_path(row)))
+    f = plain(resolved(m133.f_cfg_path(m133.FR_LN_DATA[row])))
+    assert got['DATA_CONFIG'] == f['DATA_CONFIG'] and got['DATA_CONFIG_TAR'] == f['DATA_CONFIG_TAR']
+    assert got['MODEL'].pop('NORM_SWAP') == {'TYPE': 'layer'} and 'NORM_SWAP' not in f['MODEL']
+    assert got['MODEL'] == f['MODEL']

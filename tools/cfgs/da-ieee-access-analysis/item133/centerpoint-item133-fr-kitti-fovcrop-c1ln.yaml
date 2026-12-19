@@ -1,0 +1,12 @@
+# experiments_md 20261003_05 §5 item 133 FR (design fixed 2026-12-19 14:20 JST, before any run): R1's retraining of KITTI's
+# C1LN row inside the camera's field of view. The base is the row's full-cloud training config, unchanged; only the crop is
+# added, to the training and the evaluation blocks, as F. kitti_dataset.py applies point swaps to the full scan before the crop,
+# box and label swaps after it, and the box-region thinning (REGION_THIN) to the cropped cloud.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (KITTI TRAIN labels).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item83/centerpoint-item83-kitti-c1-ln.yaml
+DATA_CONFIG:
+    FOV_POINTS_ONLY: True
+    ALLOW_FOV_POINTS_ONLY: True
+DATA_CONFIG_TAR:
+    FOV_POINTS_ONLY: True
+    ALLOW_FOV_POINTS_ONLY: True
