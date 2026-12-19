@@ -126,13 +126,15 @@ def test_lyft_sweeps_remove_ego_and_transform(tmp_path):
 
 
 def test_pairs_cover_the_request():
-    new = {k for k, v in m.PAIRS.items() if v[0] == 'new'}
-    assert new == {'L_40->L_64', 'W->K', 'W->L_64'}
-    assert all(v[3] for k, v in m.PAIRS.items() if v[0] == 'new')
-    assert not any(v[3] for k, v in m.PAIRS.items() if v[0] != 'new')
+    new = {k for k, v in m.PAIRS.items() if v[0] == 'apply'}
+    assert new == {'L_40->N at 1.75', 'L_64->N at 2.10', 'L_40->L_64', 'W->K', 'W->L_64'}
+    assert all(v[3] for k, v in m.PAIRS.items() if v[0] == 'apply')
+    assert not any(v[3] for k, v in m.PAIRS.items() if v[0] != 'apply')
+    assert {v[0] for v in m.PAIRS.values()} == {'validate denser', 'apply'}
 
 
-@pytest.mark.parametrize('name,shift', [('L_40->L_64', 1.92), ('W->K', 1.75), ('W->L_64', 1.74)])
+@pytest.mark.parametrize('name,shift', [('L_40->N at 1.75', 1.75), ('L_64->N at 2.10', 2.10), ('L_40->L_64', 1.92),
+                                        ('W->K', 1.75), ('W->L_64', 1.74)])
 def test_new_pairs_use_rule_g_target_heights(name, shift, monkeypatch):
     monkeypatch.chdir(m.TOOLS)
     tb = m.block(m.PAIRS[name][2])

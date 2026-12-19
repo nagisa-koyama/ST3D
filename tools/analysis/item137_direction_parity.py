@@ -14,7 +14,8 @@ MAX_NUMBER_OF_VOXELS train), as `curve` computes them.
 Validation: the six existing pairs must come out as the paper classes them. W->N, P_s->N and L->N (both Lyft platforms)
 are computed here on their method rows' blocks; N->K, N->W and P_s->P_f are read from the stored 2026-10-17 V1 rows at
 N = 1. Procedure check: the KITTI and Waymo target loaders here reproduce the stored 2026-10-17 V1 target histograms on
-the stored frames and geometry.
+the stored frames and geometry. The five pairs Fig. 3 added (L_40->N, L_64->N, L_40->L_64, W->K, W->L_64) are computed in the
+same run but marked NOT READ unless all six validate (the user, 2026-12-20 02:14 JST, relayed by the paper session).
 
 Accumulation for a sparser new source, ego motion only (compensation moves only labelled objects): Lyft by its stored
 sweeps (LyftDataset.get_lidar_with_sweeps: keyframe as stored, sweeps with remove_ego_points(1.0) and their
@@ -56,12 +57,15 @@ PAIRS = {
                                        ('wandb', 'itfkc9od', 'TAR'), False),
     'L->N, Lyft-64 platform (39988)': ('validate denser', ('wandb', 'itfkc9od', 'LYFT_64BEAM'),
                                        ('wandb', 'itfkc9od', 'TAR'), False),
-    'L_64->N at 2.10 (item 137 B, beside)': ('beside', ('cfg', I135 % 'ol64-on-nuscenes-ruleg', None),
-                                              ('cfg', I135 % 'ol64-on-nuscenes-ruleg', 'TAR'), False),
-    'L_40->L_64': ('new', ('cfg', I135 % 'ol40-on-lyft64-ruleg', 'LYFT_40BEAM'),
+    # the five pairs Fig. 3 added: read only if the six existing pairs validate (the user, 2026-12-20 02:14 JST, relayed)
+    'L_40->N at 1.75': ('apply', ('cfg', I135 % 'ol40-on-nuscenes-p', 'LYFT_40BEAM'),
+                        ('cfg', I135 % 'ol40-on-nuscenes-p', 'TAR'), True),
+    'L_64->N at 2.10': ('apply', ('cfg', I135 % 'ol64-on-nuscenes-ruleg', None),
+                        ('cfg', I135 % 'ol64-on-nuscenes-ruleg', 'TAR'), True),
+    'L_40->L_64': ('apply', ('cfg', I135 % 'ol40-on-lyft64-ruleg', 'LYFT_40BEAM'),
                    ('cfg', I135 % 'ol40-on-lyft64-ruleg', 'TAR'), True),
-    'W->K': ('new', ('cfg', I136 % 'w-on-kitti-ruleg', None), ('cfg', I136 % 'w-on-kitti-ruleg', 'TAR'), True),
-    'W->L_64': ('new', ('cfg', I136 % 'w-on-lyft64-ruleg', None), ('cfg', I136 % 'w-on-lyft64-ruleg', 'TAR'), True),
+    'W->K': ('apply', ('cfg', I136 % 'w-on-kitti-ruleg', None), ('cfg', I136 % 'w-on-kitti-ruleg', 'TAR'), True),
+    'W->L_64': ('apply', ('cfg', I136 % 'w-on-lyft64-ruleg', None), ('cfg', I136 % 'w-on-lyft64-ruleg', 'TAR'), True),
 }
 STORED_SPARSER = {          # existing sparser pairs: stored 2026-10-17 V1 rows (summary.json keys)
     'N->K, n008': 'nuscenes2kitti/n008/V1', 'N->K, n015': 'nuscenes2kitti/n015/V1',
@@ -380,6 +384,11 @@ def main():
     classes.update({k: v['cls'] for k, v in res['stored_sparser'].items()})
     res['validation'] = validation(classes)
     print('validation:', json.dumps(res['validation']), flush=True)
+    if not res['validation']['passed']:
+        for k, v in res['pairs'].items():
+            if v['role'] == 'apply':
+                v['cls'] = 'NOT READ (validation failed): ' + v['cls']
+        print('VALIDATION FAILED: the five added pairs are not read; ratios go to the user', flush=True)
     with open(out / ('item137_direction%s.json' % sfx), 'w') as f:
         json.dump(res, f, indent=1, default=float)
     print('wrote %s in %.0f s' % (out / ('item137_direction%s.json' % sfx), time.time() - t0), flush=True)
