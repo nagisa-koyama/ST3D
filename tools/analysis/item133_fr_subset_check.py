@@ -5,8 +5,9 @@ np.random seed per frame for both loaders:
   - point, box and label rows (R5, R6, R7, R11, OI, I): every point of the cropped row (all columns) is a row of its full-cloud
     config's points on the same frame, and every box (class column included, so R7's ignore labels too) is a box of the full
     config's. A box may only be missing when the crop empties it (counted).
-  - R8 / R9 (REGION_THIN on the cropped cloud): every point is a point of F's cropped O on the same frame and the boxes equal
-    cropped O's. Over the frames the thinned side keeps 0.5 +- 0.1 of cropped O's points; on the other side R9 keeps every point
+  - R8 / R9 (REGION_THIN on the cropped cloud): every point is a point of F's cropped O on the same frame. R9 keeps cropped O's
+    boxes; R8's boxes are cropped O's less those its in-box thinning emptied (prepare_data's zero-point filter), each checked
+    to hold no point. Over the frames the thinned side keeps 0.5 +- 0.1 of cropped O's points; on the other side R9 keeps every point
     inside an enlarged Car / Pedestrian / Cyclist box exactly, and R8 keeps >= 0.95 of the points outside them (the loader also
     thins inside Van / Truck / Misc boxes, which the model's boxes do not list).
   - LN rows: points and boxes equal the F row of the same letter on every frame, and MODEL.NORM_SWAP is {TYPE: layer}.
@@ -26,7 +27,7 @@ import _init_path  # noqa: E402,F401
 from easydict import EasyDict  # noqa: E402
 from pcdet.config import cfg_from_yaml_file  # noqa: E402
 from pcdet.datasets import build_dataloader  # noqa: E402
-from pcdet.datasets.point_calibration import _augmentation_off  # noqa: E402
+from item133_aug import augmentation_off  # noqa: E402
 from pcdet.utils import common_utils  # noqa: E402
 import make_item133_configs as m133  # noqa: E402
 
@@ -43,7 +44,7 @@ def ds(path):
         cfg = cfg_of(path)
         d, _, _ = build_dataloader(dataset_cfg=cfg.DATA_CONFIG, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False,
                                    workers=0, logger=logger, training=True, model_ontology=cfg.get('ONTOLOGY'))
-        _augmentation_off(d)
+        augmentation_off(d)
         _DS[path] = d
     return _DS[path]
 
@@ -84,14 +85,23 @@ def main():
         elif r in m133.FR_REGION:
             side = cfg_of(fr).DATA_CONFIG.TRAIN_FACTOR_SWAP.REGION_THIN.SIDE
             margin = float(cfg_of(fr).DATA_CONFIG.TRAIN_FACTOR_SWAP.BOX_MARGIN)
-            fg_o = fg_x = bg_o = bg_x = 0
+            fg_o = fg_x = bg_o = bg_x = emptied = 0
             for i in idx:
                 x, y = item(fr, i), item(o_path, i)
                 px, py = rows(x['points']), rows(y['points'])
                 if not px <= py:
                     bad.append('%s frame %d: %d points not in cropped O' % (r, i, len(px - py)))
-                if rows(x['gt_boxes']) != rows(y['gt_boxes']):
-                    bad.append('%s frame %d: boxes differ from cropped O' % (r, i))
+                bx, by = rows(x['gt_boxes']), rows(y['gt_boxes'])
+                if not bx <= by:
+                    bad.append('%s frame %d: %d boxes not in cropped O' % (r, i, len(bx - by)))
+                gone = by - bx
+                if gone and side == 'background':
+                    bad.append('%s frame %d: %d boxes of cropped O lost' % (r, i, len(gone)))
+                for g in gone:   # R8: only a box the in-box thinning emptied may go (prepare_data's zero-point filter)
+                    left = in_any_box(np.asarray(x['points'])[:, :3], np.asarray([g[:7]], dtype=np.float32)).sum()
+                    if left:
+                        bad.append('%s frame %d: a box with %d points left is missing' % (r, i, left))
+                emptied += len(gone)
                 boxes = enlarge_boxes(np.asarray(y['gt_boxes'])[:, :7], margin)
                 ins_y = in_any_box(np.asarray(y['points'])[:, :3], boxes)
                 ins_x = in_any_box(np.asarray(x['points'])[:, :3], boxes)
@@ -105,7 +115,8 @@ def main():
                 bad.append('%s: the thinned side (%s) keeps %.3f' % (r, side, thinned))
             if side == 'foreground' and other < 0.95:
                 bad.append('%s: the background keeps %.3f' % (r, other))
-            rec.update(side=side, in_box_kept=fg_k, outside_kept=bg_k, in_box_points_o=fg_o, outside_points_o=bg_o)
+            rec.update(side=side, in_box_kept=fg_k, outside_kept=bg_k, in_box_points_o=fg_o, outside_points_o=bg_o,
+                       boxes_emptied=emptied)
         else:
             full = m133.FR_BASE[r]
             # the swap must act: against the unswapped cropped row (F's O; OI for I) the points or boxes differ on frames

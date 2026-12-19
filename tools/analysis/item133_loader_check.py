@@ -36,8 +36,8 @@ def build(block, cfg, training, logger):
     ds = DATASETS[block.DATASET](dataset_cfg=block, class_names=cfg.CLASS_NAMES, root_path=None, training=training,
                                  logger=logger, model_ontology=ontology)
     if training:
-        from pcdet.datasets.point_calibration import _augmentation_off
-        _augmentation_off(ds)
+        from item133_aug import augmentation_off   # a bare _augmentation_off(ds) did nothing (item133_aug.py)
+        augmentation_off(ds)
     return ds
 
 
