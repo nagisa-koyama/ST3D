@@ -1,4 +1,4 @@
-"""experiments_md 20261003_05 §5 item 135 (the paper session, 2026-12-19 ~22:45 JST; design fixed in T05 before any score):
+"""experiments_md 20261003_05 §5 item 135 (the paper session, 2026-12-19 ~22:40 JST; design fixed in T05 2026-12-19 22:42 JST, before any score):
 the two Lyft oracles scored on other targets, as trained and under AdaBN, for Fig. 3 (a sparse source other than nuScenes).
 ANALYSIS: eval only, nothing trained; target labels only score.
 
