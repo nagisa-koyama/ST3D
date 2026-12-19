@@ -369,8 +369,8 @@ def main():
                 c['lyft_frames_with_sweeps'], c['lyft_frames'] = lyft_sweep_counts(sb, max(GRID))
             res['pairs'][name] = c
             r1 = c['rows'][0]
-            print('%-40s %-8s N=1 ok %2d/13 min %.2f  N* %s  N_cap %s  (%.0f s)  %s' % (
-                name, c['cls'], r1['bins_ok'], r1['min_ratio'], c['N_star'], c['N_cap'], time.time() - t1,
+            print('%-40s %-8s N=1 ok %2d/13 min %.2f  N* %s  N*_20 %s  N_cap %s  (%.0f s)  %s' % (
+                name, c['cls'], r1['bins_ok'], r1['min_ratio'], c['N_star'], c['N_star20'], c['N_cap'], time.time() - t1,
                 ' '.join('%.2f' % x for x in r1['ratio'])), flush=True)
     stored = json.load(open(STORED / 'summary.json'))
     res['stored_sparser'] = {}
