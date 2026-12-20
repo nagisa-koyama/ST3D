@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# experiments_md 20261003_05 §5 item 140 (design fixed in T05 2026-12-21 00:05 JST, before any score): the Lyft-40 and Lyft-64
+# experiments_md 20261003_05 §5 item 140 (design fixed in T05 2026-12-21 00:04 JST, before any score): the Lyft-40 and Lyft-64
 # lattice runs (P 30312 / 30363, P_L64 39935 / 39939) and equal-density runs (L_L40 32273 / 32274, L_L64 39937 / 39941) scored
 # on nuScenes val under full AdaBN (stats `target`, 1,000 TRAIN frames), epoch 30, inside one 1-GPU allocation, for Fig. 5's
 # per-layer view (bn_gap.json). L_40 rows go through their own training configs (1.75), L_64 rows through item 137's twins

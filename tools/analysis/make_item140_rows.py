@@ -1,4 +1,4 @@
-"""experiments_md 20261003_05 §5 item 140 (the paper session, 2026-12-20 ~23:59 JST; design fixed in T05 2026-12-21 00:05 JST,
+"""experiments_md 20261003_05 §5 item 140 (the paper session, 2026-12-20 ~23:59 JST; design fixed in T05 2026-12-21 00:04 JST,
 before any score): the Lyft-40 and Lyft-64 lattice runs h^lat and equal-density runs h^eq on nuScenes val under full AdaBN,
 for Fig. 5's per-layer view (bn_gap.json). ANALYSIS: eval only, nothing trained; target labels only score.
 
