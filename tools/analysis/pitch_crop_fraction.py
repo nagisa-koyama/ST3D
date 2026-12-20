@@ -25,6 +25,8 @@ Frames: --frames evenly spread val indices, round(linspace(0, N - 1, frames)), o
     python analysis/pitch_crop_fraction.py --out /home/koyama/data/analysis_42d/pitch_crop_fraction.json \
         [--frames 300] [--oracles waymo,nuscenes,kitti] [--check-frames 2]
 
+`--oracles kitti_cropped` scores F's cropped KITTI O config with item 133 FRP's twins (T05 §5 item 133 FRP).
+
 `--check-frames k` also builds each twin's own loader and checks, on the first k selected frames, that the twin's
 processed points equal this script's pitched cloud after mask_points_by_range (same code path, end to end).
 """
@@ -64,15 +66,34 @@ def dataset_of(cfg):
     return ds
 
 
+# Cropped KITTI (experiments_md T05 §5 item 133 FRP; not in the default --oracles): F's cropped O config, scored inside the camera
+# FOV, and its four pitch twins, whose EVAL_OSENS2 blocks are OSENS-2's KITTI blocks copied exactly (make_item133_configs.py).
+CROPPED = ('kitti_cropped',)
+
+
+def _m133():
+    sys.path.insert(0, 'analysis')
+    import make_item133_configs as m133
+    return m133
+
+
 def base_config_path(oracle):
+    if oracle in CROPPED:
+        return Path(_m133().f_cfg_path('O'))
     return Path('cfgs/da-ieee-access') / f'{ORACLES[oracle][0]}.yaml'
+
+
+def twin_cfg_path(oracle, tag):
+    if oracle in CROPPED:
+        return Path(_m133().frpitch_twin_path(tag[len('pitch'):]))
+    return twin_path(oracle, tag)
 
 
 def twin_osens2_cfgs(oracle):
     """[(tag, deg, EVAL_OSENS2 block)] read from the OSENS-2 pitch twins; each must be a pitch arm of the stated angle."""
     out = []
     for tag, deg in PITCH_TAGS:
-        block = cfg_of(twin_path(oracle, tag)).DATA_CONFIG_TAR.EVAL_OSENS2
+        block = cfg_of(twin_cfg_path(oracle, tag)).DATA_CONFIG_TAR.EVAL_OSENS2
         assert float(block['PITCH_DEG']) == deg, (oracle, tag, block)
         assert O._check(block) == 'PITCH_DEG', (oracle, tag, block)
         out.append((tag, deg, block))
@@ -142,7 +163,7 @@ def check_twin_end_to_end(oracle, twins, base_ds, idxs):
     """The twin's own loader (hook + data processor) gives this script's pitched cloud after mask_points_by_range."""
     res = []
     for tag, _, block in twins:
-        tds = dataset_of(cfg_of(twin_path(oracle, tag)))
+        tds = dataset_of(cfg_of(twin_cfg_path(oracle, tag)))
         for i in idxs:
             raw = loader_input(base_ds, int(i))
             mine = pitched(raw, block)
@@ -162,7 +183,7 @@ def run_oracle(oracle, n_frames, check_frames):
     twins = twin_osens2_cfgs(oracle)
     strip = lambda block: {k: v for k, v in block.items() if k not in ('EVAL_OSENS2', '_BASE_CONFIG_')}  # noqa: E731
     for tag, _, _ in twins:   # a twin differs from its oracle in EVAL_OSENS2 only (_BASE_CONFIG_ is bookkeeping)
-        tt = strip(cfg_of(twin_path(oracle, tag)).DATA_CONFIG_TAR)
+        tt = strip(cfg_of(twin_cfg_path(oracle, tag)).DATA_CONFIG_TAR)
         assert json.dumps(tt, sort_keys=True, default=str) == json.dumps(strip(tb), sort_keys=True, default=str), (oracle, tag)
     ds = dataset_of(base_cfg)
     pcr, vs, grid = ds.point_cloud_range, ds.voxel_size, ds.grid_size
