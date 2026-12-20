@@ -10,11 +10,15 @@
 #   FE <M|B>:  item 133 FE (design fixed 2026-12-19 14:55 JST): F's 12 cropped checkpoints scored on M's KITTI cut (M) or item
 #              47's (B), each added to F's config, stats `none` and `target`. Rows from make_item133_configs.py --fe_rows; part M
 #              starts with procedure check 2 (F's O seed 666 `none` on F's own config, against its logged 84.30).
+#   FRV <A|D> [only|skip <job>,<job>,...]: FR's checkpoints (T05 item 133 FR). A: full AdaBN on 1,000 strided frames of the
+#              cropped KITTI TRAIN split for every BatchNorm row; D: Appendix A's drop check (procedure check, then cropped O and
+#              R9 / R8 on validation clouds cut the way the row trained). Rows from make_item133_configs.py --frv_rows; `only` /
+#              `skip` keep or drop the rows of the listed training jobs.
 # Each row resolves its checkpoint from the training job's log (analysis/ckpt_of_job.sh), logs its exit status, and the next
 # row runs regardless; exit 1 if any row failed. Do not edit while a job runs it. ANALYSIS: target labels score only.
 set -u
 cd /home/koyama/code/ST3D/tools
-[ $# -ge 2 ] || { echo "usage: _item133_evals_20261218.sh M <K|W|P> | F <cfg>:<job>:<tag> ... | FE <M|B>" >&2; exit 2; }
+[ $# -ge 2 ] || { echo "usage: _item133_evals_20261218.sh M <K|W|P> | F <cfg>:<job>:<tag> ... | FE <M|B> | FRV <A|D> [only|skip <jobs>]" >&2; exit 2; }
 H="Item 133 (T05 §5 item 133, design fixed 2026-12-18 13:10 JST), labelled ANALYSIS, eval-only"
 declare -A TGT=([K]="S'' = KITTI val thinned by L_K's own RANGE_KEEP (moderate, camera-FOV filter)" \
                 [W]="S'' = Waymo val (every 5th frame), TOP LiDAR, thinned by L_W's per-bin rates (RANGE_KEEP)" \
@@ -52,6 +56,20 @@ elif [ "$mode" = FE ]; then
   while read -r tag cfg job epoch stats; do
     [ -n "$tag" ] || continue
     row "$tag" "$cfg" "$job" "$epoch" "$stats" "FE on ${FEW[$part]}, paired by seed, readings fixed in T05 item 133 FE"
+  done <<< "$rows"
+elif [ "$mode" = FRV ]; then
+  part=$1; sel=${2:-all}; sjobs=${3:-}
+  [[ $sel == all || ( ( $sel == only || $sel == skip ) && -n $sjobs ) ]] || { echo "item133 FRV: bad selection '$sel' '$sjobs'"; exit 2; }
+  rows=$(python3 analysis/make_item133_configs.py --frv_rows "$part") || { echo "item133: no FRV rows for part $part"; exit 2; }
+  declare -A FRVW=([A]="FR (KITTI trained and scored inside the camera FOV), full AdaBN; cost under AdaBN = O_A - X_A by seed, readings fixed in T05 item 133 FR" \
+                   [D]="FR drop check (Appendix A): cropped O and the region row on cropped KITTI val cut the way the row trained (EVAL_OSENS2); R - O >= 2 drops the row at that seed")
+  while read -r tag cfg job epoch stats; do
+    [ -n "$tag" ] || continue
+    case $sel in
+      only) [[ ",$sjobs," == *",$job,"* ]] || continue ;;
+      skip) [[ ",$sjobs," == *",$job,"* ]] && continue ;;
+    esac
+    row "$tag" "$cfg" "$job" "$epoch" "$stats" "${FRVW[$part]}"
   done <<< "$rows"
 else
   echo "unknown mode $mode" >&2; exit 2

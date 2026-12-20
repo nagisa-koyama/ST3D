@@ -25,6 +25,7 @@ the crop, so every row trains on its existing thinned clouds cut to the camera's
     python analysis/make_item133_configs.py --f_rows         # "name seed cfg tag run_name" per F training row
     python analysis/make_item133_configs.py --fr_rows        # the same per FR training row (R1's retraining, T05 item 133 FR)
     python analysis/make_item133_configs.py --fe_rows M|B    # "tag eval_cfg job epoch stats" per FE evaluation (T05 item 133 FE)
+    python analysis/make_item133_configs.py --frv_rows A|D   # the same per FR evaluation: A full AdaBN, D the R8 / R9 drop check
     python analysis/make_item133_configs.py --rule_a_json    # M's PandaSet-64 rows for analysis/pandaset_eval_protocols.py
 
 Tests: tests/test_item133_configs.py.
@@ -303,9 +304,73 @@ def render_fe(part, row):
     return HEADER_FE.format(row=row, what=what) + '_BASE_CONFIG_: %s\n' % f_cfg_path(row) + body
 
 
+# ---- FRV: the evaluations of FR's checkpoints (T05 item 133 FR: "full AdaBN for every FR row" and Appendix A's drop rule for
+# R8 / R9, fixed 2026-12-19 14:20 JST; procedure fixed 2026-12-20 before any of these numbers). --------------------------------
+# FR's training jobs, (row, seed) -> job (T05 item 133 FR's submission log)
+FR_JOBS = {('R6', 666): 41197, ('R6', 667): 41198, ('OI', 666): 41199, ('OI', 667): 41200,
+           ('I', 666): 41201, ('I', 667): 41202, ('R5', 666): 41203, ('R5', 667): 41204,
+           ('R7', 666): 41205, ('R7', 667): 41206, ('R11', 666): 41209, ('R11', 667): 41211,
+           ('R9', 666): 41212, ('R9', 667): 41213, ('R8', 666): 41298, ('R8', 667): 41321,
+           ('OLN', 666): 41323, ('OLN', 667): 41326, ('PLN', 666): 41330, ('PLN', 667): 41331,
+           ('LLN', 666): 41339, ('LLN', 667): 41341, ('C1LN', 666): 41350, ('C1LN', 667): 41351}
+# AdaBN re-estimates BatchNorm statistics; the LN rows replace every BatchNorm (NORM_SWAP), so AdaBN has nothing to act on
+# there (adabn_utils.reestimate_bn refuses a model without BatchNorm) and their in-run value is their only value.
+FR_BN_ROWS = tuple(r for r in FR_ROWS if r not in FR_LN_DATA)
+# Appendix A's drop rule: R8 / R9 and cropped O, each scored on validation clouds cut the way the row trained (item 81a's
+# procedure: EVAL_OSENS2 with the row's own REGION_THIN arm and box margin), on one twin of F's cropped O config.
+FRCUT = {'bg': 'R9', 'fg': 'R8'}
+FRCUT_CHECK = ('O', 666)   # procedure check: F's O seed 666 `none` on F's own config, against its logged 84.3041; goes first
+
+
+def frcut_arm(cut):
+    swap = _yaml(FR_BASE[FRCUT[cut]])['DATA_CONFIG']['TRAIN_FACTOR_SWAP']
+    return swap['REGION_THIN'], swap['BOX_MARGIN']
+
+
+def frcut_twin_path(cut):
+    return '%s/centerpoint-item133-frcut-kitti-fovcrop-o-%s%03d.yaml' % (OUT_DIR, cut, round(100 * frcut_arm(cut)[0]['KEEP']))
+
+
+def frv_rows(part):
+    """(tag, eval config, training job, epoch, stats) per FR evaluation. A: full AdaBN of every BatchNorm FR row. D: the drop
+    check, procedure check first, then per seed O and R9 on the background cut, O and R8 on the in-box cut."""
+    out = []
+    if part == 'A':
+        for row in FR_BN_ROWS:
+            for seed in FR_SEEDS:
+                job = FR_JOBS[(row, seed)]
+                out.append(('i133FRA_%s_target_s%d_%d' % (row, seed, job), fr_cfg_path(row), job, 152, 'target'))
+        return out
+    row, seed = FRCUT_CHECK
+    job = F_JOBS[(row, seed)]
+    out.append(('i133FRDchk_%s_none_s%d_%d' % (row, seed, job), f_cfg_path(row), job, 152, 'none'))
+    for seed in FR_SEEDS:
+        for cut, r in FRCUT.items():
+            for name, job in (('O', F_JOBS[('O', seed)]), (r, FR_JOBS[(r, seed)])):
+                out.append(('i133FRD%s_%s_none_s%d_%d' % (cut, name, seed, job), frcut_twin_path(cut), job, 152, 'none'))
+    return out
+
+
+HEADER_FRCUT = """\
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 FR, Appendix A's drop rule for {row} (fixed 2026-12-19 14:20 JST,
+# before any FR run): F's cropped KITTI O config, its validation clouds cut the way {row} trained. EVAL_OSENS2 applies the
+# row's own REGION_THIN arm and box margin to the cropped evaluation cloud (item 81a's procedure). Cropped O and {row} are both
+# scored on it; {row} - O >= 2 at a seed drops the row at that seed.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+"""
+
+
+def render_frcut(cut):
+    arm, margin = frcut_arm(cut)
+    body = ('DATA_CONFIG_TAR:\n    EVAL_OSENS2:\n        REGION_THIN: {SIDE: %s, KEEP: %s}\n        BOX_MARGIN: %s\n'
+            % (arm['SIDE'], flow(arm['KEEP']), flow(margin)))
+    return HEADER_FRCUT.format(row=FRCUT[cut]) + '_BASE_CONFIG_: %s\n' % f_cfg_path('O') + body
+
+
 def all_files(rates_dir=RATES_DIR):
     out = [(f_cfg_path(row), render_f(row)) for row in F_ROWS]
     out += [(fr_cfg_path(row), render_fr(row)) for row in FR_ROWS]
+    out += [(frcut_twin_path(cut), render_frcut(cut)) for cut in FRCUT]
     out += [(fe_twin_path(part, row), render_fe(part, row)) for part in FE_PARTS for row in F_ROWS]
     for part, row, base in m_written_twins():
         text = render_m(part, row, base, rates_dir)
@@ -321,6 +386,7 @@ def main():
     p.add_argument('--f_rows', action='store_true')
     p.add_argument('--fr_rows', action='store_true')
     p.add_argument('--fe_rows', choices=sorted(FE_PARTS))
+    p.add_argument('--frv_rows', choices=['A', 'D'])
     p.add_argument('--rule_a_json', action='store_true')
     args = p.parse_args()
     if args.rows:
@@ -338,6 +404,10 @@ def main():
         return
     if args.fe_rows:
         for row in fe_rows(args.fe_rows):
+            print(*[str(x) for x in row])
+        return
+    if args.frv_rows:
+        for row in frv_rows(args.frv_rows):
             print(*[str(x) for x in row])
         return
     if args.rule_a_json:   # [label, result.pkl, device 0 = spin, cone False] as analysis/pandaset_eval_protocols.py reads

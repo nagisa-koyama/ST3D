@@ -1,0 +1,10 @@
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 FR, Appendix A's drop rule for R8 (fixed 2026-12-19 14:20 JST,
+# before any FR run): F's cropped KITTI O config, its validation clouds cut the way R8 trained. EVAL_OSENS2 applies the
+# row's own REGION_THIN arm and box margin to the cropped evaluation cloud (item 81a's procedure). Cropped O and R8 are both
+# scored on it; R8 - O >= 2 at a seed drops the row at that seed.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item133/centerpoint-item133-f-kitti-fovcrop-o.yaml
+DATA_CONFIG_TAR:
+    EVAL_OSENS2:
+        REGION_THIN: {SIDE: foreground, KEEP: 0.5}
+        BOX_MARGIN: 0.25

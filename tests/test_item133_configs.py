@@ -295,3 +295,60 @@ def test_fe_twin_is_the_f_config_plus_one_eval_cut(monkeypatch, part, row):
         p_k = plain(resolved(m47.P_K_TRAIN))['DATA_CONFIG']['TRAIN_FACTOR_SWAP']
         assert cut == i47 == p_k and list(cut) == ['RING_THIN']
     assert got['DATA_CONFIG_TAR']['FOV_POINTS_ONLY'] is True and got['DATA_CONFIG_TAR']['TEST']['BOX_FILTER']['FOV_FILTER']
+
+
+# ---- FRV: the evaluations of FR's checkpoints (T05 item 133 FR: full AdaBN, Appendix A's drop rule for R8 / R9) ------------
+def test_fr_jobs_are_the_submitted_ones():
+    # T05 item 133 FR's submission log (/home/koyama/data/item133/FR/submit_wave1.txt and submit_rest.txt), both seeds per row
+    jobs = [41197, 41198, 41199, 41200, 41201, 41202, 41203, 41204, 41205, 41206, 41209, 41211,
+            41212, 41213, 41298, 41321, 41323, 41326, 41330, 41331, 41339, 41341, 41350, 41351]
+    assert m133.FR_JOBS == dict(zip([(r[0], r[1]) for r in m133.FR_ROW_TABLE], jobs))
+
+
+def test_frv_adabn_rows_are_the_batchnorm_rows(monkeypatch):
+    monkeypatch.chdir(TOOLS)
+    rows = m133.frv_rows('A')
+    assert len(rows) == 16 and len({r[0] for r in rows}) == 16
+    assert all(r[3] == 152 and r[4] == 'target' for r in rows)
+    assert {(r[1], r[2]) for r in rows} == {(m133.fr_cfg_path(row), m133.FR_JOBS[(row, s)])
+                                           for row in m133.FR_BN_ROWS for s in m133.FR_SEEDS}
+    for row in m133.FR_ROWS:   # AdaBN for every row that keeps BatchNorm; the LN rows have none to re-estimate
+        assert ('NORM_SWAP' in plain(resolved(m133.fr_cfg_path(row)))['MODEL']) == (row not in m133.FR_BN_ROWS), row
+
+
+def test_frv_drop_check_rows():
+    rows = m133.frv_rows('D')
+    assert rows[0][1:] == (m133.f_cfg_path('O'), 40943, 152, 'none')   # procedure check first, on F's own config
+    body = rows[1:]
+    assert len(body) == 8 and len({r[0] for r in rows}) == 9 and all(r[3:] == (152, 'none') for r in body)
+    want = set()
+    for s in m133.FR_SEEDS:
+        for cut, row in (('bg', 'R9'), ('fg', 'R8')):
+            want |= {(m133.frcut_twin_path(cut), m133.F_JOBS[('O', s)]), (m133.frcut_twin_path(cut), m133.FR_JOBS[(row, s)])}
+    assert {(r[1], r[2]) for r in body} == want
+
+
+@pytest.mark.parametrize('cut', ['bg', 'fg'])
+def test_frcut_twin_is_generated_not_hand_edited(cut):
+    assert (TOOLS / m133.frcut_twin_path(cut)).read_text() == m133.render_frcut(cut)
+
+
+@pytest.mark.parametrize('cut', ['bg', 'fg'])
+def test_frcut_twin_is_cropped_o_plus_the_rows_own_cut(monkeypatch, cut):
+    monkeypatch.chdir(TOOLS)
+    got, want = plain(resolved(m133.frcut_twin_path(cut))), plain(resolved(m133.f_cfg_path('O')))
+    assert 'EVAL_OSENS2' not in want['DATA_CONFIG_TAR']
+    arm = got['DATA_CONFIG_TAR'].pop('EVAL_OSENS2')
+    assert got == want   # the crop, the model and the evaluator unchanged
+    swap = plain(resolved(m133.fr_cfg_path(m133.FRCUT[cut])))['DATA_CONFIG']['TRAIN_FACTOR_SWAP']
+    assert arm == {'REGION_THIN': swap['REGION_THIN'], 'BOX_MARGIN': swap['BOX_MARGIN']}
+    assert arm['REGION_THIN'] == {'SIDE': {'bg': 'background', 'fg': 'foreground'}[cut], 'KEEP': 0.5}
+
+
+@pytest.mark.parametrize('row', ['R8', 'R9'])
+def test_region_rows_score_as_cropped_o(monkeypatch, row):
+    """R8 / R9's checkpoints are scored on cropped O's twin: the same model and the same evaluation block as their own."""
+    monkeypatch.chdir(TOOLS)
+    got, o = plain(resolved(m133.fr_cfg_path(row))), plain(resolved(m133.f_cfg_path('O')))
+    assert got['MODEL'] == o['MODEL'] and got['CLASS_NAMES'] == o['CLASS_NAMES']
+    assert got['DATA_CONFIG_TAR'] == o['DATA_CONFIG_TAR']
