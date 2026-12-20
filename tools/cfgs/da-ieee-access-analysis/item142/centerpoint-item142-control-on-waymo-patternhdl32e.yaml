@@ -1,0 +1,12 @@
+# experiments_md 20261003_05 §5 item 142, part B (design fixed in T05 a5b738d, 2026-12-21 08:45 JST, before any number).
+# ANALYSIS, eval-only: the nuScenes source-only control (25743 / 31818 / 32207, epoch 20) scored on Waymo val with the TOP
+# cloud thinned to nuScenes' published scan pattern (HDL-32E: 1.33 deg rows, 0.332 deg azimuth step), side lidars dropped,
+# the cut of 31713's twin (sensitivity/centerpoint-sourceonly-waymo2waymo-patternhdl32e.yaml). With `target` statistics the
+# 1,000 strided Waymo TRAIN frames are thinned the same way (eval-mode view). The phases are drawn unseeded per frame, so a
+# rescoring is not exact. Label-free cut: TOP rows from the stored order, nuScenes' published spacing and azimuth step.
+# The resolved config differs from centerpoint-sourceonly-nuscenes2waymo.yaml only in DATA_CONFIG_TAR.RING_PATTERN
+# (tests/test_item142_configs.py).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes2waymo.yaml
+DATA_CONFIG_TAR:
+  RING_PATTERN: {TOP_CALIB: /home/koyama/data/waymo_top_calib/top_calib.pkl, SPACING_DEG: 1.33,
+    AZ_RES_DEG: 0.332, TOP_ONLY: true, RECOUNT_GT_POINTS: true, APPLY_AT_EVAL: true}

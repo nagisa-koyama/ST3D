@@ -1,0 +1,33 @@
+# experiments_md 20261003_05 §5 item 142, part A (design fixed in T05 a5b738d, 2026-12-21 08:45 JST, before any number).
+# ANALYSIS, counted on CPU by analysis/arm_point_count_bins.py; not trained. W->N's lattice row as trained (27807 / 27840),
+# plus a per-bin random drop to the target's IN-GRID count after the lattice step (L+D): HIST_DIST_IN_GRID counts both
+# sides inside the voxel grid, z included; the rate is target / lattice-source per 1.5-m bin, and a rate above 1 keeps
+# every point, so D only removes points. Target: nuScenes TRAIN in the eval-mode view (label-free).
+# The resolved config differs from the lattice config only in the five HIST keys and the two processor entries
+# (tests/test_item142_configs.py).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-ringpattern-waymo2nuscenes.yaml
+DATA_CONFIG:
+    HIST_DIST_ON_THE_FLY: True
+    HIST_DIST_IN_GRID: True
+    HIST_DIST_FRAMES: 1000
+    HIST_DIST_BINS: 50
+    HIST_DIST_MAX_DIST: 75.0
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.01
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 10
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 150000,
+            'test': 150000
+          }
