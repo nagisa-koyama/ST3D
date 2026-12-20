@@ -352,3 +352,34 @@ def test_region_rows_score_as_cropped_o(monkeypatch, row):
     got, o = plain(resolved(m133.fr_cfg_path(row))), plain(resolved(m133.f_cfg_path('O')))
     assert got['MODEL'] == o['MODEL'] and got['CLASS_NAMES'] == o['CLASS_NAMES']
     assert got['DATA_CONFIG_TAR'] == o['DATA_CONFIG_TAR']
+
+
+# ---- FRP: IV-D's pitch reliance of the cropped oracle (T05 item 133 FRP): cropped O at OSENS-2's evaluation-time pitches ------
+FRP_DEG = {'m2': -2.0, 'm1': -1.0, 'p1': 1.0, 'p2': 2.0}
+
+
+def test_frp_rows():
+    rows = m133.frv_rows('P')
+    assert rows[0][1:] == (m133.f_cfg_path('O'), 40943, 152, 'none')   # unperturbed = the procedure check, first
+    assert [r[1] for r in rows[1:]] == [m133.frpitch_twin_path(p) for p in FRP_DEG]
+    assert all(r[2:] == (40943, 152, 'none') for r in rows) and len({r[0] for r in rows}) == 5
+
+
+@pytest.mark.parametrize('p', sorted(FRP_DEG))
+def test_frpitch_twin_is_generated_not_hand_edited(p):
+    assert (TOOLS / m133.frpitch_twin_path(p)).read_text() == m133.render_frpitch(p)
+
+
+@pytest.mark.parametrize('p', sorted(FRP_DEG))
+def test_frpitch_twin_is_cropped_o_plus_osens2s_kitti_pitch(monkeypatch, p):
+    monkeypatch.chdir(TOOLS)
+    got, want = plain(resolved(m133.frpitch_twin_path(p))), plain(resolved(m133.f_cfg_path('O')))
+    assert 'EVAL_OSENS2' not in want['DATA_CONFIG_TAR']
+    arm = got['DATA_CONFIG_TAR'].pop('EVAL_OSENS2')
+    assert got == want   # the crop, the model and the evaluator unchanged
+    assert want['DATA_CONFIG_TAR']['FOV_POINTS_ONLY'] is True
+    full = plain(resolved(m133.OSENS2_KITTI % p))
+    assert arm == full['DATA_CONFIG_TAR']['EVAL_OSENS2']   # the perturbation of the column it replaces, exactly
+    assert arm == {'PITCH_DEG': FRP_DEG[p], 'SENSOR_ORIGIN': [0.0, 0.0, 1.7], 'FORWARD_AXIS': 'x'}
+    # the origin is the velodyne (raw origin) in the loader frame, i.e. SHIFT_COOR, the same in the cropped config
+    assert arm['SENSOR_ORIGIN'] == [float(v) for v in want['DATA_CONFIG_TAR']['SHIFT_COOR']]

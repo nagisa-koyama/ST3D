@@ -12,6 +12,10 @@ D, the drop check (Appendix A) for R8 and R9: the procedure check (F's O seed 66
 of its logged value, or nothing in D is read. Then per seed R_cut - O_cut >= 2 drops the row at that seed (R9 on the
 background cut, R8 on the in-box cut); a row stands only if kept at both seeds. Pedestrian BEV at IoU 0.5 is printed beside.
 
+P (item 133 FRP), IV-D's pitch reliance of the cropped oracle: F's cropped O seed 666 unperturbed (the procedure check, within
+0.05 of its logged value, or nothing in P is read) and at OSENS-2's pitches -2 / -1 / +1 / +2 deg. d = pitched - unperturbed;
+"sensitive" if d <= -2 (OSENS-2's rule, one seed as the column it replaces). 3D printed beside.
+
 Car AP_R40 at IoU 0.7, BEV moderate, KITTI val with the camera-FOV filter, on cropped val. ANALYSIS: target labels score only.
 """
 import argparse
@@ -141,6 +145,33 @@ def report(a, d, foa):
     return out
 
 
+SENSITIVE = -2.0
+
+
+def collect_p(jobs):
+    ids, out = wandb_ids(jobs), {}
+    for tag, cfg, job, _, _ in m133.frv_rows('P'):
+        ev = read_eval(result_dir(tag, cfg))
+        out[tag[len('i133FRP'):].split('_')[0]] = dict(tag=tag, job=job, wandb=ids.get(tag), bev07=ev and ev['bev07'],
+                                                       d307=ev and ev['d307'])
+    return out
+
+
+def report_p(p):
+    chk = p['chk']['bev07']
+    ok = chk is not None and abs(chk - F_O[666]) <= CHECK_TOL
+    print('\nP, pitch reliance of cropped O seed 666: unperturbed %s (3D %s, %s) against logged %.4f -> %s'
+          % (fmt(chk), fmt(p['chk']['d307']), p['chk']['wandb'], F_O[666], 'pending' if chk is None else 'passes' if ok else 'FAILS: nothing in P is read'))
+    out = dict(check=dict(value=chk, logged=F_O[666], passes=ok), pitches={})
+    for k in m133.FRPITCH:
+        r = p[k]
+        d = None if r['bev07'] is None or chk is None else r['bev07'] - chk
+        word = 'pending' if d is None or not ok else ('sensitive' if d <= SENSITIVE else 'not sensitive')
+        print('  pitch %s: BEV %s (3D %s, %s), d %s -> %s' % (k, fmt(r['bev07']), fmt(r['d307']), r['wandb'], fmt(d, 1), word))
+        out['pitches'][k] = dict(r, d=d, word=word)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--jobs', nargs='+', required=True)
@@ -148,6 +179,7 @@ def main():
     args = ap.parse_args()
     a, d, foa, problems = collect(args.jobs)
     out = report(a, d, foa)
+    out['P'] = report_p(collect_p(args.jobs))
     for p in problems:
         print('PROBLEM:', p)
     if args.json:

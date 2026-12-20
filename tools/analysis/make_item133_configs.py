@@ -25,7 +25,8 @@ the crop, so every row trains on its existing thinned clouds cut to the camera's
     python analysis/make_item133_configs.py --f_rows         # "name seed cfg tag run_name" per F training row
     python analysis/make_item133_configs.py --fr_rows        # the same per FR training row (R1's retraining, T05 item 133 FR)
     python analysis/make_item133_configs.py --fe_rows M|B    # "tag eval_cfg job epoch stats" per FE evaluation (T05 item 133 FE)
-    python analysis/make_item133_configs.py --frv_rows A|D   # the same per FR evaluation: A full AdaBN, D the R8 / R9 drop check
+    python analysis/make_item133_configs.py --frv_rows A|D|P # the same per FR evaluation: A full AdaBN, D the R8 / R9 drop check,
+                                                             # P cropped O at the evaluation-time pitches (item 133 FRP)
     python analysis/make_item133_configs.py --rule_a_json    # M's PandaSet-64 rows for analysis/pandaset_eval_protocols.py
 
 Tests: tests/test_item133_configs.py.
@@ -331,10 +332,35 @@ def frcut_twin_path(cut):
     return '%s/centerpoint-item133-frcut-kitti-fovcrop-o-%s%03d.yaml' % (OUT_DIR, cut, round(100 * frcut_arm(cut)[0]['KEEP']))
 
 
+# IV-D's pitch reliance of the cropped oracle (T05 item 133 FRP, asked by the paper session 2026-12-20): F's cropped O seed 666
+# scored unperturbed and at the evaluation-time pitches of OSENS-2's KITTI column (tab:sens). Each twin's EVAL_OSENS2 block is
+# copied from OSENS-2's full-cloud KITTI twin. KittiDataset.__getitem__ crops to the camera FOV with the unrotated calibration
+# before prepare_data rotates the kept points, so every pitch scores the same points.
+FRPITCH = ('m2', 'm1', 'p1', 'p2')
+FRPITCH_ROW = ('O', 666)   # the column it replaces has one oracle seed (26843)
+OSENS2_KITTI = 'cfgs/da-ieee-access-analysis/osens2/centerpoint-sourceonly-kitti2kitti-noros-zshift-osens2-pitch%s.yaml'
+
+
+def frpitch_arm(p):
+    return _yaml(OSENS2_KITTI % p)['DATA_CONFIG_TAR']['EVAL_OSENS2']
+
+
+def frpitch_twin_path(p):
+    return '%s/centerpoint-item133-frpitch-kitti-fovcrop-o-pitch%s.yaml' % (OUT_DIR, p)
+
+
 def frv_rows(part):
     """(tag, eval config, training job, epoch, stats) per FR evaluation. A: full AdaBN of every BatchNorm FR row. D: the drop
-    check, procedure check first, then per seed O and R9 on the background cut, O and R8 on the in-box cut."""
+    check, procedure check first, then per seed O and R9 on the background cut, O and R8 on the in-box cut. P: F's cropped O
+    seed 666, unperturbed (the procedure check, first), then at each evaluation-time pitch."""
     out = []
+    if part == 'P':
+        row, seed = FRPITCH_ROW
+        job = F_JOBS[(row, seed)]
+        out.append(('i133FRPchk_%s_none_s%d_%d' % (row, seed, job), f_cfg_path(row), job, 152, 'none'))
+        for p in FRPITCH:
+            out.append(('i133FRP%s_%s_none_s%d_%d' % (p, row, seed, job), frpitch_twin_path(p), job, 152, 'none'))
+        return out
     if part == 'A':
         for row in FR_BN_ROWS:
             for seed in FR_SEEDS:
@@ -367,10 +393,29 @@ def render_frcut(cut):
     return HEADER_FRCUT.format(row=FRCUT[cut]) + '_BASE_CONFIG_: %s\n' % f_cfg_path('O') + body
 
 
+HEADER_FRPITCH = """\
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 FRP (IV-D's pitch reliance of the cropped oracle): F's cropped
+# KITTI O config, its evaluation cloud rotated by {deg} deg about the sensor's lateral axis. The EVAL_OSENS2 block is copied
+# from OSENS-2's full-cloud KITTI twin:
+#   {src}
+# The crop (unrotated calibration) comes first, in KittiDataset.__getitem__; prepare_data then rotates the kept points. GT
+# boxes and predictions stay in the original frame.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+"""
+
+
+def render_frpitch(p):
+    arm = frpitch_arm(p)
+    body = 'DATA_CONFIG_TAR:\n    EVAL_OSENS2:\n' + ''.join('        %s: %s\n' % (k, flow(arm[k])) for k in arm)
+    return (HEADER_FRPITCH.format(deg=flow(arm['PITCH_DEG']), src=Path(OSENS2_KITTI % p).name)
+            + '_BASE_CONFIG_: %s\n' % f_cfg_path('O') + body)
+
+
 def all_files(rates_dir=RATES_DIR):
     out = [(f_cfg_path(row), render_f(row)) for row in F_ROWS]
     out += [(fr_cfg_path(row), render_fr(row)) for row in FR_ROWS]
     out += [(frcut_twin_path(cut), render_frcut(cut)) for cut in FRCUT]
+    out += [(frpitch_twin_path(p), render_frpitch(p)) for p in FRPITCH]
     out += [(fe_twin_path(part, row), render_fe(part, row)) for part in FE_PARTS for row in F_ROWS]
     for part, row, base in m_written_twins():
         text = render_m(part, row, base, rates_dir)
@@ -386,7 +431,7 @@ def main():
     p.add_argument('--f_rows', action='store_true')
     p.add_argument('--fr_rows', action='store_true')
     p.add_argument('--fe_rows', choices=sorted(FE_PARTS))
-    p.add_argument('--frv_rows', choices=['A', 'D'])
+    p.add_argument('--frv_rows', choices=['A', 'D', 'P'])
     p.add_argument('--rule_a_json', action='store_true')
     args = p.parse_args()
     if args.rows:
