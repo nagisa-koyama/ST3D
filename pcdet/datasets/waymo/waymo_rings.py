@@ -122,19 +122,43 @@ def top_beam_ids(xyz, extrinsic, inclinations, width=W_TOP):
     return beam_of_row[rid], col, el, inc_desc, diag
 
 
-def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, phase_h, width=W_TOP):
+def check_elevation_table(elevations_deg):
+    """RING_PATTERN.ELEVATIONS_DEG: a target sensor's line elevations in degrees, as a list of distinct finite numbers
+    within [-90, 90] spanning at least 1 deg (a table given in radians by mistake spans under 1)."""
+    e = np.asarray(elevations_deg, dtype=np.float64)
+    assert e.ndim == 1 and len(e) >= 2, 'ELEVATIONS_DEG needs at least two line elevations, got %r' % (elevations_deg,)
+    assert np.isfinite(e).all(), 'ELEVATIONS_DEG holds a non-finite value'
+    assert np.all(np.abs(e) <= 90.0), 'ELEVATIONS_DEG holds a value outside [-90, 90] deg'
+    assert len(np.unique(e)) == len(e), 'ELEVATIONS_DEG repeats a line'
+    assert e.max() - e.min() >= 1.0, 'ELEVATIONS_DEG spans %.4f: degrees expected, not radians' % (e.max() - e.min())
+    return e
+
+
+def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, phase_h, width=W_TOP, elevations_deg=None):
     """Keep the rows nearest a vertical lattice of `spacing_deg` (offset `phase_v` in [0, 1) of a spacing) inside
     the source's field of view, and one point per kept row per azimuth bin of `az_res_deg` (offset `phase_h`).
     `az_res_deg` None keeps every point of the kept rows (the vertical lattice alone; `phase_h` unused).
 
+    `elevations_deg` (RING_PATTERN.ELEVATIONS_DEG, opt-in; experiments_md 20261003_05 §5 item 146): a fixed table of the
+    target's line elevations replaces the uniform lattice, for a target whose lines are not evenly spaced (rule M5: the
+    source line nearest each target elevation). `spacing_deg` must then be None and `phase_v` is unused. Entries outside
+    the source's field of view are dropped, as lattice lines are.
+
     Within a row the stored order is column order, so the point kept per bin is the first one the scan reached.
     """
     lo, hi = inc_desc.min(), inc_desc.max()
-    sp = np.radians(spacing_deg)
-    j0 = int(np.floor((lo - phase_v * sp) / sp)) - 1
-    j1 = int(np.ceil((hi - phase_v * sp) / sp)) + 1
-    targets = (np.arange(j0, j1 + 1) + phase_v) * sp
+    if elevations_deg is None:
+        sp = np.radians(spacing_deg)
+        j0 = int(np.floor((lo - phase_v * sp) / sp)) - 1
+        j1 = int(np.ceil((hi - phase_v * sp) / sp)) + 1
+        targets = (np.arange(j0, j1 + 1) + phase_v) * sp
+    else:
+        assert spacing_deg is None, 'ELEVATIONS_DEG replaces SPACING_DEG: give one of them'
+        targets = np.radians(check_elevation_table(elevations_deg))
     targets = targets[(targets >= lo) & (targets <= hi)]
+    if elevations_deg is not None:
+        assert len(targets), 'no ELEVATIONS_DEG line lies inside the source field of view [%.3f, %.3f] deg' % (
+            np.degrees(lo), np.degrees(hi))
     kept_beams = np.unique(np.argmin(np.abs(inc_desc[None, :] - targets[:, None]), axis=1))
     keep = np.isin(beam, kept_beams)
     if az_res_deg is None:
@@ -166,7 +190,13 @@ def ring_pattern_points(raw, num_points_of_each_lidar, calib, cfg, rng=None):
     if len(top):
         beam, col, _, inc_desc, _ = top_beam_ids(top[:, :3], calib['extrinsic'], calib['inclinations'])
         draw = rng.random_sample if hasattr(rng, 'random_sample') else rng.random   # np.random or a Generator
-        keep, _ = ring_pattern_mask(beam, col, inc_desc, cfg['SPACING_DEG'], cfg['AZ_RES_DEG'], draw(), draw())
+        # SPACING_DEG (a uniform lattice) or ELEVATIONS_DEG (a table, item 146): exactly one. Both phases are drawn either
+        # way, so the azimuth phase stream does not depend on which is given.
+        elev = cfg.get('ELEVATIONS_DEG', None)
+        spacing = cfg.get('SPACING_DEG', None)
+        assert (spacing is None) != (elev is None), 'RING_PATTERN: give SPACING_DEG or ELEVATIONS_DEG, exactly one'
+        keep, _ = ring_pattern_mask(beam, col, inc_desc, spacing, cfg['AZ_RES_DEG'], draw(), draw(),
+                                    elevations_deg=elev)
         pts = top[keep]
     else:
         pts = top

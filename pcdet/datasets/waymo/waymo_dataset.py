@@ -89,6 +89,14 @@ class WaymoDataset(DatasetTemplate):
         if self.ring_pattern_cfg is not None:
             assert (self.dataset_cfg.get('MAX_SWEEPS', 1) or 1) <= 1, \
                 'RING_PATTERN thins one TOP scan by its row order; accumulated sweeps have no single order'
+            # RING_PATTERN.ELEVATIONS_DEG (opt-in, item 146; absent = unchanged): a fixed table of the target's line
+            # elevations in place of SPACING_DEG's uniform lattice (waymo_rings.ring_pattern_mask). Exactly one is given.
+            assert (self.ring_pattern_cfg.get('SPACING_DEG', None) is None) != \
+                (self.ring_pattern_cfg.get('ELEVATIONS_DEG', None) is None), \
+                'RING_PATTERN: give SPACING_DEG or ELEVATIONS_DEG, exactly one'
+            if self.ring_pattern_cfg.get('ELEVATIONS_DEG', None) is not None:
+                from .waymo_rings import check_elevation_table
+                check_elevation_table(self.ring_pattern_cfg.ELEVATIONS_DEG)
         # BEAM_DISTILL / BEAM_DROP on Waymo: the ring labels come from the same stored row order, NOT from
         # `beam_downsample_utils.ring_labels`' elevation clustering, which cannot separate Waymo's TOP rows (per-pixel
         # compensation moves a point's apparent inclination by more than the 0.14 deg row spacing). They are computed

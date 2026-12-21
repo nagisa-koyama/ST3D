@@ -284,7 +284,8 @@ def boxes(eq_cfg_path, block, n, out):
         if c % 50 == 0:
             logger.info('boxes %s frame %d / %d' % (block, c, len(frames)))
     # CenterHead's targets on the first batches (bug-prevention rule 4): positives per class against heatmap peaks.
-    head, fmap = head_for(cfg, cfg.DATA_CONFIGS[block], ds)
+    from pcdet.datasets.point_calibration import source_data_config
+    head, fmap = head_for(cfg, source_data_config(cfg, block), ds)   # block None: a DATA_CONFIG row (item 146)
     for bt in batches:
         batch = ds.collate_batch(bt)
         t = head.assign_targets(torch.from_numpy(batch['gt_boxes']).float(), feature_map_size=list(fmap))
