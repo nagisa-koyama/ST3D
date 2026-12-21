@@ -156,3 +156,23 @@ def test_declared_rows_are_complete():
             for s in R.SEEDS:
                 assert (p, d, s) in keys
     assert len(keys) == len(R.ROWS)
+
+
+def test_eq_rows_get_the_pair_words(tmp_path, monkeypatch):
+    """Analysis 2 (R5): EQ / S with the pair's words on N->K and N->W; EQ / ACC and EQ / STACK beside."""
+    rows = [('NK', 'S', 666, 1, 'tS666', 20), ('NK', 'S', 667, 2, 'tS667', 20),
+            ('NK', 'ACC', 666, 3, 'tA666', 20), ('NK', 'ACC', 667, 4, 'tA667', 20),
+            ('NK', 'EQ', 666, 11, 'tE666', 20), ('NK', 'EQ', 667, 12, 'tE667', 20)]
+    monkeypatch.setattr(R, 'ROWS', rows)
+    gaps = {'tS666': gap_json(0.20, 0.20), 'tS667': gap_json(0.20, 0.20), 'tA666': gap_json(0.10, 0.10),
+            'tA667': gap_json(0.10, 0.10), 'tE666': gap_json(0.19, 0.20), 'tE667': gap_json(0.20, 0.21)}
+    assert R.main(make(tmp_path, rows, gaps=gaps)) == 0
+    e = json.load(open(tmp_path / 'res' / 'item143_eq_readings.json'))
+    assert e['N->K']['word'] == 'not closer' and e['N->W']['word'] == 'not read'
+    assert e['N->K']['acc']['666'] == pytest.approx([1.9, 2.0]) and e['N->K']['stack'] == {}
+
+
+def test_declared_eq_rows():
+    eq = {(p, s): (j, t) for p, d, s, j, t, _ in R.ROWS if d == 'EQ'}
+    assert eq == {('NK', 666): (41633, 'i143_k_eq_target_s666_41633'), ('NK', 667): (41634, 'i143_k_eq_target_s667_41634'),
+                  ('NW', 666): (41633, 'i143_w_eq_target_s666_41633'), ('NW', 667): (41634, 'i143_w_eq_target_s667_41634')}

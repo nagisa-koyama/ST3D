@@ -14,6 +14,9 @@ r >= 1.25 on both at both), else "partly". Against the oracle, q = D(ACC_k) / D(
 q >= 2 on both at both, "at the oracle" if q <= 1.25 on both at both, else "between". The same words by block (3D
 backbone, 2D backbone, head) and for the first layer are secondary. STACK and the pseudo-labelled students (PL) are
 printed beside, with no word. The AP under AdaBN (Car BEV R40 at 0.7, the middle column) is read from each log, beside.
+Analysis 2 (R5, added at 15:37 JST 2026-12-21, before any EQ row trained): the equal-count control EQ (41633 / 41634) on N->K
+and N->W, r = D(EQ_k) / D(S_k) with the same words; D(EQ) / D(ACC) and D(EQ) / D(STACK) beside, no word
+(item143_eq_readings.json).
 
     python analysis/item143_acc_bn_distance.py [--out /home/koyama/data/item143]
 """
@@ -33,8 +36,9 @@ PAIRS = {'NK': dict(name='N->K', dataset='KittiDataset', split=3712),
          'NW': dict(name='N->W', dataset='WaymoDataset', split=31617),
          'PF': dict(name='P_s->P_f', dataset='PandasetDataset', split=4880, LIDAR_DEVICE='1')}
 RANGE = '[-75.2, -75.2, -2, 75.2, 75.2, 4]'
-DETS = ('S', 'ACC', 'O', 'STACK', 'PL')
-WORDED = ('S', 'ACC', 'O')
+DETS = ('S', 'ACC', 'O', 'STACK', 'PL', 'EQ')
+WORDED = ('S', 'ACC', 'O', 'EQ')
+EQ_PAIRS = ('NK', 'NW')
 SEEDS = (666, 667)
 CLOSER, NOT_CLOSER, FURTHER = 0.80, 0.95, 1.25
 ORACLE_FAR, ORACLE_AT = 2.0, 1.25
@@ -50,6 +54,7 @@ ROWS = [
     ('NK', 'STACK', 666, 26966, 'i143_k_stack_target_s666_26966', 20),
     ('NK', 'STACK', 667, 38103, 'i143_k_stack_target_s667_38103', 20),
     ('NK', 'PL', 666, 38624, 'i105a_S38624_target', 20), ('NK', 'PL', 667, 38627, 'i105a_S38627_target', 20),
+    ('NK', 'EQ', 666, 41633, 'i143_k_eq_target_s666_41633', 20), ('NK', 'EQ', 667, 41634, 'i143_k_eq_target_s667_41634', 20),
     ('NW', 'S', 666, 25743, 'i84_n2w_ada_25743', 20), ('NW', 'S', 667, 31818, 'i84_n2w_ada_31818', 20),
     ('NW', 'S', 668, 32207, 'i84_n2w_ada_32207', 20),
     ('NW', 'ACC', 666, 29354, 'i101_T_s666_29354_target', 20), ('NW', 'ACC', 667, 38469, 'i101_T_s667_38469_target', 20),
@@ -57,6 +62,7 @@ ROWS = [
     ('NW', 'STACK', 666, 26966, 'i143_w_stack_target_s666_26966', 20),
     ('NW', 'STACK', 667, 38103, 'i143_w_stack_target_s667_38103', 20),
     ('NW', 'PL', 666, 29511, 'i107_n2w_plain_29511', 20), ('NW', 'PL', 667, 40089, 'i107_n2w_plain_40089', 20),
+    ('NW', 'EQ', 666, 41633, 'i143_w_eq_target_s666_41633', 20), ('NW', 'EQ', 667, 41634, 'i143_w_eq_target_s667_41634', 20),
     ('PF', 'S', 666, 26389, 'i84_pf_ada_26389', 115), ('PF', 'S', 667, 32124, 'i84_pf_ada_32124', 115),
     ('PF', 'ACC', 666, 41381, 'i141_s2f_plain_41381', 115), ('PF', 'ACC', 667, 41382, 'i141_s2f_plain_41382', 115),
     ('PF', 'O', 666, 29328, 'i100_G_O_s666_29328', 115), ('PF', 'O', 667, 29603, 'i100_G_O_s667_29603', 115),
@@ -164,6 +170,15 @@ def readings(summ):
     return out
 
 
+def eq_readings(summ):
+    """Analysis 2 (R5): EQ against S with the pair's words; against ACC and STACK beside (ratios only)."""
+    out = {}
+    for pair in EQ_PAIRS:
+        r = ratios(summ, pair, 'EQ', 'S')
+        out[pair] = dict(r=r, word=word_s(r), acc=ratios(summ, pair, 'EQ', 'ACC'), stack=ratios(summ, pair, 'EQ', 'STACK'))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', default=OUT)
@@ -179,6 +194,7 @@ def main(argv=None):
         else:
             summ[(pair, det, seed)], layers[(pair, det, seed)] = s, pl
     rd = readings(summ)
+    eq = eq_readings(summ)
 
     with open(os.path.join(a.out, 'item143_per_layer.csv'), 'w', newline='') as f:
         w = csv.writer(f)
@@ -215,6 +231,10 @@ def main(argv=None):
             lead = 'PAIR WORD' if part == 'all' else f'secondary ({part})'
             rep.append(f'{PAIRS[pair]["name"]} {lead}: ACC / S [{rs}] -> {v["word"]}; ACC / O [{qs}] -> '
                        f'{v["oracle_word"]}')
+    for pair, v in eq.items():
+        fmt = lambda r: ', '.join(f's{k}: M {m:.3f} V {x:.3f}' for k, (m, x) in sorted(r.items()))  # noqa: E731
+        rep.append(f'{PAIRS[pair]["name"]} EQ WORD (R5): EQ / S [{fmt(v["r"])}] -> {v["word"]}; beside EQ / ACC '
+                   f'[{fmt(v["acc"])}], EQ / STACK [{fmt(v["stack"])}]')
     text = '\n'.join(rep)
     print(text)
     open(os.path.join(a.out, 'item143_read.txt'), 'w').write(text + '\n')
@@ -225,6 +245,9 @@ def main(argv=None):
                                               word=x['word'], oracle_word=x['oracle_word'])
                                   for part, x in rec.items()} for p, rec in rd.items()},
               open(os.path.join(a.out, 'item143_readings.json'), 'w'), indent=1)
+    json.dump({PAIRS[p]['name']: {k: ({str(s): x for s, x in v[k].items()} if isinstance(v[k], dict) else v[k])
+                                   for k in v} for p, v in eq.items()},
+              open(os.path.join(a.out, 'item143_eq_readings.json'), 'w'), indent=1)
     json.dump({f'{PAIRS[p]["name"]}|{d}|{s}': v for (p, d, s), v in problems.items()},
               open(os.path.join(a.out, 'item143_problems.json'), 'w'), indent=1)
     worded_missing = [k for k in problems if k[1] in WORDED and k[2] in SEEDS]
