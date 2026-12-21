@@ -70,10 +70,11 @@ def parse_args():
     p.add_argument('--bev_mask_fov', type=float, default=None, help='full cone angle; default EVAL_FOV_DEGREE')
     p.add_argument('--bev_mask_heading', type=float, default=None, help='cone heading; default EVAL_FOV_HEADING or 0')
     p.add_argument('--stats_point_crop', choices=['none', 'cone'], default='none',
-                   help='cone: the statistics loader keeps only the target TRAIN points inside the cone (the same cone '
+                   help='cone: the statistics loader keeps only the TRAIN points inside the target cone (the same cone '
                         'as --bev_mask, PandaSet only; T05 item 79); every BN is re-estimated as in plain AdaBN, or with '
                         '--bev_mask cone each BatchNorm2d over the cone cells (T05 item 80); the evaluation input is '
-                        'unchanged')
+                        'unchanged. With --stats source, the SOURCE train clouds are cropped to the target cone after '
+                        "the source loader's own accumulation (T05 item 144)")
     p.add_argument('--set', dest='set_cfgs', default=None, nargs=argparse.REMAINDER)
     return p.parse_args()
 
@@ -104,6 +105,16 @@ def stats_dataset_block(which):
     return block
 
 
+def check_args(args):
+    """The combinations adabn_eval refuses (SystemExit), before any file is read."""
+    if args.bev_mask != 'none' and (args.stats != 'target' or args.layers):
+        raise SystemExit('--bev_mask needs --stats target and every layer (no --layers)')
+    # with --bev_mask cone too (item 80's crop + mask arm): the cropped loader feeds the masked re-estimation.
+    # --stats source (item 144): the source TRAIN clouds cropped to the TARGET's cone, plain re-estimation of every BN.
+    if args.stats_point_crop != 'none' and (args.stats not in ('target', 'source') or args.layers):
+        raise SystemExit('--stats_point_crop needs --stats target or source and every layer (no --layers)')
+
+
 def main():
     args = parse_args()
     cfg_from_yaml_file(args.cfg_file, cfg)
@@ -114,11 +125,7 @@ def main():
         cfg_from_list(args.set_cfgs, cfg)
 
     epoch_id = ''.join(c for c in Path(args.ckpt).stem if c.isdigit()) or 'no_number'
-    if args.bev_mask != 'none' and (args.stats != 'target' or args.layers):
-        raise SystemExit('--bev_mask needs --stats target and every layer (no --layers)')
-    # with --bev_mask cone too (item 80's crop + mask arm): the cropped loader feeds the masked re-estimation
-    if args.stats_point_crop != 'none' and (args.stats != 'target' or args.layers):
-        raise SystemExit('--stats_point_crop needs --stats target and every layer (no --layers)')
+    check_args(args)
     tag = args.eval_tag or (f'stats_{args.stats}_mix{args.mix:g}_n{args.stats_frames}'
                             + (f'_layers-{args.layers_name}' if args.layers else '')
                             + (f'_bev{args.bev_mask}' if args.bev_mask != 'none' else '')
@@ -158,8 +165,8 @@ def main():
             if args.stats_point_crop == 'cone':
                 fov, heading = cone_of(args, eval_dataset_config(), '--stats_point_crop cone')
                 block = adabn_utils.with_point_cone_crop(block, fov, heading)
-                logger.info(f'[adabn] point crop: statistics from the target TRAIN points inside the cone of {fov:g} deg '
-                            f'about heading {heading:g} deg (POINT_CONE_CROP); evaluation input unchanged')
+                logger.info(f'[adabn] point crop: statistics from the {args.stats} TRAIN points inside the cone of '
+                            f'{fov:g} deg about heading {heading:g} deg (POINT_CONE_CROP); evaluation input unchanged')
                 wandb.config.update({'adabn_point_crop': dict(fov=fov, heading=heading)})
             loader = adabn_utils.train_split_stats_loader(block, cfg.CLASS_NAMES, ontology,
                                                           args.stats_frames, args.stats_batch, args.workers, logger)

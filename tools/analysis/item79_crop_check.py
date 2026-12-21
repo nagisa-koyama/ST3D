@@ -4,7 +4,11 @@ statistics use it. Over 40 strided frames of the statistics loader (eval-mode vi
   crop      {DEGREE: 60, HEADING: 0} gives exactly the base points inside the cone (cone_point_mask), and the same boxes.
 Writes a short report; exit 1 on any mismatch.
 
-    python3 analysis/item79_crop_check.py OUT.txt
+    python3 analysis/item79_crop_check.py OUT.txt [CFG tar|src]
+
+CFG and the block are item 144's addition (default: item 79's config and its target block). `src` reads the config's SOURCE
+block (cfg.DATA_CONFIG, after its own accumulation) with the TARGET block's cone, as adabn_eval --stats source
+--stats_point_crop cone does.
 """
 import sys
 from pathlib import Path
@@ -35,11 +39,14 @@ def same(a, b):
 
 def main():
     out = Path(sys.argv[1])
+    cfg_file, which = (sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else (CFG, 'tar')
+    assert which in ('tar', 'src'), which
     import os
     os.chdir(TOOLS)
-    cfg_from_yaml_file(CFG, cfg)
-    block = cfg.DATA_CONFIG_TAR
-    fov, heading = float(block.EVAL_FOV_DEGREE), float(block.get('EVAL_FOV_HEADING', 0.0))
+    cfg_from_yaml_file(cfg_file, cfg)
+    tar = cfg.DATA_CONFIG_TAR
+    fov, heading = float(tar.EVAL_FOV_DEGREE), float(tar.get('EVAL_FOV_HEADING', 0.0))
+    block = tar if which == 'tar' else cfg.DATA_CONFIG
     onto = cfg.get('EVAL_ONTOLOGY', None) or cfg.get('ONTOLOGY', None)  # as adabn_eval.py
     from pcdet.utils import common_utils
     logger = common_utils.create_logger()
@@ -60,6 +67,8 @@ def main():
             bad += 1
         lines.append('%3d %s/%s points %7d -> %6d (%.3f)  identity %s  crop %s  all inside %s' % (
             i, b['sequence'], b['frame_id'], len(pb), len(c['points']), kept[-1], ok_id, ok_cr, inside))
+    lines.append('%s block %s of %s, MAX_SWEEPS %s, LIDAR_DEVICE %s' % (which, block.DATASET, cfg_file,
+                                                                   block.get('MAX_SWEEPS', 1), block.get('LIDAR_DEVICE')))
     lines.append('frames %d, mismatches %d, kept fraction mean %.3f (min %.3f, max %.3f); cone %g deg about %g deg' % (
         len(base), bad, float(np.mean(kept)), float(np.min(kept)), float(np.max(kept)), fov, heading))
     lines.append('PASS' if bad == 0 and len(base) == FRAMES else 'FAIL')

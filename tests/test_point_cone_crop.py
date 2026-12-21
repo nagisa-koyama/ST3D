@@ -109,7 +109,10 @@ def test_stats_loader_gives_the_dataset_a_logger(monkeypatch):
     assert seen['logger'] is not None and len(dl.dataset) == 4
 
 
-@pytest.mark.parametrize('extra', [['--stats', 'none'], ['--stats', 'source'], ['--stats', 'target', '--layers', 'x']])
+# '--stats source' was refused here until item 144 (2026-12-21), which crops the SOURCE train clouds to the target cone on
+# purpose (tests/test_item144_cone_stats.py); 'source_all' (several blocks) stays refused.
+@pytest.mark.parametrize('extra', [['--stats', 'none'], ['--stats', 'source_all'],
+                                   ['--stats', 'target', '--layers', 'x'], ['--stats', 'source', '--layers', 'x']])
 def test_adabn_eval_guards_the_flag(extra):
     cmd = [sys.executable, 'analysis/adabn_eval.py', '--cfg_file',
            'cfgs/da-ieee-access-b1/centerpoint-pandaset-flash2spin-115ep.yaml', '--ckpt', '/nonexistent.pth',
