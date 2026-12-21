@@ -153,3 +153,24 @@ def test_reader_r3_arithmetic():
     assert r['lattice_minus_control_as_trained']['d'] == [5.0, 6.0]
     assert r['gap_share_adabn'][0] == pytest.approx((60.0 - 55.0) / (76.6002 - 55.0))
     assert r['gap_share_as_trained'][1] == pytest.approx((52.0 - 42.0) / (76.6579 - 42.0))
+
+
+def test_row_recovery_accepts_missing_top_beams_and_refuses_a_bad_map():
+    """41844 failed on frames whose highest beams return nothing (51 / 54 rows, correctly mapped): the old exact-64 rule
+    refused them. rows_ok accepts a strict map within half the beam spacing and still refuses a wrong one."""
+    sys.path.insert(0, str(TOOLS.parent / 'tests'))
+    from test_waymo_ring_pattern import INC, _extrinsic, _scan
+    from pcdet.datasets.waymo.waymo_rings import top_beam_ids
+    import item146_part2_checks as C
+    E = _extrinsic()
+    xyz, true = _scan(E, valid_frac=0.8, empty_rows=tuple(range(10)), seed=41)
+    beam, _, el, inc_desc, diag = top_beam_ids(xyz, E, INC)
+    assert diag['rows'] == 54 and diag['strict'] and np.array_equal(beam, true)
+    assert diag['rows'] != 64                                   # the pre-fix rule (exactly 64) refused this frame
+    assert C.rows_ok(beam, el, inc_desc, diag)
+    full, ftrue = _scan(E, valid_frac=0.8, seed=42)
+    b2, _, el2, inc2, d2 = top_beam_ids(full, E, INC)
+    assert d2['rows'] == 64 and C.rows_ok(b2, el2, inc2, d2)
+    shifted = beam.copy(); shifted[beam == 30] = 31                # a row given its neighbour's beam
+    assert not C.rows_ok(shifted, el, inc_desc, dict(diag, rows=53))
+    assert not C.rows_ok(beam, el, inc_desc, dict(diag, strict=False))
