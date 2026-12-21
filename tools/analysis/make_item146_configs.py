@@ -1,12 +1,12 @@
-"""experiments_md 20261003_05 §5 item 146 (the paper session, 2026-12-22, relaying its user's choice of L40->W as a held-out
-pair whose sparse sensor is not nuScenes; design fixed in T05 before any job): the Lyft-40 oracle O_L40 (31978 / 32128, 1 GPU
-x 6, epoch 30) scored on Waymo, as trained and under full AdaBN. ANALYSIS for the scoring: eval only, target labels only score.
+"""experiments_md 20261003_05 §5 item 146: W->L_40 (Waymo -> Lyft-40), a held-out pair whose sparse sensor is not nuScenes.
+This session's user chose W->L_40 on 2026-12-22 ~02:45 JST (「失礼、Waymo->lyft40が良いです。」), replacing the L_40->W design of
+ST3D 7c56499 (its twin is in that commit; only its direction check ran). Design fixed in T05 before any score.
+Part 1 is ANALYSIS: eval only, nothing trained, target labels only score.
 
-One EVAL-ONLY twin, FULLY RESOLVED (no _BASE_CONFIG_): O_L40's resolved config with DATA_CONFIG_TAR replaced by the Waymo block
-that scores Table 6's W rows (centerpoint-sourceonly-nuscenes2waymo.yaml: Waymo val every 5th frame, 360 deg, the voxel grid
-0.1 / 0.1 / 0.15 with 150,000 voxels) and its SHIFT_COOR z set by rule G, as items 135 / 136:
-  S_tgt = g_src + S_src - g_tgt = Lyft-40 -1.706 (item 34's stats job) + O_L40's 1.87 - Waymo -0.021 (item 136's 400 TRAIN
-  frames; equals 20261007_01's), rounded to 2 decimals.
+One EVAL-ONLY twin, FULLY RESOLVED (no _BASE_CONFIG_): the Waymo oracle O2's resolved config (centerpoint-sourceonly-waymo2waymo,
+31624 / 31811, 2 GPUs, epoch 7, as item 136) with DATA_CONFIG_TAR replaced by O_L40's Lyft-40 val block (all 3,150 val frames,
+the block that scored O_L40's 76.60 / 76.66) and its SHIFT_COOR z set by rule G, as items 135 / 136:
+  S_tgt = g_src + S_src - g_tgt = Waymo -0.021 (item 136) + O2's 0.0 - Lyft-40 -1.706 (item 34's stats job), rounded to 2 decimals.
 
     python analysis/make_item146_configs.py            # inside the container, from ST3D/tools: writes the file
     python analysis/make_item146_configs.py --check    # exit 1 if the written file differs from what this would write
@@ -20,24 +20,26 @@ sys.path.insert(0, '.')
 import _init_path  # noqa: F401,E402
 import make_factorswap_pl_configs as fs  # noqa: E402
 import make_item135_configs as m135  # noqa: E402
+import make_item136_configs as m136  # noqa: E402
 
 OUT_DIR = 'cfgs/da-ieee-access-analysis/item146'
-N2W = 'cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes2waymo.yaml'
-G_WAYMO = -0.021                 # analysis/ground_height_offset.py, 400 Waymo TRAIN frames (item 136)
-NAME = 'ol40-on-waymo-ruleg'
-JOBS = m135.JOBS['lyft40']       # (31978, 32128)
+NAME = 'w-on-lyft40-ruleg'
+JOBS = m136.JOBS                 # O2 (31624, 31811)
 SEEDS = (666, 667)
-EPOCH = 30
-# procedure checks, run first: (tag, cfg, job, epoch, stats, logged Car BEV R40 at IoU 0.7)
-#   O_L40 seed 667 on its own Lyft-40 val (in-run on node13, a6000; item 135's check): the detector and its config;
-#   the nuScenes source-only detector 25743 under AdaBN on Waymo through the N->W config (item 84, 45.3004; item 143 read
-#   45.2996): the Waymo block, its TRAIN statistics and the metric of Table 6's W rows.
-CHECKS = [('i146chk_OL40own_none_s667_32128', fs.L40_ORACLE, 32128, EPOCH, 'none', 76.6579),
-          ('i146chk_N2W_target_s666_25743', N2W, 25743, 20, 'target', 45.3004)]
+EPOCH = m136.EPOCH               # 7
+I135_L64 = 'cfgs/da-ieee-access-analysis/item135/centerpoint-item135-ol40-on-lyft64-ruleg.yaml'
+# procedure checks, run first: (tag, cfg, job, epoch, stats, logged Car BEV R40 at IoU 0.7), each reference scored on an
+# a6000_ada node, as this job runs:
+#   the Waymo detector O2 s666 on nuScenes (item 84, 38003, node03; item 136's first check): the detector;
+#   O_L40 s667 on its own Lyft-40 val (in-run, 32128, node13; item 135's check): the Lyft-40 val block and its metric;
+#   O_L40 s666 under AdaBN on Lyft-64 (item 135, 41309, node02): the AdaBN procedure on a Lyft TRAIN split.
+CHECKS = [('i146chk_W2N_none_s666_31624', m136.W2N, 31624, 7, 'none', 26.5782),
+          ('i146chk_OL40own_none_s667_32128', fs.L40_ORACLE, 32128, 30, 'none', 76.6579),
+          ('i146chk_OL40onL64_target_s666_31978', I135_L64, 31978, 30, 'target', 66.6991)]
 
 
 def rule_g():
-    return round(m135.ground('lyft40') + m135.src_shift('lyft40') - G_WAYMO, 2)
+    return round(m136.G['waymo'] + m136.src_shift() - m135.ground('lyft40'), 2)
 
 
 def path_of():
@@ -45,20 +47,20 @@ def path_of():
 
 
 def build():
-    body = fs.plain(fs.load(fs.L40_ORACLE))
+    body = fs.plain(fs.load(m136.W_ORACLE))
     for k in ('ROOT_DIR', 'LOCAL_RANK'):
         body.pop(k, None)
-    tar = fs.plain(fs.load(N2W).DATA_CONFIG_TAR)
+    tar = fs.plain(fs.load(fs.L40_ORACLE).DATA_CONFIG_TAR)
     shift = rule_g()
     tar['SHIFT_COOR'] = [0.0, 0.0, shift]
     why = ('SHIFT_COOR z %.2f by rule G: g_src %.3f + S_src %.2f - g_tgt %.3f (TRAIN clouds; the label-free height rule)'
-           % (shift, m135.ground('lyft40'), m135.src_shift('lyft40'), G_WAYMO))
+           % (shift, m136.G['waymo'], m136.src_shift(), m135.ground('lyft40')))
     body['DATA_CONFIG_TAR'] = tar
     header = ('# EVAL-ONLY twin, experiments_md 20261003_05 §5 item 146 (ANALYSIS, never trained on; target labels only '
-              'score): O_L40 (jobs %d / %d, epoch %d) scored on Waymo val. FULLY RESOLVED, generated by '
+              'score): the Waymo oracle O2 (jobs %d / %d, 2 GPUs, epoch %d) scored on Lyft-40 val. FULLY RESOLVED, generated by '
               'analysis/make_item146_configs.py: %s resolved, DATA_CONFIG_TAR replaced by the resolved DATA_CONFIG_TAR of %s, '
               'with %s. Statistics for AdaBN (adabn_eval.sh `target`) come from this block\'s TRAIN split.\n'
-              % (JOBS[0], JOBS[1], EPOCH, fs.L40_ORACLE, N2W, why))
+              % (JOBS[0], JOBS[1], EPOCH, m136.W_ORACLE, fs.L40_ORACLE, why))
     return header, body
 
 

@@ -1,19 +1,20 @@
-"""experiments_md T05 §5 item 146 reader, part 1: the Lyft-40 oracle O_L40 on Waymo, as trained and under full AdaBN, and the
-direction check (readings fixed in T05 before any score). Reads the adabn_eval logs and the direction JSON only.
+"""experiments_md T05 §5 item 146 reader, part 1 (W->L_40, the user's choice of 2026-12-22 ~02:45 JST): the Waymo oracle O2 on
+Lyft-40, as trained and under full AdaBN, and the direction check (readings fixed in T05 before any score). Reads the adabn_eval
+logs and the direction JSON only.
 
-R1, the direction: item 137's criterion on the pair L_40->W (analysis/item146_direction.py): "denser" if one Lyft-40 frame
-reaches Waymo in all 13 bins of 5 m from 5 to 70 m, else "sparser" with the parity depth N* and the cap N_cap; NOT READ
+R1, the direction: item 137's criterion on the pair W->L_40 (analysis/item146_direction.py): "denser" if one Waymo frame
+reaches Lyft-40 in all 13 bins of 5 m from 5 to 70 m, else "sparser" with the parity depth N* and the cap N_cap; NOT READ
 unless the run's procedure check and its validation (the six existing pairs) pass.
-R2, per seed: a = as trained (`none`), b = AdaBN (`target`), d = b - a; gap g = O_W - a with the Waymo oracle O2 by seed
-(31624 / 31811: 65.6287 / 65.6243); share = mean d / mean g. Item 135's words, unchanged:
+R2, per seed: a = as trained (`none`), b = AdaBN (`target`), d = b - a; gap g = O_L40 - a with the Lyft-40 oracle by seed
+(31978 / 32128: 76.6002 (in-run on rtx8000) / 76.6579); share = mean d / mean g. Item 135's words, unchanged:
   helps            d >= 2 at both seeds
   recovers most    helps and share >= 0.5   (the paper session's R2: half the gap or more, at least 2 AP at every seed)
   hurts            d <= -2 at both seeds
   does not help    |mean d| < 2 and the seeds' d within 3 of each other
   provisional      anything else (per-seed values printed)
-Checks, or the rows they cover are not read: 1. the two procedure checks within 0.05 of their logged values (O_L40 s667 on
-its own val, 76.6579; 25743 under AdaBN on Waymo through the N->W config, 45.3004); 2. every row has a Car block with three
-equal difficulty columns, `target` rows log 1,000 TRAIN frames, `none` rows log no statistics.
+Checks, or the rows they cover are not read: 1. the three procedure checks within 0.05 of their logged values (O2 s666 on
+nuScenes, 26.5782; O_L40 s667 on its own val, 76.6579; O_L40 s666 under AdaBN on Lyft-64, 66.6991); 2. every row has a Car
+block with three equal difficulty columns, `target` rows log 1,000 TRAIN frames, `none` rows log no statistics.
 R3 (the method minus the source-only detector under AdaBN) is read when the method rows exist.
 
     python3 analysis/item146_read.py <eval job id> [ROOT]     # writes ROOT/read_item146.{json,txt}; ROOT /home/koyama/data/item146
@@ -31,7 +32,7 @@ from item42_collect import read_log  # noqa: E402
 
 ROOT = Path('/home/koyama/data/item146')
 SEEDS = (666, 667)
-ORACLE = {666: 65.6287, 667: 65.6243}      # Waymo oracle O2 31624 / 31811 on Waymo val (manuscript tab:main / tab:pairs)
+ORACLE = {666: 76.6002, 667: 76.6579}      # Lyft-40 oracle O_L40 31978 / 32128 on Lyft-40 val, epoch 30, in-run (T05 item 135)
 TOL = 0.05
 
 
@@ -94,9 +95,9 @@ def r1(root):
     if not p.exists():
         return dict(word='NOT READ: no direction output')
     res = json.load(open(p))
-    name = next((k for k in res['pairs'] if k.startswith('L_40->W')), None)
+    name = next((k for k in res['pairs'] if k.startswith('W->L_40')), None)
     if name is None:
-        return dict(word='NOT READ: no L_40->W pair in the output')
+        return dict(word='NOT READ: no W->L_40 pair in the output')
     c = res['pairs'][name]
     pc = res['procedure_check']
     ok = bool(pc) and all(v.get('passed', False) for v in pc.values()) and res['validation'].get('passed', False)
@@ -107,9 +108,9 @@ def r1(root):
     if not ok:
         out['word'] = 'NOT READ: procedure check or validation failed'
     elif c['cls'] == 'denser':
-        out['word'] = 'denser: lattice thinning to Waymo\'s lattice, with the equal-density control'
+        out['word'] = 'denser: lattice thinning to Lyft-40\'s lattice, with the equal-density control'
     elif c['N_star'] is None:
-        out['word'] = 'sparser, parity not reached within Lyft\'s stored sweeps (10): the depth goes to the user'
+        out['word'] = 'sparser, parity not reached within the accumulation grid: the depth goes to the user'
     else:
         out['word'] = 'sparser: accumulation at min(N*, N_cap) = %d' % min(c['N_star'], c['N_cap'])
     return out
@@ -133,9 +134,9 @@ def main(job, root=ROOT):
     json.dump(out, open(root / 'read_item146.json', 'w'), indent=1, default=str)
     f = lambda v: '--' if v is None else '%.2f' % v  # noqa: E731
     R1, R2 = out['R1'], out['R2']
-    lines = ['item 146 part 1, eval job %s: O_L40 (31978 / 32128, epoch 30) on Waymo val, Car BEV AP_R40 IoU 0.7 (3D beside)' % job,
+    lines = ['item 146 part 1, eval job %s: O2 (31624 / 31811, epoch 7) on Lyft-40 val, Car BEV AP_R40 IoU 0.7 (3D beside)' % job,
              '', 'checks:'] + ['  %s: %s (logged %.4f) -> %s' % (c['tag'], f(c['value']), c['logged'], c['passed']) for c in checks]
-    lines += ['', 'R1, direction (%s): %s' % (R1.get('pair', 'L_40->W'), R1['word'])]
+    lines += ['', 'R1, direction (%s): %s' % (R1.get('pair', 'W->L_40'), R1['word'])]
     if 'ratio_N1' in R1:
         lines.append('  N = 1 bins >= 1: %d / 13, minimum %.2f; N* %s, N*_20 %s, N_cap %s; ratios %s' % (
             R1['bins_ok'], R1['min_ratio'], R1['N_star'], R1['N_star20'], R1['N_cap'],
