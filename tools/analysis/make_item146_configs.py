@@ -1,5 +1,5 @@
 """experiments_md 20261003_05 §5 item 146: W->L_40 (Waymo -> Lyft-40), a held-out pair whose sparse sensor is not nuScenes.
-This session's user chose W->L_40 on 2026-12-22 ~02:45 JST (「失礼、Waymo->lyft40が良いです。」), replacing the L_40->W design of
+This session's user chose W->L_40 on 2026-12-22 03:53 JST (「失礼、Waymo->lyft40が良いです。」), replacing the L_40->W design of
 ST3D 7c56499 (its twin is in that commit; only its direction check ran). Design fixed in T05 before any score.
 Part 1 is ANALYSIS: eval only, nothing trained, target labels only score.
 

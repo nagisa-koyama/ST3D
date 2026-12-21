@@ -1,5 +1,5 @@
 """Item 146 (experiments_md 20261003_05 §5 item 146): is Waymo denser or sparser than Lyft-40, and at which parity depth?
-(W->L_40 since 2026-12-22 ~02:45 JST, the user's choice; the L_40->W version ran once at ST3D 7c56499 as job 41735.)
+(W->L_40 since 2026-12-22 03:53 JST, the user's choice; the L_40->W version ran once at ST3D 7c56499 as job 41735.)
 
 ANALYSIS, CPU only. item 137's criterion and code unchanged (analysis/item137_direction_parity.py, the rule of the paper's
 Appendix A as Section S-sec:s-rules states it): densities on the voxel input (each side's own SHIFT_COOR, x, y, z inside

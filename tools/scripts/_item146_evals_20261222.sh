@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# experiments_md 20261003_05 §5 item 146, W->L_40 (the user's choice, 2026-12-22 ~02:45 JST; design fixed in T05 before any
+# experiments_md 20261003_05 §5 item 146, W->L_40 (the user's choice, 2026-12-22 03:53 JST; design fixed in T05 before any
 # score): the Waymo oracle O2 (31624 / 31811, epoch 7) scored on Lyft-40 val (O_L40's val block, SHIFT_COOR by rule G), stats
 # `none` (as trained) and `target` (full AdaBN on 1,000 strided frames of Lyft-40's TRAIN split, eval-mode view, no labels),
 # inside one 1-GPU allocation. Rows, twin and tags from analysis/make_item146_configs.py --rows; the first three rows are the

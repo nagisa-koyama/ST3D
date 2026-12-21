@@ -1,4 +1,4 @@
-"""experiments_md T05 §5 item 146 reader, part 1 (W->L_40, the user's choice of 2026-12-22 ~02:45 JST): the Waymo oracle O2 on
+"""experiments_md T05 §5 item 146 reader, part 1 (W->L_40, the user's choice of 2026-12-22 03:53 JST): the Waymo oracle O2 on
 Lyft-40, as trained and under full AdaBN, and the direction check (readings fixed in T05 before any score). Reads the adabn_eval
 logs and the direction JSON only.
 
