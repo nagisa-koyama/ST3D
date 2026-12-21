@@ -1,0 +1,11 @@
+# experiments_md 20261003_05 §5 item 143, analysis 2: the IDENTITY setting of the equal-count control (bug-prevention rule 8).
+# NEVER TRAINED. The control with its count reference set to ACC's own training config: both histograms are ACC's, the keep
+# probability is 1 in every bin, and analysis/item143_eq_checks.py identity requires every training sample (points, voxels,
+# boxes) to equal ACC's on the same frames under the same seeds.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item143/centerpoint-item143-eq-nuscenes2waymo.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2waymo.yaml
+    NUSCENES_N015:
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2waymo.yaml

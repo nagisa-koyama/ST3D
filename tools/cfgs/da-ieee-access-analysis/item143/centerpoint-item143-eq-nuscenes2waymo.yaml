@@ -1,0 +1,75 @@
+# experiments_md 20261003_05 §5 item 143, analysis 2: EQ, the equal-count control for accumulation. ANALYSIS (a control,
+# rule M7), not a method row. Asked by the paper session, approved by its user (「解析2も実施」, 2026-12-21).
+#
+# The accumulation teacher's training config (29354 / 38469, centerpoint-accum-procdepth-nuscenes2waymo.yaml: Boston 22 /
+# Singapore 17 sweeps, per-object motion compensation) plus, per platform, a per-bin random drop to the single-sweep
+# source's in-grid points:
+#   - sample_points_hist_based after shuffle_points: keep probability min(ref / src, 1) per 1.5-m bin of horizontal range,
+#     src = this platform's accumulated in-grid points per frame, ref = the same platform at MAX_SWEEPS 1
+#     (centerpoint-item143-acc-1sweep-reference.yaml, block = this platform; HIST_DIST_REFERENCE_CFG / _BLOCK, item 127),
+#     both measured over 1,000 strided TRAIN frames in training mode inside the voxel grid, z included (HIST_DIST_IN_GRID);
+#   - drop_empty_gt_boxes after it (MIN_POINTS 1): a box the thinning empties is dropped, as the zero-point filter drops
+#     a box without points in S's single sweep and ACC's accumulated cloud.
+# Everything else is ACC's (tests/test_item143_eq_configs.py). Scored with ACC's own scoring configs (KITTI:
+# centerpoint-accum-procdepth-nuscenes2kitti.yaml; Waymo at rule G: centerpoint-accum-procdepth-st3d-nuscenes2waymo.yaml).
+# Trained as ACC: 2 GPUs x 3, per-GPU BN (no --sync_bn, the user's exception for this pairing), seed 666 without and seed 667
+# with --ddp_sampler_seed, 20 epochs.
+#
+# Legal: nuScenes (source) clouds and labels only; the depths are ACC's (legal), the count reference is the source itself.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2waymo.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        HIST_DIST_ON_THE_FLY: True
+        HIST_DIST_IN_GRID: True
+        HIST_DIST_FRAMES: 1000
+        HIST_DIST_BINS: 50
+        HIST_DIST_MAX_DIST: 75.0
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/item143/centerpoint-item143-acc-1sweep-reference.yaml
+        HIST_DIST_REFERENCE_BLOCK: NUSCENES_N008
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+            - NAME: sample_points_hist_based
+              MIN_HIST_BIN_FRACTION: 0.01
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1
+            - NAME: transform_points_to_voxels
+              VOXEL_SIZE: [0.1, 0.1, 0.15]
+              MAX_POINTS_PER_VOXEL: 10
+              MAX_NUMBER_OF_VOXELS: {
+                'train': 150000,
+                'test': 150000
+              }
+    NUSCENES_N015:
+        HIST_DIST_ON_THE_FLY: True
+        HIST_DIST_IN_GRID: True
+        HIST_DIST_FRAMES: 1000
+        HIST_DIST_BINS: 50
+        HIST_DIST_MAX_DIST: 75.0
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/item143/centerpoint-item143-acc-1sweep-reference.yaml
+        HIST_DIST_REFERENCE_BLOCK: NUSCENES_N015
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+            - NAME: sample_points_hist_based
+              MIN_HIST_BIN_FRACTION: 0.01
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1
+            - NAME: transform_points_to_voxels
+              VOXEL_SIZE: [0.1, 0.1, 0.15]
+              MAX_POINTS_PER_VOXEL: 10
+              MAX_NUMBER_OF_VOXELS: {
+                'train': 150000,
+                'test': 150000
+              }
