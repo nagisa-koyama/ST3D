@@ -28,6 +28,7 @@ input-space accumulation already removed).
 import argparse
 import datetime
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -36,6 +37,7 @@ sys.path.insert(0, str(TOOLS)); sys.path.insert(0, str(TOOLS.parent))
 import _init_path  # noqa: F401,E402  (also installs the allocator guard)
 
 import numpy as np  # noqa: E402
+import torch  # noqa: E402
 import wandb  # noqa: E402
 
 from eval_utils import eval_utils  # noqa: E402
@@ -75,8 +77,23 @@ def parse_args():
                         '--bev_mask cone each BatchNorm2d over the cone cells (T05 item 80); the evaluation input is '
                         'unchanged. With --stats source, the SOURCE train clouds are cropped to the target cone after '
                         "the source loader's own accumulation (T05 item 144)")
+    p.add_argument('--eval_seed', type=int, default=None,
+                   help='fix the test-time point draw: numpy, random and torch are seeded with this value right before '
+                        'the evaluation pass, after any re-estimation, so a `none` and a `target` scoring of one '
+                        'checkpoint draw the same points (needs --workers 0, so the draw runs in this process; T05 '
+                        'item 145, after item 111)')
     p.add_argument('--set', dest='set_cfgs', default=None, nargs=argparse.REMAINDER)
     return p.parse_args()
+
+
+def fix_eval_draw(seed):
+    """Seed every generator the evaluation input may draw from (sample_points draws with np.random).
+
+    With --workers 0 the val loader's __getitem__ runs in this process, so the draw then depends only on `seed`, not on
+    what the statistics pass consumed before it (T05 item 111: two such scorings are bitwise identical)."""
+    np.random.seed(seed)
+    random.seed(seed)
+    torch.manual_seed(seed)
 
 
 def eval_dataset_config():
@@ -113,6 +130,9 @@ def check_args(args):
     # --stats source (item 144): the source TRAIN clouds cropped to the TARGET's cone, plain re-estimation of every BN.
     if args.stats_point_crop != 'none' and (args.stats not in ('target', 'source') or args.layers):
         raise SystemExit('--stats_point_crop needs --stats target or source and every layer (no --layers)')
+    # in DataLoader workers the draw is seeded from a per-run base seed, so a fixed draw needs the main process (item 111)
+    if getattr(args, 'eval_seed', None) is not None and args.workers != 0:   # getattr: callers that predate the flag
+        raise SystemExit('--eval_seed needs --workers 0')
 
 
 def main():
@@ -137,7 +157,7 @@ def main():
                tags=common_utils.wandb_tags(cfg, 'adabn_eval', cfg_file=args.cfg_file))
     wandb.config.update({'adabn': dict(stats=args.stats, stats_frames=args.stats_frames, mix=args.mix, ckpt=args.ckpt,
                                        layers=args.layers, bev_mask=args.bev_mask,
-                                       stats_point_crop=args.stats_point_crop)})
+                                       stats_point_crop=args.stats_point_crop, eval_seed=args.eval_seed)})
     for k, v in vars(args).items():
         logger.info(f'{k:16} {v}')
     log_config_to_file(cfg, logger=logger)
@@ -204,6 +224,10 @@ def main():
                 var.mul_(args.mix).add_((1 - args.mix) * var0)
             logger.info(f'[adabn] statistics mixed: {args.mix} x new + {1 - args.mix} x saved')
 
+    if args.eval_seed is not None:
+        fix_eval_draw(args.eval_seed)
+        logger.info(f'[adabn] eval draw fixed: numpy, random and torch seeded {args.eval_seed} before the evaluation '
+                    f'pass, workers {args.workers}')
     eval_utils.eval_one_epoch(cfg, model, test_loader, epoch_id, logger, dist_test=False,
                               result_dir=out_dir, save_to_file=False, args=args)
     logger.info(f'[adabn] done: {out_dir}')
