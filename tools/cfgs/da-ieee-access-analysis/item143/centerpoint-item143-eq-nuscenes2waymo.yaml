@@ -10,6 +10,10 @@
 #     both measured over 1,000 strided TRAIN frames in training mode inside the voxel grid, z included (HIST_DIST_IN_GRID);
 #   - drop_empty_gt_boxes after it (MIN_POINTS 1): a box the thinning empties is dropped, as the zero-point filter drops
 #     a box without points in S's single sweep and ACC's accumulated cloud.
+#   - MIN_HIST_BIN_FRACTION 0.0 (not the family's 0.01): every bin that both histograms populate is thinned. At 0.01 the
+#     0-1.5-m bin was left whole (the single sweep holds 0.58 points per frame there after the ego-point removal, under 1 % of
+#     its mean bin, while the accumulated cloud holds 2,988 from the other sweeps' positions), and the count gate read 1.46 x
+#     S's points at 0-5 m (CPU job 41631, Singapore; the other 0-70-m bins 0.96-1.01). A bin empty on either side keeps rate 1.
 # Everything else is ACC's (tests/test_item143_eq_configs.py). Scored with ACC's own scoring configs (KITTI:
 # centerpoint-accum-procdepth-nuscenes2kitti.yaml; Waymo at rule G: centerpoint-accum-procdepth-st3d-nuscenes2waymo.yaml).
 # Trained as ACC: 2 GPUs x 3, per-GPU BN (no --sync_bn, the user's exception for this pairing), seed 666 without and seed 667
@@ -36,7 +40,7 @@ DATA_CONFIGS:
                 'test': False
               }
             - NAME: sample_points_hist_based
-              MIN_HIST_BIN_FRACTION: 0.01
+              MIN_HIST_BIN_FRACTION: 0.0
             - NAME: drop_empty_gt_boxes
               MIN_POINTS: 1
             - NAME: transform_points_to_voxels
@@ -63,7 +67,7 @@ DATA_CONFIGS:
                 'test': False
               }
             - NAME: sample_points_hist_based
-              MIN_HIST_BIN_FRACTION: 0.01
+              MIN_HIST_BIN_FRACTION: 0.0
             - NAME: drop_empty_gt_boxes
               MIN_POINTS: 1
             - NAME: transform_points_to_voxels

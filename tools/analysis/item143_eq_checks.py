@@ -61,12 +61,16 @@ def compare_samples(d1, d2):
     return bad
 
 
-def calibration_check(src, tgt, rate, frac=0.01):
-    """The keep probability is below 1 in every bin that both histograms populate (>= frac of their mean bin)."""
+def calibration_check(src, tgt, rate, min_share=0.001):
+    """The keep probability is below 1 in every bin holding >= min_share of the SOURCE's points: no populated source bin is
+    left whole. (Until 2026-12-21 15:48 it read only bins that both sides populated above 1 % of their mean bin, the
+    processor's guard, so it passed the 0-1.5-m bin that the guard left whole; CPU job 41631's gate caught it.)"""
     src, tgt, rate = (np.asarray(x, dtype=np.float64) for x in (src, tgt, rate))
-    populated = (src >= frac * src.mean()) & (tgt >= frac * tgt.mean())
+    populated = src / max(src.sum(), 1e-12) >= min_share
     at_one = [int(i) for i in np.flatnonzero(populated & (rate >= 1.0))]
-    return dict(populated=int(populated.sum()), populated_at_or_above_1=at_one, passed=bool(populated.any() and not at_one))
+    kept_whole = float(src[rate >= 1.0].sum() / max(src.sum(), 1e-12))
+    return dict(populated=int(populated.sum()), populated_at_or_above_1=at_one, source_share_kept_whole=kept_whole,
+                passed=bool(populated.any() and not at_one))
 
 
 def gate_reading(eq_mean, ref_mean, edges):
@@ -227,7 +231,7 @@ def boxes(eq_cfg_path, block, n, out):
     ds = build(cfg, block, logger)
     np.random.seed(0); random.seed(0)
     src, tgt, rate, pcfg = calibrate(cfg, block, ds, logger)
-    cal = calibration_check(src, tgt, rate, pcfg.get('MIN_HIST_BIN_FRACTION', 0.01))
+    cal = calibration_check(src, tgt, rate)
 
     cap = {}
     queue = ds.data_processor.data_processor_queue
@@ -294,7 +298,7 @@ def boxes(eq_cfg_path, block, n, out):
     cb_, ca_ = np.asarray(car_before), np.asarray(car_after)
     res = dict(check='boxes', cfg=eq_cfg_path, block=block, frames=len(frames), calibration=cal,
                rate_min=float(rate.min()), rate_max=float(rate.max()),
-               rate_median_populated=float(np.median(rate[(src >= 0.01 * src.mean()) & (tgt >= 0.01 * tgt.mean())])),
+               rate_median_populated=float(np.median(rate[(src > 0) & (tgt > 0)])),
                points_kept_mean=float(np.mean(kept)), points_before_mean=float(np.mean(nbefore)),
                per_class={cfg.CLASS_NAMES[c]: dict(boxes_with_points_before=int(held[c]), emptied_by_thinning=int(emptied[c]),
                                                     emptied_share=float(emptied[c] / max(held[c], 1)),

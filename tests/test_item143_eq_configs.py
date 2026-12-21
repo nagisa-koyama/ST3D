@@ -65,7 +65,7 @@ def test_eq_adds_only_the_count_match():
                                            'transform_points_to_voxels']
         assert [p['NAME'] for p in pa] == ['mask_points_and_boxes_outside_range', 'shuffle_points',
                                            'sample_points_hist_based', 'drop_empty_gt_boxes', 'transform_points_to_voxels']
-        assert pa[2] == {'NAME': 'sample_points_hist_based', 'MIN_HIST_BIN_FRACTION': 0.01}
+        assert pa[2] == {'NAME': 'sample_points_hist_based', 'MIN_HIST_BIN_FRACTION': 0.0}   # every populated bin thinned
         assert pa[3] == {'NAME': 'drop_empty_gt_boxes', 'MIN_POINTS': 1}
         assert [pa[0], pa[1], pa[4]] == pb
     assert a == b
@@ -121,13 +121,24 @@ def test_compare_samples():
 
 def test_calibration_check():
     src = np.array([0.0, 100, 100, 100, 100])
-    tgt = np.array([0.0, 5, 5, 5, 0.01])
-    rate = np.array([1.0, 0.05, 0.05, 0.05, 1.0])   # bin 0 empty, bin 4 guarded on the target side
-    r = chk.calibration_check(src, tgt, rate)
-    assert r['passed'] and r['populated'] == 3
-    r = chk.calibration_check(src, tgt, np.array([1.0, 0.05, 1.0, 0.05, 1.0]))
+    tgt = np.array([0.0, 5, 5, 5, 5])
+    r = chk.calibration_check(src, tgt, np.array([1.0, 0.05, 0.05, 0.05, 0.05]))   # bin 0 empty on both sides
+    assert r['passed'] and r['populated'] == 4
+    r = chk.calibration_check(src, tgt, np.array([1.0, 0.05, 1.0, 0.05, 0.05]))
     assert not r['passed'] and r['populated_at_or_above_1'] == [2]
     assert not chk.calibration_check(np.zeros(3), np.zeros(3), np.ones(3))['passed']
+
+
+def test_calibration_check_catches_a_guarded_source_bin():
+    """CPU job 41628 (Singapore, MIN_HIST_BIN_FRACTION 0.01) passed the old check while the 0-1.5-m bin stayed whole: the single
+    sweep holds 0.58 points per frame there (under 1 % of its mean bin) and the accumulated cloud 2,988; the gate 41631 then
+    read 1.46 x S's points at 0-5 m. Its first bins, in points per frame."""
+    src = np.array([2987.6, 16451.7, 56553.2, 59691.0] + [8066.0] * 46)
+    tgt = np.array([0.58, 678.82, 4233.53, 4135.40] + [471.3] * 46)
+    rate = np.array([1.0, 0.0413, 0.0749, 0.0693] + [0.058] * 46)
+    r = chk.calibration_check(src, tgt, rate)
+    assert not r['passed'] and r['populated_at_or_above_1'] == [0]
+    assert r['source_share_kept_whole'] == pytest.approx(src[0] / src.sum())
 
 
 def test_gate_reading():
@@ -165,3 +176,19 @@ def test_gate_end_to_end(tmp_path):
     assert chk.gate(a, b, o) == 1
     _measure(a, 'NUSCENES_N015', ref, True, 'NUSCENES_N015')   # blocks differ
     assert chk.gate(a, b, o) == 1
+
+
+def test_eq_processor_thins_the_near_bin():
+    """With EQ's MIN_HIST_BIN_FRACTION 0.0 the processor's rate in the 0-1.5-m bin is tgt / src (about 0.0002), not 1."""
+    from types import SimpleNamespace
+    from pcdet.datasets.processor.data_processor import DataProcessor
+    pcfg = [p for p in load(EQ).DATA_CONFIGS.NUSCENES_N015.DATA_PROCESSOR if p.NAME == 'sample_points_hist_based'][0]
+    src = np.array([2987.6, 16451.7, 0.0] + [8066.0] * 47)
+    tgt = np.array([0.58, 678.82, 0.0] + [471.3] * 47)
+    me = SimpleNamespace(hist_dist_src=src, hist_dist_tgt=tgt, hist_fg_src=None, hist_fg_tgt=None, hist_bg_src=None,
+                         hist_bg_tgt=None)
+    rate = DataProcessor.per_bin_sample_rate(me, pcfg)
+    assert rate[0] == pytest.approx(0.58 / 2987.6) and rate[1] == pytest.approx(678.82 / 16451.7)
+    assert rate[2] == 1.0 and np.isfinite(rate).all()
+    old = DataProcessor.per_bin_sample_rate(me, {'MIN_HIST_BIN_FRACTION': 0.01})
+    assert old[0] == 1.0   # the family's guard leaves the bin whole
