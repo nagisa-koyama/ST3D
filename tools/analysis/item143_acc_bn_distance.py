@@ -14,7 +14,7 @@ r >= 1.25 on both at both), else "partly". Against the oracle, q = D(ACC_k) / D(
 q >= 2 on both at both, "at the oracle" if q <= 1.25 on both at both, else "between". The same words by block (3D
 backbone, 2D backbone, head) and for the first layer are secondary. STACK and the pseudo-labelled students (PL) are
 printed beside, with no word. The AP under AdaBN (Car BEV R40 at 0.7, the middle column) is read from each log, beside.
-Analysis 2 (R5, added at 15:37 JST 2026-12-21, before any EQ row trained): the equal-count control EQ (41633 / 41634) on N->K
+Analysis 2 (R5, added at 15:37 JST 2026-12-21, before any EQ row trained): the equal-count control EQ (41648 / 41649) on N->K
 and N->W, r = D(EQ_k) / D(S_k) with the same words; D(EQ) / D(ACC) and D(EQ) / D(STACK) beside, no word
 (item143_eq_readings.json).
 
@@ -54,7 +54,7 @@ ROWS = [
     ('NK', 'STACK', 666, 26966, 'i143_k_stack_target_s666_26966', 20),
     ('NK', 'STACK', 667, 38103, 'i143_k_stack_target_s667_38103', 20),
     ('NK', 'PL', 666, 38624, 'i105a_S38624_target', 20), ('NK', 'PL', 667, 38627, 'i105a_S38627_target', 20),
-    ('NK', 'EQ', 666, 41633, 'i143_k_eq_target_s666_41633', 20), ('NK', 'EQ', 667, 41634, 'i143_k_eq_target_s667_41634', 20),
+    ('NK', 'EQ', 666, 41648, 'i143_k_eq_target_s666_41648', 20), ('NK', 'EQ', 667, 41649, 'i143_k_eq_target_s667_41649', 20),
     ('NW', 'S', 666, 25743, 'i84_n2w_ada_25743', 20), ('NW', 'S', 667, 31818, 'i84_n2w_ada_31818', 20),
     ('NW', 'S', 668, 32207, 'i84_n2w_ada_32207', 20),
     ('NW', 'ACC', 666, 29354, 'i101_T_s666_29354_target', 20), ('NW', 'ACC', 667, 38469, 'i101_T_s667_38469_target', 20),
@@ -62,7 +62,7 @@ ROWS = [
     ('NW', 'STACK', 666, 26966, 'i143_w_stack_target_s666_26966', 20),
     ('NW', 'STACK', 667, 38103, 'i143_w_stack_target_s667_38103', 20),
     ('NW', 'PL', 666, 29511, 'i107_n2w_plain_29511', 20), ('NW', 'PL', 667, 40089, 'i107_n2w_plain_40089', 20),
-    ('NW', 'EQ', 666, 41633, 'i143_w_eq_target_s666_41633', 20), ('NW', 'EQ', 667, 41634, 'i143_w_eq_target_s667_41634', 20),
+    ('NW', 'EQ', 666, 41648, 'i143_w_eq_target_s666_41648', 20), ('NW', 'EQ', 667, 41649, 'i143_w_eq_target_s667_41649', 20),
     ('PF', 'S', 666, 26389, 'i84_pf_ada_26389', 115), ('PF', 'S', 667, 32124, 'i84_pf_ada_32124', 115),
     ('PF', 'ACC', 666, 41381, 'i141_s2f_plain_41381', 115), ('PF', 'ACC', 667, 41382, 'i141_s2f_plain_41382', 115),
     ('PF', 'O', 666, 29328, 'i100_G_O_s666_29328', 115), ('PF', 'O', 667, 29603, 'i100_G_O_s667_29603', 115),

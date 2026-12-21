@@ -174,5 +174,5 @@ def test_eq_rows_get_the_pair_words(tmp_path, monkeypatch):
 
 def test_declared_eq_rows():
     eq = {(p, s): (j, t) for p, d, s, j, t, _ in R.ROWS if d == 'EQ'}
-    assert eq == {('NK', 666): (41633, 'i143_k_eq_target_s666_41633'), ('NK', 667): (41634, 'i143_k_eq_target_s667_41634'),
-                  ('NW', 666): (41633, 'i143_w_eq_target_s666_41633'), ('NW', 667): (41634, 'i143_w_eq_target_s667_41634')}
+    assert eq == {('NK', 666): (41648, 'i143_k_eq_target_s666_41648'), ('NK', 667): (41649, 'i143_k_eq_target_s667_41649'),
+                  ('NW', 666): (41648, 'i143_w_eq_target_s666_41648'), ('NW', 667): (41649, 'i143_w_eq_target_s667_41649')}
