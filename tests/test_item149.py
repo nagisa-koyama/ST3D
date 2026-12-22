@@ -292,3 +292,18 @@ def test_rule_a_and_student_configs_agree_apart_from_the_cuts(tmp_path):
         assert sst == I.rule_a_cfg(t)['SELF_TRAIN']
     finally:
         os.chdir(cwd)
+
+
+def test_committed_student_config_is_the_rule_a_pass_config_with_41989s_cuts():
+    I, cwd = _item149()
+    try:
+        s = I.plain(I.load(I.STUDENT_CFG))
+        a = I.rule_a_cfg(I.load(I.TEACHER_CFG))
+        sst, ast = s.pop('SELF_TRAIN'), a.pop('SELF_TRAIN')
+        assert s == a
+        assert sst['SCORE_THRESH'] == [0.18, 0.37, 0.39] and sst['NEG_THRESH'] == [0.151, 0.162, 0.163]   # job 41989
+        sst['SCORE_THRESH'], sst['NEG_THRESH'] = ast['SCORE_THRESH'], ast['NEG_THRESH']
+        assert sst == ast
+        assert s['DATA_CONFIG_TAR']['USE_PSEUDO_LABEL'] is True and s['OPTIMIZATION']['NUM_EPOCHS'] == 30
+    finally:
+        os.chdir(cwd)
