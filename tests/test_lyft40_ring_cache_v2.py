@@ -70,3 +70,24 @@ def test_entry_of_a_synthetic_40_beam_scan_passes_the_loaders_check(monkeypatch,
     keep = RP.ring_pattern_keep(stem, raw, entry, {'N_RINGS': 40, 'SPACING_DEG': 1.33, 'AZ_RES_DEG': 0.332},
                                 rng=np.random.RandomState(0))
     assert 0 < keep.sum() < len(raw)
+
+
+def test_a_file_ending_in_a_partial_row_is_read_as_the_loader_reads_it(monkeypatch, tmp_path):
+    """Lyft val host-a011_lidar1_1233090652702363606 holds 53,145 rows + 3 floats (job 41984 died on it: item 124's reader
+    reshapes the whole file). The tool must take the loader's array (partial row dropped) and flag the frame."""
+    xyz, ring, fr, _ = G40.scan40(monkeypatch, 40.0, 1)
+    raw = np.zeros((len(xyz), 5), np.float32)
+    raw[:, :3] = xyz
+    f = tmp_path / 'host-x_lidar1_2.bin'
+    np.concatenate([raw.ravel(), np.float32([1.0, 2.0, 3.0])]).astype(np.float32).tofile(f)
+    inf = {'lidar_path': 'host-x_lidar1_2.bin'}
+    monkeypatch.setattr(T.V.v1tool, 'ROOT', str(tmp_path) + '/')
+    T._S['frames'], T._S['prm'] = [(inf, fr)], G40.PRM40
+    stem, rec, entry = T.one_frame(0)
+    assert rec['partial_row'] and rec['n'] == len(raw) and entry['n'] == len(raw) and rec['rings'] == 40
+    RP.check_entry(stem, entry, raw, 40)
+    # a whole file keeps item 124's input check and is not flagged
+    g = tmp_path / 'host-x_lidar1_3.bin'
+    raw.tofile(g)
+    T._S['frames'] = [({'lidar_path': 'host-x_lidar1_3.bin'}, fr)]
+    assert not T.one_frame(0)[1]['partial_row']

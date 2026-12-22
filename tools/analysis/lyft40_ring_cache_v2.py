@@ -57,7 +57,12 @@ def one_frame(k):
     stem = inf['lidar_path'].split('/')[-1].replace('.bin', '')
     raw = C64.raw_rows(V.v1tool.ROOT + inf['lidar_path'])
     p = raw[:, :3].astype(np.float64)
-    assert np.array_equal(p, V.v1tool.load(inf)), '%s: the loader array is not item 124\'s input' % stem
+    # A file that ends in a partial row (one Lyft val frame, host-a011_lidar1_1233090652702363606: 53,145 rows + 3 floats;
+    # no train frame) is read as the loader reads it, the partial row dropped. Item 124 never read such a file, so its input
+    # check applies to whole files only (T05 §5 item 149).
+    whole = os.path.getsize(V.v1tool.ROOT + inf['lidar_path']) % 20 == 0
+    if whole:
+        assert np.array_equal(p, V.v1tool.load(inf)), '%s: the loader array is not item 124\'s input' % stem
     res = V.v2_40(p, fr, _S['prm'])
     assert len(res.ring) == len(raw), (stem, len(res.ring), len(raw))
     counts = C64.segments(res.ring, len(res.lev))
@@ -70,7 +75,8 @@ def one_frame(k):
            'lev_max': float(np.max(res.lev)) if len(res.lev) else None,
            'kept_lev_min': float(np.min(res.lev[kr])) if len(kr) else None,
            'kept_lev_max': float(np.max(res.lev[kr])) if len(kr) else None,
-           'min_ring_points': int(counts.min()) if len(counts) else 0, 'tilt_deg': res.info.get('tilt_deg')}
+           'min_ring_points': int(counts.min()) if len(counts) else 0, 'tilt_deg': res.info.get('tilt_deg'),
+           'partial_row': not whole}
     entry = {'n': int(len(raw)), 'crc32': C64.xyz_crc32(raw), 'counts': counts, 'lev': np.asarray(res.lev, np.float64)}
     return stem, rec, entry
 
