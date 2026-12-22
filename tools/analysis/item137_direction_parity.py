@@ -247,6 +247,10 @@ def target_frame(job):
     if kind == 'nuscenes':
         root, path = ref
         return dsp.target_hist(dsp._ns_load(root, path, 1.5), geo, np.array([1.0, 0]), np.array([0, 1.0]), FOV360)
+    if kind == 'pandaset':                              # item 147: Pandar64 as the target, 360 deg (rule A)
+        seq, frame, device = ref
+        return dsp.target_hist(dsp.pd_points(seq, frame, dsp.pd_pose(seq, frame), device), geo, np.array([1.0, 0]),
+                               np.array([0, 1.0]), FOV360)
     raise ValueError(kind)
 
 
@@ -287,6 +291,18 @@ def target_jobs(b, n):
     if kind == 'waymo':
         d = waymo_dir(b)
         return [(kind, (d, s, i), geo) for s, i in waymo_anchor_files(b, n)], FOV360
+    if kind == 'pandaset':
+        # item 147: Pandar64 (LIDAR_DEVICE 0) as the target, scored over 360 deg under rule A; the TRAIN frames drawn as
+        # source_jobs draws them (seeded, not strided: a stride aliases onto a few positions of the 80-frame sequences).
+        # PandarGT (device 1) is scored in its cone and is not a target here.
+        device = int(b['LIDAR_DEVICE'])
+        assert device == 0 and not b.get('EVAL_FOV_FILTER', False), 'only Pandar64 over 360 deg is a target here'
+        frames = []
+        for s in list(b['SEQUENCES']['train']):
+            frames += [(s, f) for f in sorted(int(p.name[:2]) for p in (dsp.PD_ROOT / s / 'lidar').glob('*.pkl.gz'))]
+        rng = np.random.default_rng(20261017)
+        pick = [frames[i] for i in sorted(rng.choice(len(frames), min(n, len(frames)), replace=False))]
+        return [(kind, (s, f, device), geo) for s, f in pick], FOV360
     raise ValueError(kind)
 
 
