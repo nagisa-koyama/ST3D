@@ -75,6 +75,22 @@ def one_frame(k):
     return stem, rec, entry
 
 
+def run_frames(sel, raw, prm40, workers, t0, every=2000):
+    """one_frame over the infos `sel` in a fork pool: (records, {stem: cache entry})."""
+    _S['frames'] = [(i, {'sweeps': (i.get('sweeps') or [])[:1], 'next_raw': raw.neighbour(i['lidar_path'].split('/')[-1],
+                                                                                           'next')}) for i in sel]
+    _S['prm'] = prm40
+    recs, cache = [], {}
+    with mp.get_context('fork').Pool(workers) as pool:
+        for j, (stem, rec, entry) in enumerate(pool.imap(one_frame, range(len(sel)), chunksize=16)):
+            recs.append(rec)
+            cache[stem] = entry
+            if (j + 1) % every == 0:
+                print('%d / %d frames, %.0f s' % (j + 1, len(sel), time.time() - t0), flush=True)
+    assert len(cache) == len(sel), 'duplicate frame stems'
+    return recs, cache
+
+
 def hist(a):
     return {str(int(k)): int(v) for k, v in zip(*np.unique(a, return_counts=True))}
 
@@ -109,6 +125,12 @@ def main():
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--explore', default='/home/koyama/data/lyft_rings/explore_20261010.json')
     ap.add_argument('--item124', default=ITEM124_ALL)
+    ap.add_argument('--split', choices=['train', 'val'], default='train',
+                    help='val: the 40-beam frames of lyft_infos_val.pkl (T05 §5 item 149), after a reproduction of '
+                         '--train_cache on --repro_frames strided TRAIN frames (item 124 covers TRAIN only, so its replay '
+                         'is not run); absent = train, unchanged')
+    ap.add_argument('--train_cache', default='/home/koyama/data/lyft_rings/v2_40beam/rings_v2_40beam.pkl')
+    ap.add_argument('--repro_frames', type=int, default=200)
     args = ap.parse_args()
     t0 = time.time()
     out = Path(args.out_dir)
@@ -121,30 +143,34 @@ def main():
     assert ref['mode'] == 'all' and ref['params_40'] == prm40, 'item 124\'s pass used other parameters'
     print('ST3D HEAD', sha, 'params 40', prm40, flush=True)
     raw = G.RawTables()
+    repro = None
+    if args.split == 'val':
+        pick = C64.strided([i for i in infos if V.v1tool.platform(i) == '40'], args.repro_frames)
+        _, again = run_frames(pick, raw, prm40, args.workers, t0)
+        repro = C64.reproduce(again, args.train_cache)
+        repro['train_cache'] = args.train_cache
+        print('REPRODUCE the train cache', json.dumps(repro), flush=True)
+        if not repro['match']:
+            print('this code does not rebuild the train cache: nothing written', flush=True)
+            sys.exit(1)
+        infos = pickle.load(open(V.v1tool.ROOT + 'lyft_infos_val.pkl', 'rb'))
     sel = [i for i in infos if V.v1tool.platform(i) == '40']
-    _S['frames'] = [(i, {'sweeps': (i.get('sweeps') or [])[:1], 'next_raw': raw.neighbour(i['lidar_path'].split('/')[-1],
-                                                                                           'next')}) for i in sel]
-    _S['prm'] = prm40
     del infos
-    print('40-beam train frames: %d' % len(sel), flush=True)
-    recs, cache = [], {}
-    with mp.get_context('fork').Pool(args.workers) as pool:
-        for j, (stem, rec, entry) in enumerate(pool.imap(one_frame, range(len(sel)), chunksize=16)):
-            recs.append(rec)
-            cache[stem] = entry
-            if (j + 1) % 2000 == 0:
-                print('%d / %d frames, %.0f s' % (j + 1, len(sel), time.time() - t0), flush=True)
-    assert len(cache) == len(sel), 'duplicate frame stems'
-    checks, match = replay(recs, ref)
-    print('REPLAY against item 124', json.dumps(checks), flush=True)
-    if not match:
-        print('the pass differs from item 124\'s: not the gated method, nothing written', flush=True)
-        sys.exit(1)
+    print('40-beam %s frames: %d' % (args.split, len(sel)), flush=True)
+    recs, cache = run_frames(sel, raw, prm40, args.workers, t0)
+    if args.split == 'train':
+        checks, match = replay(recs, ref)
+        print('REPLAY against item 124', json.dumps(checks), flush=True)
+        if not match:
+            print('the pass differs from item 124\'s: not the gated method, nothing written', flush=True)
+            sys.exit(1)
+    else:
+        checks = {'item124_replay': 'not run: item 124 covers TRAIN frames only; reproduce_train_cache instead'}
     kept = sorted(r['stem'] for r in recs if r['rings'] == N_RINGS)
     meta = {'method': 'lyft40_rings_v2_gate.v2_40 (recovery v2, variant v2, 40-beam sweep start = first stored point '
                       'azimuth - 0.5 deg x scan sign), as item 124 ran it (experiments_md T05 §5 items 124, 127; job 39944)',
             'explore': args.explore, 'params_40': prm40, 'st3d_head': sha, 'n_rings': N_RINGS, 'platform': '40',
-            'created': time.strftime('%Y-%m-%d %H:%M %Z')}
+            'split': args.split, 'reproduce_train_cache': repro, 'created': time.strftime('%Y-%m-%d %H:%M %Z')}
     pkl = out / 'rings_v2_40beam.pkl'
     with open(pkl, 'wb') as f:
         pickle.dump({'meta': meta, 'frames': cache}, f, protocol=4)

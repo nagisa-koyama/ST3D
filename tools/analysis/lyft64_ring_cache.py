@@ -112,6 +112,52 @@ def one_frame(k):
     return stem, rec, cache
 
 
+def strided(items, n):
+    """n items at an even stride through `items`, the first included (all of them if there are no more than n): the
+    reproduction sample of a --split val run (experiments_md T05 §5 item 149)."""
+    items = list(items)
+    if n <= 0 or len(items) <= n:
+        return items
+    step = len(items) / float(n)
+    return [items[int(k * step)] for k in range(n)]
+
+
+def reproduce(entries, train_cache, lev_tol_deg=1e-6):
+    """Entries recomputed now against the stored TRAIN cache (a --split val run's check that this code is the code that
+    built it): n, crc32 and the per-ring counts equal exactly, ring elevations within lev_tol_deg (floating-point sums can
+    differ in the last bits across CPU types; a changed ring assignment shows in the counts)."""
+    stored = pickle.load(open(train_cache, 'rb'))['frames']
+    bad = []
+    for stem, e in entries.items():
+        s = stored.get(stem)
+        if s is None:
+            bad.append((stem, 'not in the train cache'))
+            continue
+        for k in ('n', 'crc32'):
+            if e[k] != s[k]:
+                bad.append((stem, k))
+        if not np.array_equal(np.asarray(e['counts']), np.asarray(s['counts'])):
+            bad.append((stem, 'counts'))
+        el, sl = np.asarray(e['lev'], np.float64), np.asarray(s['lev'], np.float64)
+        if el.shape != sl.shape or (el.size and float(np.max(np.abs(el - sl))) > lev_tol_deg):
+            bad.append((stem, 'lev'))
+    return {'frames': len(entries), 'n_mismatch': len(bad), 'mismatches': bad[:20], 'lev_tol_deg': lev_tol_deg,
+            'match': len(entries) > 0 and not bad}
+
+
+def run_frames(frames, prm, workers, t0, every=500):
+    """one_frame over `frames` in a fork pool: (records, {stem: cache entry})."""
+    recs, cache = [], {}
+    with mp.get_context('fork').Pool(workers, initializer=init_worker, initargs=(frames, prm)) as pool:
+        for j, (stem, rec, c) in enumerate(pool.imap(one_frame, range(len(frames)), chunksize=8)):
+            recs.append(rec)
+            cache[stem] = c
+            if (j + 1) % every == 0:
+                print('%d / %d frames, %.0f s' % (j + 1, len(frames), time.time() - t0), flush=True)
+    assert len(cache) == len(frames), 'duplicate frame stems'
+    return recs, cache
+
+
 def init_worker(frames, prm):
     _STATE['frames'], _STATE['prm'] = frames, prm
 
@@ -196,6 +242,11 @@ def main():
     ap.add_argument('--explore', default='/home/koyama/data/lyft_rings/explore_20261010.json')
     ap.add_argument('--gate_json', default=GATE_JSON)
     ap.add_argument('--limit', type=int, default=0, help='first N frames only (smoke)')
+    ap.add_argument('--split', choices=['train', 'val'], default='train',
+                    help='val: the 64-beam frames of lyft_infos_val.pkl (T05 §5 item 149), after the gate replay and a '
+                         'reproduction of --train_cache on --repro_frames strided TRAIN frames; absent = train, unchanged')
+    ap.add_argument('--train_cache', default='/home/koyama/data/lyft_rings/v2_64beam/rings_v2_64beam.pkl')
+    ap.add_argument('--repro_frames', type=int, default=200)
     args = ap.parse_args()
     t0 = time.time()
     out = Path(args.out_dir)
@@ -211,27 +262,32 @@ def main():
     print('GATE REPLAY', json.dumps(rep), flush=True)
     assert rep['match'], 'the gate replay differs from the gate\'s per-frame records: not the gated method, stop'
 
+    repro = None
+    if args.split == 'val':
+        pick = strided([frame_of(i, raw) for i in infos if ldr.platform(i) == '64'], args.repro_frames)
+        _, again = run_frames(pick, prm, args.workers, t0)
+        repro = reproduce(again, args.train_cache)
+        repro['train_cache'] = args.train_cache
+        print('REPRODUCE the train cache', json.dumps(repro), flush=True)
+        if not repro['match']:
+            print('this code does not rebuild the train cache: nothing written', flush=True)
+            sys.exit(1)
+        infos = pickle.load(open(ldr.ROOT + 'lyft_infos_val.pkl', 'rb'))
     frames = [frame_of(i, raw) for i in infos if ldr.platform(i) == '64']
     del infos
     if args.limit:
         frames = frames[:args.limit]
-    print('64-beam train frames: %d (next pose missing on %d)' % (len(frames), sum(f['next_raw'] is None for f in frames)),
-          flush=True)
-    recs, cache = [], {}
-    with mp.get_context('fork').Pool(args.workers, initializer=init_worker, initargs=(frames, prm)) as pool:
-        for j, (stem, rec, c) in enumerate(pool.imap(one_frame, range(len(frames)), chunksize=8)):
-            recs.append(rec)
-            cache[stem] = c
-            if (j + 1) % 500 == 0:
-                print('%d / %d frames, %.0f s' % (j + 1, len(frames), time.time() - t0), flush=True)
-    assert len(cache) == len(frames), 'duplicate frame stems'
+    print('64-beam %s frames: %d (next pose missing on %d)' % (args.split, len(frames),
+                                                              sum(f['next_raw'] is None for f in frames)), flush=True)
+    recs, cache = run_frames(frames, prm, args.workers, t0)
     kept = sorted(r['stem'] for r in recs if r['rings'] == N_RINGS)
     assert all(s.split('_')[0] in ldr.H64 for s in kept)
 
     meta = {'method': 'lyft_rings_v2.recover, variant v2 (seam + attitude, centred motion through the previous and next '
                       'poses) as lyft64_rings_v2.gate ran it (experiments_md T05 §5 item 121, gate job 39925)',
             'explore': args.explore, 'params_64': prm, 'v2_config': lr2.Config().__dict__, 'st3d_head': sha,
-            'n_rings': N_RINGS, 'platform': '64', 'created': time.strftime('%Y-%m-%d %H:%M %Z')}
+            'n_rings': N_RINGS, 'platform': '64', 'split': args.split, 'reproduce_train_cache': repro,
+            'created': time.strftime('%Y-%m-%d %H:%M %Z')}
     pkl = out / 'rings_v2_64beam.pkl'
     with open(pkl, 'wb') as f:
         pickle.dump({'meta': meta, 'frames': cache}, f, protocol=4)

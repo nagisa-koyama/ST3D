@@ -74,6 +74,12 @@ def check_entry(stem, entry, points, n_rings):
             stem, len(entry['lev']), n_rings)
 
 
+def frame_rng(stem):
+    """The evaluation-time phase generator of one frame (RING_PATTERN.APPLY_AT_EVAL): seeded by crc32 of the lidar stem,
+    as the cache tools' frame-seeded phases (tools/analysis/lyft40_ring_cache_v2.phases), so a pass is reproducible."""
+    return np.random.default_rng(zlib.crc32(stem.encode()))
+
+
 def ring_pattern_keep(stem, points, entry, cfg, rng=None):
     """Keep mask of RING_PATTERN over one RAW Lyft LIDAR_TOP cloud (stored order, sensor frame, before any shift).
     Phases: two draws from `rng` (np.random by default, as the PandaSet loader), vertical first, as the gate."""

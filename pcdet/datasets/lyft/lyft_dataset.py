@@ -37,7 +37,13 @@ class LyftDataset(DatasetTemplate):
         # Rings index ONE stored scan, so either key requires LIDAR_CONFIG equal to the platform, one frame and
         # KEEP_FRAMES (exact-count frames); those are checked before any info is read. The cache is loaded here, in the
         # parent, so every training frame is checked against it before a loader exists.
-        self.ring_pattern_cfg = self.dataset_cfg.get('RING_PATTERN', None) if self.training else None
+        # RING_PATTERN.APPLY_AT_EVAL (opt-in, absent = training only as before; experiments_md T05 §5 item 149): the pattern
+        # and KEEP_FRAMES apply in evaluation mode too, the phases drawn per frame from a generator seeded by crc32 of the
+        # lidar stem, so a teacher pass over a labelled Lyft val split sees the lattice it trained on, reproducibly. Waymo's
+        # key of the same name does the same for Waymo val.
+        rp_cfg = self.dataset_cfg.get('RING_PATTERN', None)
+        self.ring_pattern_at_eval = rp_cfg is not None and bool(rp_cfg.get('APPLY_AT_EVAL', False))
+        self.ring_pattern_cfg = rp_cfg if (self.training or self.ring_pattern_at_eval) else None
         self.ring_fov_cut_cfg = self.dataset_cfg.get('RING_FOV_CUT', None) if self.training else None
         self._ring_cache = None
         ring_cfg = self.ring_pattern_cfg if self.ring_pattern_cfg is not None else self.ring_fov_cut_cfg
@@ -126,7 +132,7 @@ class LyftDataset(DatasetTemplate):
         cfg = self.dataset_cfg.get('KEEP_FRAMES', None)
         if cfg is None:
             return infos
-        if not self.training:
+        if not self.training and not getattr(self, 'ring_pattern_at_eval', False):
             self.logger.info('KEEP_FRAMES is a training-split list: not applied in %s mode' % self.mode)
             return infos
         from . import lyft_ring_pattern
@@ -222,11 +228,13 @@ class LyftDataset(DatasetTemplate):
 
         # RING_PATTERN: on the RAW sensor-frame scan in stored order, before LEVEL_COOR, SHIFT_COOR and augmentation,
         # so the zero-point GT filter in prepare_data recounts the thinned cloud (Lyft infos carry no point count).
-        if self.ring_pattern_cfg is not None and self.training:
+        if self.ring_pattern_cfg is not None and (self.training or self.ring_pattern_at_eval):
             from . import lyft_ring_pattern
             stem = Path(info['lidar_path']).stem
+            # training: np.random, as before; evaluation (APPLY_AT_EVAL): phases seeded by the frame, the same every pass
+            rng = None if self.training else lyft_ring_pattern.frame_rng(stem)
             points = points[lyft_ring_pattern.ring_pattern_keep(stem, points, self._ring_cache.get(stem, None),
-                                                                 self.ring_pattern_cfg)]
+                                                                 self.ring_pattern_cfg, rng=rng)]
         elif self.ring_fov_cut_cfg is not None and self.training:
             from . import lyft_ring_pattern
             stem = Path(info['lidar_path']).stem
