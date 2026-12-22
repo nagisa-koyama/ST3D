@@ -17,7 +17,9 @@ Checks (a scoring or row that fails one is not read):
   none / target, mix 1.0, no --layers / --bev_mask / --stats_point_crop, workers 0, eval_seed 1024 and the fixed-draw line,
   exit 0, Car AP present; `target`: "[adabn] statistics from 1000 of N train frames" with N as c2 counted, and 35 BN layers in
   the gap lines; `none`: no re-estimation. Rule-A targets: the scoring's rule-A line exists and its as-scored BEV / 3D equal
-  the logged AP within 0.01.
+  the logged AP within 0.03 / 0.10. Both are printed to two decimals, and the CPU evaluator swaps the rotated-IoU kernel:
+  kitti_eval_cpu.py documents ~0.03-0.08 on 3D, and 20261028_02 found BEV up to 0.015. (Until reader run 41709 it was 0.01
+  on both, which refused 8 PandaSet scorings at 0.01-0.06, a rounding step and the kernel's documented gap.)
 - c4, per row: |`none` BEV - the row's recorded value (items 98 / 118 / 120)| <= 1.5 AP.
 
 Readings, per target and seed k: the lattice term d = L - P (not Lyft-64) and the density term d = O - C1, from the `none`
@@ -39,7 +41,7 @@ from pathlib import Path
 
 ROOT = '/home/koyama/data/item145'
 A = 'cfgs/da-ieee-access-analysis/item98/'
-EVAL_SEED, LAYERS, NONE_TOL, AS_SCORED_TOL = 1024, 35, 1.5, 0.01
+EVAL_SEED, LAYERS, NONE_TOL, AS_SCORED_TOL = 1024, 35, 1.5, (0.03, 0.10)   # as-scored tolerance: BEV, 3D
 ORDER = ['W', 'L64', 'K', 'L40', 'P64', 'PGT']
 NAMES = {'W': 'Waymo', 'L64': 'Lyft-64', 'K': 'KITTI', 'L40': 'Lyft-40', 'P64': 'PandaSet-64', 'PGT': 'PandaSet-GT'}
 EPOCH = {'W': 7, 'K': 152, 'L40': 30, 'L64': 30, 'P64': 115, 'PGT': 115}
@@ -103,6 +105,11 @@ def parse_summary(path):
         num = lambda x: None if x == 'NA' else float(x)  # noqa: E731
         out[f[0]] = dict(bev=num(f[1]), d3=num(f[2]), pbev=num(f[3]), p3d=num(f[4]), exit=int(f[5]), wandb=f[6], stats=f[7])
     return out, ckpt, cfg
+
+
+def as_scored_ok(c, e):
+    """Check c3 for a rule-A target: the CPU table's as-scored BEV / 3D (c[0], c[1]) against the logged AP (e)."""
+    return abs(c[0] - e['bev']) <= AS_SCORED_TOL[0] + 1e-9 and abs(c[1] - e['d3']) <= AS_SCORED_TOL[1] + 1e-9
 
 
 def parse_protocols(path):
@@ -215,7 +222,7 @@ def read_group(root, t, seed, n_train):
                 if c is None:
                     bad.append('%s: no rule-A line' % lab)
                     continue
-                if abs(c[0] - e['bev']) > AS_SCORED_TOL or abs(c[1] - e['d3']) > AS_SCORED_TOL:
+                if not as_scored_ok(c, e):
                     bad.append('%s: as-scored %.2f / %.2f, logged %.2f / %.2f' % (lab, c[0], c[1], e['bev'], e['d3']))
                 v.update(as_scored=(e['bev'], e['d3']), bev=c[2], d3=c[3], pbev=p and p[2], p3d=p and p[3])
             val[s] = v

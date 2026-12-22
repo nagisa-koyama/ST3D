@@ -33,7 +33,8 @@ def default_ap(t, seed, row):
     return n, n - (1.0 if row in ('P', 'C1') else 0.5)
 
 
-def build(root, ap=default_ap, logs=None, as_scored_shift=0.0, smoke='c0 PASS: none 67.4889 / 51.4413', skip=()):
+def build(root, ap=default_ap, logs=None, as_scored_shift=0.0, smoke='c0 PASS: none 67.4889 / 51.4413', skip=(),
+          as_scored_shift_3d=0.0):
     root = Path(root)
     (root / 'smoke').mkdir(parents=True)
     (root / 'smoke' / 'summary.txt').write_text('# item 145 K seed 666\n' + ('# %s\n' % smoke if smoke else ''))
@@ -59,7 +60,8 @@ def build(root, ap=default_ap, logs=None, as_scored_shift=0.0, smoke='c0 PASS: n
                                                                        '1000_of_N_train' if s == 'target' else 'no_reestimation'))
                     text = (logs or {}).get((t, seed, row, s)) or log_text(t, row, s, ck)
                     (d / (lab + '.log')).write_text(text)
-                    car.append('%-50s %6.2f / %6.2f  %6.2f / %6.2f' % (lab, logged + as_scored_shift, logged - 15, v, v - 15))
+                    car.append('%-50s %6.2f / %6.2f  %6.2f / %6.2f' % (lab, logged + as_scored_shift,
+                                                                       logged - 15 + as_scored_shift_3d, v, v - 15))
             (d / 'summary.txt').write_text('\n'.join(summ) + '\n')
             if t in R.RULE_A:
                 (d / 'protocols_Car_1.txt').write_text('Pandar64 header\n' + '\n'.join(car) + '\n')
@@ -193,3 +195,14 @@ def test_tables_cover_every_row():
             assert (t, r) in R.CFG
     jobs = [j for v in R.JOBS.values() for j in v.values()]
     assert len(jobs) == len(set(jobs)) == 44
+
+
+def test_rule_a_as_scored_within_the_cpu_kernel_gap(tmp_path):
+    """Reader run 41709 refused 8 PandaSet scorings at 0.01-0.06 (BEV 0.02 once) under a 0.01 tolerance: a two-decimal
+    rounding step plus the CPU rotated-IoU kernel's documented gap. Those pass now; a larger gap still fails."""
+    assert R.report(build(tmp_path / 'a', as_scored_shift=0.02, as_scored_shift_3d=0.06)) == 0
+    assert R.report(build(tmp_path / 'b', as_scored_shift_3d=0.15)) == 1
+    assert R.as_scored_ok((26.96, 20.98), dict(bev=26.96, d3=20.97))      # 41709's L_target_38611
+    assert R.as_scored_ok((25.31, 21.17), dict(bev=25.31, d3=21.11))      # O_target_38488, the largest
+    assert R.as_scored_ok((21.69, 15.96), dict(bev=21.67, d3=15.96))      # P_none_38581, the BEV one
+    assert not R.as_scored_ok((21.75, 15.96), dict(bev=21.67, d3=15.96))
