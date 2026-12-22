@@ -185,3 +185,24 @@ def test_training_gates(tmp_path, kw, what):
     (tmp_path / 'trainlogs' / 'error_42003_x.txt').write_text(_train_log('S2', 668, **kw))
     r, res = _read(tmp_path)
     assert r.returncode == 1 and any(what in p for p in res['problems']), res['problems']
+
+
+def test_s2_config_is_the_accepted_calibration():
+    cal = json.load(open('/home/koyama/data/item148/cal/calibration.json'))
+    assert cal['passed'] and cal['accepted_az'] == 0.242
+    acc = [t for t in cal['trials'] if t['az'] == cal['accepted_az']][0]
+    assert CAL.accepted(acc['count'], cal['p_count']) and acc['bins_outside'] == []
+    text = open(CAL.S2_CFG).read()
+    assert CAL.S2_CFG == R.NUS_CFG['S2']
+    assert text.endswith(CAL.cfg_text(cal['accepted_az']))
+    sys.path.insert(0, '.')
+    import _init_path  # noqa: F401
+    from easydict import EasyDict
+    from pcdet.config import cfg_from_yaml_file
+    a, b = EasyDict(), EasyDict()
+    cfg_from_yaml_file(CAL.S2_CFG, a)
+    cfg_from_yaml_file(CAL.P_CFG, b)
+    assert (a.DATA_CONFIG.RING_PATTERN.SPACING_DEG, a.DATA_CONFIG.RING_PATTERN.AZ_RES_DEG) == (2.0, 0.242)
+    a.DATA_CONFIG.RING_PATTERN.update(SPACING_DEG=1.33, AZ_RES_DEG=0.332)
+    a.pop('_BASE_CONFIG_', None); b.pop('_BASE_CONFIG_', None)
+    assert json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)

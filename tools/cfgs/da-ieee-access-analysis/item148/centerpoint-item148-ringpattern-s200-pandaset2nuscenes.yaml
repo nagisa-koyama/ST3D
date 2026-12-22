@@ -1,0 +1,10 @@
+# Item 148 part B (experiments_md 20261003_05 §5 item 148), labelled ANALYSIS (a control): the P_s->N lattice row P
+# (centerpoint-ringpattern-pandaset2nuscenes.yaml, nuScenes' HDL-32E lattice 1.33 deg / 0.332 deg on Pandar64 channels)
+# rendered at a declared 2.0-deg spacing, the azimuth step calibrated so in-grid points per frame (0-70 m) match P's:
+# 0.242 deg, S2 / P 0.999 over 300 strided TRAIN frames (analysis/item148_calibrate.py, CPU job 41972; trial 1 at
+# 0.250 read 0.966). Everything else is P's. Source labels only.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-ringpattern-pandaset2nuscenes.yaml
+DATA_CONFIG:
+    RING_PATTERN:
+        SPACING_DEG: 2.0
+        AZ_RES_DEG: 0.242

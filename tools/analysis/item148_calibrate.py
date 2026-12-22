@@ -8,6 +8,8 @@ accept the first within 2 % of P's count; stop when none is, or when a step woul
 
     python analysis/item148_calibrate.py run [--frames 300] [--out /home/koyama/data/item148/cal]
     python analysis/item148_calibrate.py cfg <az>     # print the S2 config text for an accepted step
+    python analysis/item148_calibrate.py gate         # measure the committed S2 config; exit 1 unless its step is the
+                                                      # accepted one and its count is within 2 % of P's
 """
 import argparse
 import json
@@ -80,9 +82,33 @@ def run(frames, out):
     return 0 if chosen is not None else 1
 
 
+S2_CFG = 'cfgs/da-ieee-access-analysis/item148/centerpoint-item148-ringpattern-s200-pandaset2nuscenes.yaml'
+
+
+def gate(frames, out, cfg_file=S2_CFG):
+    cal = json.load(open(os.path.join(out, 'calibration.json')))
+    text = open(cfg_file).read()
+    step_ok = cal.get('accepted_az') is not None and ('AZ_RES_DEG: %.3f' % cal['accepted_az']) in text \
+        and ('SPACING_DEG: %.1f' % SPACING) in text
+    j = os.path.join(out, 'gate_s200.json')
+    A.measure(cfg_file, frames, j)
+    res = json.load(open(j))
+    cnt = in_grid(res)
+    r = A.reading(json.load(open(os.path.join(out, 'p_lattice.json')))['source']['points'], res['source']['points'],
+                  res['target']['points'])
+    trial = [t for t in cal['trials'] if t.get('az') == cal.get('accepted_az')]
+    g = dict(cfg=cfg_file, step_in_cfg=step_ok, count=cnt, ratio=cnt / cal['p_count'], passed=step_ok and accepted(cnt, cal['p_count']),
+             reproduces_trial=bool(trial) and abs(cnt - trial[0]['count']) < 1e-6,
+             bins_outside=[f'{5 * i}-{5 * i + 5}' for i in r['bins_outside']])
+    with open(os.path.join(out, 'gate.json'), 'w') as f:
+        json.dump(g, f, indent=1)
+    print(json.dumps(g, indent=1))
+    return 0 if g['passed'] else 1
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['run', 'cfg'])
+    ap.add_argument('mode', choices=['run', 'cfg', 'gate'])
     ap.add_argument('az', nargs='?', type=float)
     ap.add_argument('--frames', type=int, default=300)
     ap.add_argument('--out', default='/home/koyama/data/item148/cal')
@@ -90,4 +116,4 @@ if __name__ == '__main__':
     if a.mode == 'cfg':
         sys.stdout.write(cfg_text(a.az))
         sys.exit(0)
-    sys.exit(run(a.frames, a.out))
+    sys.exit(gate(a.frames, a.out) if a.mode == 'gate' else run(a.frames, a.out))
