@@ -265,3 +265,34 @@ def test_read_b_end_to_end():
     out = m.read_b(rows, lines)
     assert out['NK']['reading'] == 'near'
     assert out['NK']['beside']['S_A-S s666'][0] == -25.0 and 'S_A-S s668' not in out['NK']['beside']
+
+
+def test_read_b_reads_item143_eq_rows_with_b_words_and_leaves_the_acc_reading(tmp_path):
+    """Item 143 analysis 2, R6: EQ (as trained) gets B's words on d = EQ - S_A, EQ - ACC beside; ACC's reading unchanged."""
+    pkl = tmp_path / 'result.pkl'
+    pkl.write_bytes(b'x')
+    p = tmp_path / 'src.json'
+    p.write_text(__import__('json').dumps([dict(pair='NK', row='EQ', seed=666, train_job=41648, score_job=41650,
+                                                 result=str(pkl), logged_bev=68.4001)]))
+    assert m.manifest_b(str(p))[0]['row'] == 'EQ'          # the pre-R6 row list refused EQ
+    rows = []
+    for s in (666, 667):
+        rows += [scored('B', 'kitti', 'S_A', s, [60.0, 80, 75, 50, 20], pair='NK'),
+                 scored('B', 'kitti', 'ACC', s, [85.0, 90, 76, 51, 22], pair='NK'),
+                 scored('B', 'kitti', 'EQ', s, [61.0, 85, 79, 53, 21], pair='NK')]
+    lines = []
+    out = m.read_b(rows, lines)
+    assert out['NK']['reading'] == 'near'                   # ACC - S_A as before
+    assert out['NK']['reading_eq'] == 'far'                 # EQ - S_A: +1 near, +4 / +3 far at both seeds
+    assert out['NK']['eq_acc'][666] == [-24.0, -5.0, 3.0, 2.0, -1.0]
+    text = '\n'.join(lines)
+    assert 'READING EQ (NK, d = EQ - S_A): far' in text and 'EQ-ACC s667' in text
+    out = m.read_b([r for r in rows if not (r['row'] == 'EQ' and r['seed'] == 667)], [])
+    assert out['NK']['reading_eq'] == 'not testable'        # one EQ seed missing
+
+
+def test_read_b_without_eq_rows_prints_no_eq_lines():
+    rows = [scored('B', 'waymo', r, s, [50.0] * 5, pair='NW') for r in ('S_A', 'ACC') for s in (666, 667)]
+    lines = []
+    out = m.read_b(rows, lines)
+    assert 'reading_eq' not in out['NW'] and not any('EQ' in x for x in lines)

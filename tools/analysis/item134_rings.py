@@ -76,7 +76,7 @@ def manifest_a():
 
 # ---------------------------------------------------------------- manifest (B)
 
-B_ROWS = ('S', 'S_A', 'ACC', 'STACK', 'O', 'LN')
+B_ROWS = ('S', 'S_A', 'ACC', 'STACK', 'O', 'LN', 'EQ')   # EQ: item 143 analysis 2's equal-count control, as trained (R6)
 B_TARGET = {'NK': 'kitti', 'NW': 'waymo'}
 
 
@@ -378,7 +378,7 @@ def read_b(rows, lines, key='bev'):
         lines.append('   gate: ' + (', '.join('%s s%d FAIL/missing' % (r['row'], r['seed']) for r in bad) if bad else
                                     'all %d rows reproduce within %.2f' % (len(tr), TOL)))
         lines.append('   %-26s %s' % ('band', '  '.join('%7s' % b for b in LABELS)))
-        for k in sorted(v, key=lambda k: (('S', 'S_A', 'ACC', 'STACK', 'O', 'LN').index(k[0]), k[1])):
+        for k in sorted(v, key=lambda k: (B_ROWS.index(k[0]), k[1])):
             lines.append('   %-26s %s' % ('%s s%d' % k, fmt_list(v[k])))
         for s in SEEDS:
             lines.append('   %-26s %s' % ('d = ACC - S_A s%d' % s, fmt_list(d[s])))
@@ -395,6 +395,19 @@ def read_b(rows, lines, key='bev'):
             lines.append('   READING (%s): %s' % (pair, rd))
         res[pair] = dict(n_gt=n_gt, values={'%s s%d' % k: v[k] for k in v}, d=d, beside=beside, reading=rd,
                          gate={'%s s%d' % (r['row'], r['seed']): (r.get('reproduced'), r.get('diff')) for r in tr})
+        if any(k[0] == 'EQ' for k in v):
+            # Item 143 analysis 2, R6 (T05, fixed before any EQ number): B's words on d = EQ - S_A; EQ - ACC beside, no word.
+            d_eq = {s: diff(v.get(('EQ', s)), v.get(('S_A', s))) or [None] * 5 for s in SEEDS}
+            eq_acc = {s: diff(v.get(('EQ', s)), v.get(('ACC', s))) for s in SEEDS}
+            for s in SEEDS:
+                lines.append('   %-26s %s' % ('d = EQ - S_A s%d' % s, fmt_list(d_eq[s])))
+            for s in SEEDS:
+                if eq_acc[s] is not None:
+                    lines.append('   %-26s %s' % ('EQ-ACC s%d' % s, fmt_list(eq_acc[s])))
+            rd_eq = reading_b(d_eq, n_gt) if key == 'bev' else None
+            if key == 'bev':
+                lines.append('   READING EQ (%s, d = EQ - S_A): %s' % (pair, rd_eq))
+            res[pair].update(d_eq=d_eq, eq_acc=eq_acc, reading_eq=rd_eq)
     return res
 
 
