@@ -92,6 +92,11 @@ CHECKS = {
     'i147chk_W2own_none_s666_31624': (W_ORACLE, 31624, 7, 'none', 65.6287, False, 'O2 on its own val; the Waymo block (item 115)', 'W'),
 }
 TOL = 0.05
+# R1 pairs already read (items 137 / 146): item 147's run must reproduce each class and its N = 1 ratios within 0.001
+RECORDED_R1 = {'W->K': ('/home/koyama/data/item137/direction/item137_direction.json', 'W->K'),
+               'W->L_64': ('/home/koyama/data/item137/direction/item137_direction.json', 'W->L_64'),
+               'L_40->L_64': ('/home/koyama/data/item137/direction/item137_direction.json', 'L_40->L_64'),
+               'W->L_40': ('/home/koyama/data/item146/direction/item137_direction.json', 'W->L_40 at 1.68')}
 
 
 def main_source(dataset):

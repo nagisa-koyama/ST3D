@@ -8,7 +8,8 @@ Reads $OUT/direction/item137_direction.json (R1), $OUT/status.txt ("tag exit ckp
 for the four pairs already scored by the same procedure. Writes $OUT/read_item147.{json,txt}.
 
 R1, per pair: item 137's class ("denser" when one source frame reaches the target in all 13 bins of 5 m, 5-70 m). NOT READ
-unless the procedure check and the validation pass. A target is KEPT when it has at least one sparser and one denser source.
+unless the procedure check and the validation pass and the four pairs already read (items 137 / 146) reproduce their class and
+N = 1 ratios within 0.001. A target is KEPT when it has at least one sparser and one denser source.
 R2, per pair (main detector = the one-GPU detector of the source where it exists) and seed: a = as trained, b = full AdaBN,
 d = b - a, loss = oracle - a (oracle of the target paired by seed). The words, in this order (the paper session's rule; the
 spread test before "does not gain", as item 135's):
@@ -167,6 +168,13 @@ def r1(out):
         return dict(read=False, why='no direction output', classes={})
     res = json.load(open(p))
     ok = all(v.get('passed', False) for v in res['procedure_check'].values()) and res['validation'].get('passed', False)
+    rep = {}
+    for name, (path, key) in R.RECORDED_R1.items():
+        mine, rec = res['pairs'].get(name), json.load(open(path))['pairs'][key]
+        rep[name] = bool(mine and mine['cls'] == rec['cls'] and len(mine['rows'][0]['ratio']) == 13 and
+                         all(abs(a - b) <= 0.001 for a, b in zip(mine['rows'][0]['ratio'], rec['rows'][0]['ratio'])))
+    if not all(rep.values()):
+        ok = False
     classes, rows = {}, {}
     for d, t in R.direction_pairs():
         c = res['pairs'].get(R.direction_name(d, t))
@@ -175,8 +183,10 @@ def r1(out):
         classes[(d, t)] = c['cls']
         r = c['rows'][0]
         rows[R.direction_name(d, t)] = dict(cls=c['cls'], bins_ok=r['bins_ok'], min_ratio=r['min_ratio'], ratio=r['ratio'])
-    return dict(read=ok and len(classes) == 16, why='' if ok else 'procedure check or validation failed',
-                classes=classes, rows=rows, procedure_check=res['procedure_check'], validation=res['validation'])
+    return dict(read=ok and len(classes) == 16,
+                why='' if ok else 'procedure check, validation or a recorded pair failed (%s)' % rep,
+                classes=classes, rows=rows, procedure_check=res['procedure_check'], validation=res['validation'],
+                recorded_reproduced=rep)
 
 
 def main():

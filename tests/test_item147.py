@@ -143,13 +143,16 @@ def _log(car, cols_equal=True, stats=None, kitti=False, wandb='abcdefgh'):
 def test_reader_end_to_end(tmp_path):
     out = tmp_path
     cls = {R.direction_name(d, t): 'sparser' for d, t in R.direction_pairs()}
-    cls['W->L_64'] = 'denser'
-    cls['P_s->L_64'] = 'denser'
+    for k in ('W->L_64', 'P_s->L_64', 'W->L_40', 'L_64->L_40', 'P_s->L_40'):
+        cls[k] = 'denser'                 # Lyft-40 gets no sparser source, so only Lyft-64 is kept
+    pairs = {k: dict(cls=v, rows=[dict(N=1, bins_ok=13 if v == 'denser' else 3, min_ratio=1.1, ratio=[1.0] * 13)])
+             for k, v in cls.items()}
+    for name, (path, key) in R.RECORDED_R1.items():
+        pairs[name] = json.load(open(path))['pairs'][key]
     (out / 'direction').mkdir()
-    json.dump(dict(procedure_check={'kitti': {'passed': True}, 'waymo': {'passed': True}}, validation={'passed': True},
-                   pairs={k: dict(cls=v, rows=[dict(N=1, bins_ok=13 if v == 'denser' else 3, min_ratio=1.1,
-                                                    ratio=[1.0] * 13)]) for k, v in cls.items()}),
-              open(out / 'direction' / 'item137_direction.json', 'w'))
+    direction = dict(procedure_check={'kitti': {'passed': True}, 'waymo': {'passed': True}}, validation={'passed': True},
+                     pairs=pairs)
+    json.dump(direction, open(out / 'direction' / 'item137_direction.json', 'w'))
     (out / 'logs').mkdir()
     status = []
     vals = {}
@@ -182,6 +185,14 @@ def test_reader_end_to_end(tmp_path):
     assert res['R3']['L64']['reading'] == 'no direction split'          # P2 (denser) gains
     assert res['R4']['W1/W2 on L64']['words'][0] == 'does not gain'
     assert r.returncode == 0, r.stdout + r.stderr
+    # a recorded R1 pair that does not reproduce withholds R1, and with it the kept targets
+    bad = json.loads(json.dumps(direction))
+    bad['pairs']['W->K']['rows'][0]['ratio'][0] += 0.01
+    json.dump(bad, open(out / 'direction' / 'item137_direction.json', 'w'))
+    subprocess.run([sys.executable, str(TOOLS / 'analysis/item147_read.py'), '--out', str(out)], capture_output=True)
+    res = json.load(open(out / 'read_item147.json'))
+    assert res['R1']['read'] is False and res['kept'] == [] and res['R1']['recorded_reproduced']['W->K'] is False
+    json.dump(direction, open(out / 'direction' / 'item137_direction.json', 'w'))
     # a failed procedure check withholds every word
     (out / 'logs' / 'i147chk_OL64own_none_s666_31976.log').write_text(_log((60.0, 1.0)))
     r = subprocess.run([sys.executable, str(TOOLS / 'analysis/item147_read.py'), '--out', str(out)], capture_output=True,
