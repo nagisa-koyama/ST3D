@@ -342,14 +342,19 @@ def gate(eq_json, ref_json, out):
     return 0 if res['passed'] else 1
 
 
+def cli_block(token):
+    """The <block> argument: a DATA_CONFIGS entry, or '-' for a row with one DATA_CONFIG (item 151, P_s->P_f)."""
+    return None if token == '-' else token
+
+
 if __name__ == '__main__':
     cmd, a = sys.argv[1], sys.argv[2:]
     if cmd == 'identity':
-        sys.exit(identity(a[0], a[1], a[2], int(a[3]), a[4]))
+        sys.exit(identity(a[0], a[1], cli_block(a[2]), int(a[3]), a[4]))
     if cmd == 'refcheck':
-        sys.exit(refcheck(a[0], a[1], a[2], int(a[3]), a[4]))
+        sys.exit(refcheck(a[0], a[1], cli_block(a[2]), int(a[3]), a[4]))
     if cmd == 'boxes':
-        sys.exit(boxes(a[0], a[1], int(a[2]), a[3]))
+        sys.exit(boxes(a[0], cli_block(a[1]), int(a[2]), a[3]))
     if cmd == 'gate':
         sys.exit(gate(a[0], a[1], a[2]))
     sys.exit(__doc__)

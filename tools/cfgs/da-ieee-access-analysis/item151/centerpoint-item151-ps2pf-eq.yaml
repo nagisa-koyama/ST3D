@@ -1,0 +1,52 @@
+# experiments_md 20261003_05 §5 item 151: EQ on P_s->P_f, the single-sweep-density control for accumulation (item 143
+# analysis 2's design on this pair). ANALYSIS (a control, rule M7), not a method row. Asked by the paper session
+# (2026-12-24, relaying its user's 「はい。足りない対照は実行しましょう」); training rows on this session's user's approval.
+#
+# The accumulation row's training config (41381 / 41382, centerpoint-accum-pandaset-spin2flash-115ep-rule150k.yaml: Pandar64,
+# 2 sweeps, per-object motion compensation, voxel cap 150,000) plus a per-bin random drop to the single-sweep source's
+# in-grid points:
+#   - sample_points_hist_based after shuffle_points: keep probability min(ref / src, 1) per 1.5-m bin of horizontal range,
+#     src = this row's accumulated in-grid points per frame, ref = the single-sweep source-only rows' own config
+#     (26389 / 32124, centerpoint-pandaset-spin2flash.yaml; HIST_DIST_REFERENCE_CFG), both measured over 1,000 strided
+#     TRAIN frames in training mode inside the voxel grid, z included (HIST_DIST_IN_GRID), over the whole 360-deg cloud;
+#   - drop_empty_gt_boxes after it (MIN_POINTS 1): a box the thinning empties is dropped;
+#   - MIN_HIST_BIN_FRACTION 0.0: every bin that both histograms populate is thinned (item 143's fix f0424f9).
+# Everything else is the accumulation row's (tests/test_item151_configs.py). Trained as 41381 / 41382: 2 GPUs x 3, per-GPU
+# BN (no --sync_bn), no --ddp_sampler_seed, seeds 666 / 667, 115 epochs.
+#
+# Legal: PandaSet Pandar64 (source) clouds and labels only; the depth is the accumulation row's (rule M0-M7), the count
+# reference is the source itself.
+_BASE_CONFIG_: cfgs/da-ieee-access-b1/centerpoint-accum-pandaset-spin2flash-115ep-rule150k.yaml
+
+DATA_CONFIG:
+    HIST_DIST_ON_THE_FLY: True
+    HIST_DIST_IN_GRID: True
+    HIST_DIST_FRAMES: 1000
+    HIST_DIST_BINS: 50
+    HIST_DIST_MAX_DIST: 75.0
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
+
+    # Restated in full because YAML lists replace; the two inserted entries are the only change.
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.0
+
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 10
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 150000,
+            'test': 150000
+          }
