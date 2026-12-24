@@ -36,11 +36,21 @@ def parse_block(blk):
     return out
 
 
+WANDB = re.compile(r'Run data is saved locally in \S*run-\d{8}_\d{6}-(\w+)')
+
+
 def blocks(text):
     starts = [(m.start(), m.group(1)) for m in re.finditer(r'Performance of EPOCH\s*(\S+)', text)]
     for k, (s, ep) in enumerate(starts):
         e = starts[k + 1][0] if k + 1 < len(starts) else len(text)
         yield ep, text[s:e]
+
+
+def wandb_before(text, pos):
+    """The W&B run whose 'Run data is saved locally' line comes last before `pos` (a job that scores several
+    checkpoints opens one W&B run per scoring)."""
+    ids = [m.group(1) for m in WANDB.finditer(text, 0, pos)]
+    return ids[-1] if ids else ''
 
 
 def first(pat, text):
@@ -60,22 +70,27 @@ def headers(job):
 
 
 def job_rows(job):
+    """`job` is a Slurm job id (its tools/logs files) or the path of one log file (a scoring script's own per-scoring
+    log, e.g. /home/koyama/data/item84/p2n_ada_26533.log; the file name is then the job column)."""
     rows, seen = [], set()
-    for f in sorted(glob.glob('%s/output_%s_*.txt' % (LOGS, job)) + glob.glob('%s/error_%s_*.txt' % (LOGS, job))):
+    files = [job] if '/' in job else sorted(glob.glob('%s/output_%s_*.txt' % (LOGS, job)) +
+                                            glob.glob('%s/error_%s_*.txt' % (LOGS, job)))
+    for f in files:
         text = open(f, errors='replace').read().replace('\r', '\n')
         cfg = first(r'INFO\]\s+cfg_file\s+(\S+)', text)
         ckpt = first(r'INFO\]\s+ckpt\s+(\S+)', text) or first(r'INFO\]\s+pretrained_model\s+(\S+)', text)
         wb = first(r'Run data is saved locally in \S*run-\d{8}_\d{6}-(\w+)', text)
         for ep, blk in blocks(text):
             p = parse_block(blk)
+            wb_blk = wandb_before(text, text.find(blk)) or wb
             key = (ep, p['car_bev'], p['car_3d'], p['ped_bev'], p['ped_3d'])
             if key in seen or not p['car_bev']:
                 continue
             seen.add(key)
-            rows.append(dict(job=job, wandb=wb, block=len(rows), epoch=ep, cfg_file=cfg, ckpt=ckpt, log=f.split('/')[-1], **p))
+            rows.append(dict(job=job, wandb=wb_blk, block=len(rows), epoch=ep, cfg_file=cfg, ckpt=ckpt, log=f.split('/')[-1], **p))
     # A scoring script prints one header per scoring on stdout and the blocks on stderr: pair them by order only when the
     # counts agree (otherwise the label stays empty and the block is matched by its Car value).
-    h = headers(job)
+    h = headers(job) if '/' not in job else []
     if len(h) == len(rows):
         for r, lab in zip(rows, h):
             r['label'] = lab
