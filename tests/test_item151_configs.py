@@ -123,3 +123,39 @@ def test_reader_gates_on_an_accumulation_row_log():
         return
     bad = rd.train_gates(41381, 666)
     assert bad == ['job 41381: matched to the single-sweep config missing'], bad
+
+
+def test_frame_infos_finds_pandasets_frame_list():
+    """42463 died on `ds_id.infos`: PandaSet keeps its frames in `pandaset_infos`. frame_infos finds either."""
+    class PandaLike:
+        pandaset_infos = [{'lidar_path': 'a'}]
+
+    class NuscLike:
+        infos = [{'lidar_path': 'b'}]
+
+    assert chk.frame_infos(PandaLike()) is PandaLike.pandaset_infos
+    assert chk.frame_infos(NuscLike()) is NuscLike.infos
+    try:
+        chk.frame_infos(object())
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError('a dataset without a frame list must raise')
+
+
+def _sequence_start_share(n_frames_measured, n_seq=61, seq_len=80):
+    """Share of the gate's strided frames that are a sequence's first frame, on PandaSet's train split (61 x 80, in order)."""
+    frames = chk.strided(n_seq * seq_len, n_frames_measured)
+    return sum(1 for i in frames if i % seq_len == 0) / len(frames)
+
+
+def test_gate_frames_meet_sequence_starts_as_training_does():
+    """The accumulation row adds the PRECEDING frame, so a sequence start holds one sweep and EQ thins it to about half of S.
+    v1 measured 300 frames at stride 16, which divides 80: 20 % sequence starts against 1.25 % in training, and its gate (42467)
+    read 0.923 for that reason alone. The v2 runner's frame count must meet them at about the training share."""
+    import re
+    runner = open(os.path.join(TOOLS, 'scripts', '_item151_cpu_v2_20261224.sh')).read()
+    n = int(re.search(r'^N=(\d+)$', runner, re.M).group(1))
+    assert abs(_sequence_start_share(300) - 0.20) < 1e-9          # v1, the bug
+    assert 0.005 <= _sequence_start_share(n) <= 0.025, (n, _sequence_start_share(n))
+    assert '"$N"' in runner.split('measure_eq)')[1].split(';;')[0] and '"$N"' in runner.split('measure_ref)')[1].split(';;')[0]

@@ -177,7 +177,7 @@ def identity(id_cfg_path, acc_cfg_path, block, n, out):
     mism = []
     frames = strided(len(ds_id), n)
     for j, i in enumerate(frames):
-        assert ds_id.infos[i]['lidar_path'] == ds_acc.infos[i]['lidar_path']
+        assert frame_infos(ds_id)[i]['lidar_path'] == frame_infos(ds_acc)[i]['lidar_path']
         bad = compare_samples(ds_id[i], ds_acc[i])
         if bad:
             mism.append(dict(index=i, keys=bad))
@@ -197,11 +197,11 @@ def refcheck(ref_cfg_path, s_cfg_path, block, n, out):
     logger = common_utils.create_logger()
     ds_ref = build(load_cfg(ref_cfg_path), block, logger)
     ds_s = build(load_cfg(s_cfg_path), None, logger)
-    where = {info['lidar_path']: j for j, info in enumerate(ds_s.infos)}
+    where = {info['lidar_path']: j for j, info in enumerate(frame_infos(ds_s))}
     mism, missing = [], 0
     frames = strided(len(ds_ref), n)
     for c, i in enumerate(frames):
-        j = where.get(ds_ref.infos[i]['lidar_path'], None)
+        j = where.get(frame_infos(ds_ref)[i]['lidar_path'], None)
         if j is None:
             missing += 1
             continue
@@ -340,6 +340,15 @@ def gate(eq_json, ref_json, out):
           % (res['block'], ' '.join('%.3f' % x for x in r['ratio']), r['frame_ratio'], GATE_BAND, r['bins_outside'],
              problems, 'PASS' if res['passed'] else 'FAIL'))
     return 0 if res['passed'] else 1
+
+
+def frame_infos(ds):
+    """The dataset's per-frame info list: `infos` (nuScenes, Waymo, Lyft) or `pandaset_infos` (PandaSet). PandaSet has no
+    `infos`, so the identity check of item 151 died on it (job 42463)."""
+    for name in ('infos', 'pandaset_infos', 'kitti_infos'):
+        if hasattr(ds, name):
+            return getattr(ds, name)
+    raise AttributeError('%s has no per-frame info list (infos / pandaset_infos / kitti_infos)' % type(ds).__name__)
 
 
 def cli_block(token):
