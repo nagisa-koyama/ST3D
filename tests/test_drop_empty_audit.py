@@ -33,3 +33,11 @@ def test_counts_positives_without_points_and_those_in_the_grid():
 
 def test_no_boxes():
     assert mod.pre_empty_counts(np.zeros((0, 3)), np.zeros((0, 8)), [0, 0, 0, 1, 1, 1], 3, _in_box).sum() == 0
+
+
+def test_reads_every_platform_of_data_configs():
+    from easydict import EasyDict
+    one = EasyDict({'DATA_CONFIG': {'DATASET': 'A'}})
+    two = EasyDict({'DATA_CONFIGS': {'LYFT_40BEAM': {'DATASET': 'L'}, 'LYFT_64BEAM': {'DATASET': 'L'}}})
+    assert [k for k, _ in mod.data_configs(one)] == ['DATA_CONFIG']
+    assert [k for k, _ in mod.data_configs(two)] == ['LYFT_40BEAM', 'LYFT_64BEAM']

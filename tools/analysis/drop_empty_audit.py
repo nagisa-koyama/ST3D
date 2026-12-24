@@ -43,14 +43,25 @@ def pre_empty_counts(points_xyz, boxes, pcr, k, in_box):
     return out
 
 
+def data_configs(cfg):
+    """(name, data config) per source, as train.py reads them: DATA_CONFIG, or each platform of DATA_CONFIGS."""
+    if cfg.get('DATA_CONFIG', None):
+        return [('DATA_CONFIG', cfg.DATA_CONFIG)]
+    return list(cfg.DATA_CONFIGS.items())
+
+
 def run(cfg_path, n, logger):
-    import torch  # noqa: F401
     from easydict import EasyDict
     from pcdet.config import cfg_from_yaml_file
+    cfg = cfg_from_yaml_file(cfg_path, EasyDict())
+    return [dict(run_one(cfg, name, dcfg, n, logger), cfg=cfg_path, block=name) for name, dcfg in data_configs(cfg)]
+
+
+def run_one(cfg, name, dcfg, n, logger):
+    import torch  # noqa: F401
     from pcdet.datasets import build_dataloader
     from pcdet.ops.roiaware_pool3d import roiaware_pool3d_utils
-    cfg = cfg_from_yaml_file(cfg_path, EasyDict())
-    ds, _, _ = build_dataloader(dataset_cfg=cfg.DATA_CONFIG, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False,
+    ds, _, _ = build_dataloader(dataset_cfg=dcfg, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False,
                                 workers=0, logger=logger, training=True, model_ontology=cfg.get('ONTOLOGY'))
     queue = ds.data_processor.data_processor_queue
     names = [getattr(getattr(f, 'func', None), '__name__', '') for f in queue]
@@ -87,7 +98,7 @@ def run(cfg_path, n, logger):
                      'no_point_in_grid_per_frame': tot[2, j] / f,
                      'share_of_positives': (tot[2, j] / tot[0, j]) if tot[0, j] else None}
                  for j, c in enumerate(cfg.CLASS_NAMES)}
-    return {'cfg': cfg_path, 'frames': f, 'dataset_len': len(ds), 'steps': names,
+    return {'frames': f, 'dataset_len': len(ds), 'steps': names,
             'point_cloud_range': pcr.tolist(), 'per_class': per_class}
 
 
@@ -99,10 +110,10 @@ def main():
     out, n, cfgs = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
     res = []
     for c in cfgs:
-        r = run(c, n, logger)
-        res.append(r)
-        print(json.dumps({'cfg': c, 'frames': r['frames'],
-                          'Car': r['per_class'].get('Car')}, default=float), flush=True)
+        for r in run(c, n, logger):
+            res.append(r)
+            print(json.dumps({'cfg': c, 'block': r['block'], 'frames': r['frames'],
+                              'Car': r['per_class'].get('Car')}, default=float), flush=True)
         json.dump(res, open(out, 'w'), indent=1, default=float)
 
 
