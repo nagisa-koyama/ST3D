@@ -17,7 +17,7 @@ import re
 import sys
 
 LOGS = '/home/koyama/code/ST3D/tools/logs'
-FIELDS = ['job', 'block', 'label', 'epoch', 'car_bev', 'car_3d', 'ped_bev', 'ped_3d', 'cyc_bev', 'cfg_file', 'ckpt', 'log']
+FIELDS = ['job', 'wandb', 'block', 'label', 'epoch', 'car_bev', 'car_3d', 'ped_bev', 'ped_3d', 'cyc_bev', 'cfg_file', 'ckpt', 'log']
 SKIP_HEADER = re.compile(r'done|failures|code frozen|scoring seed|^=== *$', re.I)
 
 
@@ -65,13 +65,14 @@ def job_rows(job):
         text = open(f, errors='replace').read().replace('\r', '\n')
         cfg = first(r'INFO\]\s+cfg_file\s+(\S+)', text)
         ckpt = first(r'INFO\]\s+ckpt\s+(\S+)', text) or first(r'INFO\]\s+pretrained_model\s+(\S+)', text)
+        wb = first(r'Run data is saved locally in \S*run-\d{8}_\d{6}-(\w+)', text)
         for ep, blk in blocks(text):
             p = parse_block(blk)
             key = (ep, p['car_bev'], p['car_3d'], p['ped_bev'], p['ped_3d'])
             if key in seen or not p['car_bev']:
                 continue
             seen.add(key)
-            rows.append(dict(job=job, block=len(rows), epoch=ep, cfg_file=cfg, ckpt=ckpt, log=f.split('/')[-1], **p))
+            rows.append(dict(job=job, wandb=wb, block=len(rows), epoch=ep, cfg_file=cfg, ckpt=ckpt, log=f.split('/')[-1], **p))
     # A scoring script prints one header per scoring on stdout and the blocks on stderr: pair them by order only when the
     # counts agree (otherwise the label stays empty and the block is matched by its Car value).
     h = headers(job)
