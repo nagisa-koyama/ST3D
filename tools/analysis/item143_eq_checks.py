@@ -236,17 +236,22 @@ def boxes(eq_cfg_path, block, n, out):
     cap = {}
     queue = ds.data_processor.data_processor_queue
     names = [getattr(getattr(f, 'func', None), '__name__', '') for f in queue]
-    assert names.count('sample_points_hist_based') == 1 and names.index('drop_empty_gt_boxes') == \
-        names.index('sample_points_hist_based') + 1, names
+    assert names.count('sample_points_hist_based') == 1, names
+    si = names.index('sample_points_hist_based')
+    scfg = getattr(queue[si], 'keywords', {}).get('config') or {}
+    # Emptied boxes are dropped either by a drop_empty_gt_boxes step right after the thinning (items 143 / 146) or by the
+    # thinning step's own DROP_EMPTIED_GT_BOXES (item 151). Both ways the points and boxes are read around the thinning.
+    assert scfg.get('DROP_EMPTIED_GT_BOXES', False) or names[si + 1:si + 2] == ['drop_empty_gt_boxes'], names
 
     def wrap(f, name):
         def g(data_dict):
-            if name == 'sample_points_hist_based':
-                cap['before'] = data_dict['points'][:, :3].copy()
-            if name == 'drop_empty_gt_boxes':
-                cap['after'] = data_dict['points'][:, :3].copy()
-                cap['boxes_in'] = np.asarray(data_dict['gt_boxes']).copy()
-            return f(data_dict=data_dict)
+            if name != 'sample_points_hist_based':
+                return f(data_dict=data_dict)
+            cap['before'] = data_dict['points'][:, :3].copy()
+            cap['boxes_in'] = np.asarray(data_dict['gt_boxes']).copy()
+            out = f(data_dict=data_dict)
+            cap['after'] = out['points'][:, :3].copy()
+            return out
         return g
     ds.data_processor.data_processor_queue = [wrap(f, nm) for f, nm in zip(queue, names)]
 

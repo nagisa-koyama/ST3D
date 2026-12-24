@@ -9,7 +9,9 @@
 #     src = this row's accumulated in-grid points per frame, ref = the single-sweep source-only rows' own config
 #     (26389 / 32124, centerpoint-pandaset-spin2flash.yaml; HIST_DIST_REFERENCE_CFG), both measured over 1,000 strided
 #     TRAIN frames in training mode inside the voxel grid, z included (HIST_DIST_IN_GRID), over the whole 360-deg cloud;
-#   - drop_empty_gt_boxes after it (MIN_POINTS 1): a box the thinning empties is dropped;
+#   - DROP_EMPTIED_GT_BOXES on that step: a box the thinning empties is dropped. A box that holds no point before the
+#     thinning is kept, as the accumulation row trains it (drop_empty_gt_boxes, listed here until ST3D 649b9da, dropped those
+#     too, about 0.4 Car boxes per frame; the identity check 42473 caught it);
 #   - MIN_HIST_BIN_FRACTION 0.0: every bin that both histograms populate is thinned (item 143's fix f0424f9).
 # Everything else is the accumulation row's (tests/test_item151_configs.py). Trained as 41381 / 41382: 2 GPUs x 3, per-GPU
 # BN (no --sync_bn), no --ddp_sampler_seed, seeds 666 / 667, 115 epochs.
@@ -26,7 +28,7 @@ DATA_CONFIG:
     HIST_DIST_MAX_DIST: 75.0
     HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
 
-    # Restated in full because YAML lists replace; the two inserted entries are the only change.
+    # Restated in full because YAML lists replace; the inserted entry is the only change.
     DATA_PROCESSOR:
         - NAME: mask_points_and_boxes_outside_range
           REMOVE_OUTSIDE_BOXES: True
@@ -39,9 +41,7 @@ DATA_CONFIG:
 
         - NAME: sample_points_hist_based
           MIN_HIST_BIN_FRACTION: 0.0
-
-        - NAME: drop_empty_gt_boxes
-          MIN_POINTS: 1
+          DROP_EMPTIED_GT_BOXES: True
 
         - NAME: transform_points_to_voxels
           VOXEL_SIZE: [0.1, 0.1, 0.15]

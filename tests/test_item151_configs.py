@@ -56,10 +56,9 @@ def test_eq_adds_only_the_count_match():
     pa, pb = da.pop('DATA_PROCESSOR'), db.pop('DATA_PROCESSOR')
     assert [p['NAME'] for p in pb] == ['mask_points_and_boxes_outside_range', 'shuffle_points', 'transform_points_to_voxels']
     assert [p['NAME'] for p in pa] == ['mask_points_and_boxes_outside_range', 'shuffle_points', 'sample_points_hist_based',
-                                       'drop_empty_gt_boxes', 'transform_points_to_voxels']
-    assert pa[2] == {'NAME': 'sample_points_hist_based', 'MIN_HIST_BIN_FRACTION': 0.0}
-    assert pa[3] == {'NAME': 'drop_empty_gt_boxes', 'MIN_POINTS': 1}
-    assert [pa[0], pa[1], pa[4]] == pb
+                                       'transform_points_to_voxels']
+    assert pa[2] == {'NAME': 'sample_points_hist_based', 'MIN_HIST_BIN_FRACTION': 0.0, 'DROP_EMPTIED_GT_BOXES': True}
+    assert [pa[0], pa[1], pa[3]] == pb
     assert a == b
 
 
@@ -159,3 +158,56 @@ def test_gate_frames_meet_sequence_starts_as_training_does():
     assert abs(_sequence_start_share(300) - 0.20) < 1e-9          # v1, the bug
     assert 0.005 <= _sequence_start_share(n) <= 0.025, (n, _sequence_start_share(n))
     assert '"$N"' in runner.split('measure_eq)')[1].split(';;')[0] and '"$N"' in runner.split('measure_ref)')[1].split(';;')[0]
+
+
+def _thinning_processor(rate_at_5m):
+    """A DataProcessor holding only what sample_points_hist_based reads: rate 1 everywhere except the 4.5-6.0 m bin."""
+    from pcdet.datasets.processor.data_processor import DataProcessor
+    import numpy as np
+    dp = object.__new__(DataProcessor)
+    dp.training = True
+    dp.hist_dist_src = np.ones(50)
+    dp.hist_dist_tgt = np.ones(50)
+    dp.hist_dist_tgt[3] = rate_at_5m
+    dp.hist_max_dist = 75.0
+    dp.hist_fg_src = dp.hist_fg_tgt = dp.hist_bg_src = dp.hist_bg_tgt = None
+    return dp
+
+
+def _scene():
+    """Box A at 5 m holding 20 points (all in the thinned bin), box B at 20 m holding none, both Car; 30 points at 30 m."""
+    import numpy as np
+    rng = np.random.RandomState(0)
+    a = np.c_[5.0 + rng.uniform(-0.4, 0.4, 20), rng.uniform(-0.4, 0.4, 20), rng.uniform(-0.4, 0.4, 20), np.zeros(20)]
+    far = np.c_[30.0 + rng.uniform(-1, 1, 30), rng.uniform(-1, 1, 30), np.zeros(30), np.zeros(30)]
+    boxes = np.array([[5.0, 0, 0, 1.0, 1.0, 1.0, 0, 1], [20.0, 0, 0, 1.0, 1.0, 1.0, 0, 1]], dtype=np.float32)
+    return {'points': np.vstack([a, far]).astype(np.float32), 'gt_boxes': boxes}
+
+
+def test_thinning_drops_only_the_boxes_it_empties():
+    """42473: drop_empty_gt_boxes after the thinning also dropped boxes that held no point before it (B). The sampler's
+    DROP_EMPTIED_GT_BOXES drops A (emptied by the thinning) and keeps B; with the key absent nothing is dropped."""
+    import numpy as np
+    cfg = {'MIN_HIST_BIN_FRACTION': 0.0, 'DROP_EMPTIED_GT_BOXES': True}
+    np.random.seed(0)
+    out = _thinning_processor(1e-12).sample_points_hist_based(_scene(), config=cfg)
+    assert len(out['points']) == 30
+    assert out['gt_boxes'][:, 0].tolist() == [20.0]
+    np.random.seed(0)
+    out = _thinning_processor(1e-12).sample_points_hist_based(_scene(), config={'MIN_HIST_BIN_FRACTION': 0.0})
+    assert len(out['gt_boxes']) == 2
+    np.random.seed(0)
+    out = _thinning_processor(1.0).sample_points_hist_based(_scene(), config=cfg)    # the identity: nothing emptied
+    assert len(out['points']) == 50 and len(out['gt_boxes']) == 2
+
+
+def test_dropping_emptied_boxes_draws_no_random_number():
+    """The kept points must not depend on the key: the drop runs after the one draw of the thinning."""
+    import numpy as np
+    np.random.seed(3)
+    a = _thinning_processor(0.5).sample_points_hist_based(_scene(), config={'MIN_HIST_BIN_FRACTION': 0.0})
+    after_a = np.random.rand()
+    np.random.seed(3)
+    b = _thinning_processor(0.5).sample_points_hist_based(
+        _scene(), config={'MIN_HIST_BIN_FRACTION': 0.0, 'DROP_EMPTIED_GT_BOXES': True})
+    assert np.array_equal(a['points'], b['points']) and np.random.rand() == after_a
