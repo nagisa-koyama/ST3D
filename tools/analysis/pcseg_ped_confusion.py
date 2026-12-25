@@ -51,8 +51,9 @@ SEG_POINTS = '/home/koyama/data/pcseg/pred_pts/seg_points_s3.json'
 CLASS_TERMS = '/home/koyama/data/pcseg/xtask/seg_class_terms_v1.json'
 SECTOR_STEP = 19.83                                          # deg between the sectors' simultaneous rays
 TURN = 1.0                                                   # deg back from the extreme = the sweep has turned
-LINES_PER_FRAME = (60, 300)                                  # PandarGT: about 130 lines from top to bottom, top rows twice
+LINES_PER_FRAME = (60, 200)                                  # PandarGT, the sector with most: about 130, top rows twice
 LINES_CHECK = [('002', 10), ('019', 40), ('035', 10), ('064', 60)]
+LINES_CHECK_VAL = [('101', 42), ('101', 43), ('101', 44), ('101', 45)]       # geometry only: near returns, bottom rows
 
 
 # --- pure helpers (tests/test_pcseg_ped_confusion.py) ---------------------------------------------------------------
@@ -147,44 +148,55 @@ def matched_reading(d_match, d_points, coverage):
     return 'unclear'
 
 
-def _scan_lines(az, t, step, turn, gap_ms, speed, slack):
-    """Line id per point (stored order). az deg, t ms. Follows the middle sector's azimuth phi: each point is one of
-    az - step, az, az + step, whichever is nearest to the running phi."""
+def _scan_lines(az, t, step, amp, turn, gap_ms, speed, slack):
+    """3 * (line of the sector) + sector per point (stored order). az deg, t ms. The sector (0 right, 1 middle, 2 left)
+    is the one whose ray would bring the common azimuth phi = az - (sector - 1) * step nearest to the running phi, among
+    those with |phi| <= amp. Each sector's own azimuth is followed for the turns, because the distance between the
+    sectors is not constant: it shrinks to 18.6 deg on the bottom rows, where the middle one sweeps to 12.4 deg
+    (VAL 101/43)."""
     n = len(az)
-    line = np.zeros(n, np.int64)
+    out = np.zeros(n, np.int64)
     if n == 0:
-        return line
-    # start: the candidate closest to 0 of the first point
-    phi = az[0]
-    for c in (az[0] - step, az[0] + step):
-        if abs(c) < abs(phi):
-            phi = c
-    cur, direction, ext, ext_i, last_t = 0, 0, phi, 0, t[0]
-    for i in range(1, n):
-        best = az[i]
-        for c in (az[i] - step, az[i] + step):
-            if abs(c - phi) < abs(best - phi):
-                best = c
-        dt = t[i] - last_t
-        jump = dt >= gap_ms and abs(best - phi) < speed * dt - slack
-        phi, last_t = best, t[i]
-        if jump:                                  # no return for so long that the sweep must have turned in between
-            cur += 1
-            direction, ext, ext_i = 0, phi, i
-        elif direction == 0:
-            if abs(phi - ext) > turn:
-                direction = 1 if phi > ext else -1
-                ext, ext_i = phi, i
-        elif (phi - ext) * direction >= 0:
-            ext, ext_i = phi, i
-        elif (ext - phi) * direction > turn:      # turned: everything after the extreme is the next line
-            cur += 1
-            for j in range(ext_i + 1, i):
-                line[j] = cur
-            direction = -direction
-            ext, ext_i = phi, i
-        line[i] = cur
-    return line
+        return out
+    cur = np.zeros(3, np.int64)
+    direction = np.zeros(3, np.int64)
+    ext, last, last_t = np.zeros(3), np.zeros(3), np.zeros(3)
+    ext_i = np.zeros(3, np.int64)
+    seen = np.zeros(3, np.int64)
+    sector = np.zeros(n, np.int64)
+    phi = 0.0
+    for i in range(n):
+        k, best = -1, 0.0
+        for limited in (1, 0):
+            for c in range(3):
+                f = az[i] - (c - 1) * step
+                if (not limited or abs(f) <= amp) and (k < 0 or abs(f - phi) < abs(best - phi)):
+                    k, best = c, f
+            if k >= 0:
+                break
+        phi, sector[i], x = best, k, az[i]
+        if not seen[k]:
+            seen[k] = 1
+            ext[k], ext_i[k] = x, i
+        elif t[i] - last_t[k] >= gap_ms and abs(x - last[k]) < speed * (t[i] - last_t[k]) - slack:
+            cur[k] += 1                           # silent for so long that the sweep must have turned in between
+            direction[k], ext[k], ext_i[k] = 0, x, i
+        elif direction[k] == 0:
+            if abs(x - ext[k]) > turn:
+                direction[k] = 1 if x > ext[k] else -1
+                ext[k], ext_i[k] = x, i
+        elif (x - ext[k]) * direction[k] >= 0:
+            ext[k], ext_i[k] = x, i
+        elif (ext[k] - x) * direction[k] > turn:  # turned: everything after the extreme is the next line
+            cur[k] += 1
+            for j in range(ext_i[k] + 1, i):
+                if sector[j] == k:
+                    out[j] = 3 * cur[k] + k
+            direction[k] = -direction[k]
+            ext[k], ext_i[k] = x, i
+        last[k], last_t[k] = x, t[i]
+        out[i] = 3 * cur[k] + k
+    return out
 
 
 try:
@@ -194,15 +206,23 @@ except ImportError:                               # the unit tests run either wa
     _scan_lines_fast = _scan_lines
 
 
-def scan_lines(az, t_ms, step=SECTOR_STEP, turn=TURN, gap_ms=0.25, speed=50.0, slack=7.0):
-    return _scan_lines_fast(np.asarray(az, np.float64), np.asarray(t_ms, np.float64), float(step), float(turn),
-                            float(gap_ms), float(speed), float(slack))
+def scan_lines(az, t_ms, step=SECTOR_STEP, amp=14.5, turn=TURN, gap_ms=0.25, speed=50.0, slack=7.0):
+    return _scan_lines_fast(np.asarray(az, np.float64), np.asarray(t_ms, np.float64), float(step), float(amp),
+                            float(turn), float(gap_ms), float(speed), float(slack))
 
 
-def lines_per_object(inside, line):
-    """inside (B, N) bool, line (N,): distinct line ids per box (ids < 0 are not counted)."""
+def lines_per_sector(line):
+    """Distinct lines in each of the three sectors."""
+    u = np.unique(line)
+    return [int((u % 3 == k).sum()) for k in range(3)]
+
+
+def lines_per_object(inside, line, sectors=False):
+    """inside (B, N) bool, line (N,): distinct line ids per box (ids < 0 are not counted). With sectors (PandarGT's
+    ids), the most lines of any one sector: a box across a sector border is not counted twice."""
     line = np.asarray(line)
-    return np.array([len(np.unique(line[m & (line >= 0)])) for m in np.asarray(inside, bool)], dtype=np.int64)
+    ids = [np.unique(line[m & (line >= 0)]) for m in np.asarray(inside, bool)]
+    return np.array([max(int((u % 3 == k).sum()) for k in range(3)) if sectors else len(u) for u in ids], dtype=np.int64)
 
 
 # --- data -------------------------------------------------------------------------------------------------------------
@@ -261,20 +281,20 @@ def line_ids(dev, root, seq, frame, n_points):
     if len(az) != n_points:
         raise ValueError('%s/%02d: %d angles for %d points' % (seq, frame, len(az), n_points))
     line = scan_lines(az, t_ms)
-    if not LINES_PER_FRAME[0] <= line.max() + 1 <= LINES_PER_FRAME[1]:
-        raise RuntimeError('%s/%02d: %d scan lines' % (seq, frame, line.max() + 1))
+    if not LINES_PER_FRAME[0] <= max(lines_per_sector(line)) <= LINES_PER_FRAME[1]:
+        raise RuntimeError('%s/%02d: scan lines per sector %s' % (seq, frame, lines_per_sector(line)))
     return line
 
 
 def part_check_lines(a):
-    """PandarGT lines of TRAIN frames: the elevation spread inside one line within 1 deg of azimuth, against the spacing
+    """PandarGT lines of TRAIN frames (and four VAL frames that broke an earlier count): the elevation spread inside one line within 1 deg of azimuth, against the spacing
     of the lines that cross the same degree. Reads no label."""
     from pcseg_render_common import ROOT, split
     train = split('train')
     res = []
-    for seq, f in LINES_CHECK:
-        if seq not in train:
-            raise ValueError('%s is not a TRAIN sequence' % seq)
+    if not {s for s, _ in LINES_CHECK} <= set(train):
+        raise ValueError('LINES_CHECK holds sequences outside TRAIN')
+    for seq, f in LINES_CHECK + LINES_CHECK_VAL:
         az, el, _ = gt_angles(ROOT, seq, f)
         line = line_ids(1, ROOT, seq, f, len(az))
         spread, step, crossing = [], [], []
@@ -288,7 +308,7 @@ def part_check_lines(a):
                     med.append(float(np.median(e)))
             crossing.append(len(med))
             step.extend(np.abs(np.diff(np.sort(med))).tolist())
-        res.append({'seq': seq, 'frame': f, 'points': len(az), 'lines': int(line.max() + 1), 'crossings': crossing,
+        res.append({'seq': seq, 'frame': f, 'points': len(az), 'lines': lines_per_sector(line), 'crossings': crossing,
                     'spread_pct_50_90_99': np.percentile(spread, [50, 90, 99]).tolist(),
                     'step_pct_10_50_90': np.percentile(step, [10, 50, 90]).tolist()})
         print(json.dumps(res[-1]), flush=True)
@@ -341,7 +361,7 @@ def part_frames(a):
                 inside = np.asarray(points_in_boxes_cpu(pts[:, :3], b), bool)
                 obj[c]['n_pts'].extend(int(x) for x in g['n_pts'][k])
                 obj[c]['dist'].extend(np.hypot(b[:, 0], b[:, 1]).tolist())
-                obj[c]['lines'].extend(lines_per_object(inside, line).tolist())
+                obj[c]['lines'].extend(lines_per_object(inside, line, sectors=dev == 1).tolist())
         for r in runs:
             row, seed = r.rsplit('_', 1)
             d = np.abs(cms[r].mat - mats[(row, seed)])

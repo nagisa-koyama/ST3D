@@ -71,32 +71,44 @@ def test_readings_one_and_two():
     assert C.static_reading([3.0] * 3, [-1.0] * 3) == ('only a part of the misses', None)
 
 
-def sweep(n_lines, per_line=200, amp=10.0, el_step=0.15):
-    """A sensor that sweeps back and forth; each firing sends three rays SECTOR_STEP apart."""
+def sweep(n_lines, per_line=200, amp=10.0, offsets=(-C.SECTOR_STEP, 0.0, C.SECTOR_STEP)):
+    """A sensor that sweeps back and forth; each firing sends three rays about SECTOR_STEP apart. Returns azimuth, time
+    and 3 * line + sector."""
     phi = np.concatenate([np.linspace(-amp, amp, per_line) * (1 if k % 2 == 0 else -1) for k in range(n_lines)])
     line = np.repeat(np.arange(n_lines), per_line)
     t = np.arange(len(phi)) * 0.4 / per_line
-    az = (phi[:, None] + np.array([-C.SECTOR_STEP, 0.0, C.SECTOR_STEP])[None]).ravel()
-    return az, np.repeat(t, 3), np.repeat(line, 3)
+    az = (phi[:, None] + np.array(offsets)[None]).ravel()
+    return az, np.repeat(t, 3), (3 * line[:, None] + np.arange(3)[None]).ravel()
 
 
 def same_partition(a, b):
     return len(set(zip(a.tolist(), b.tolist()))) == len(set(a.tolist())) == len(set(b.tolist()))
 
 
-def test_scan_lines_of_a_full_sweep():
-    az, t, line = sweep(12)
-    assert C.scan_lines(az, t).max() + 1 == 12
+@pytest.mark.parametrize('offsets', [(-C.SECTOR_STEP, 0.0, C.SECTOR_STEP), (-19.6, 0.0, 18.8), (-21.0, 0.0, 22.0)])
+def test_scan_lines_of_a_full_sweep(offsets):
+    """The sectors need not be equally far apart: VAL 101/43 (18.9 deg on one side) gave 2,086 lines when the three were
+    followed as one."""
+    az, t, line = sweep(12, offsets=offsets)
     got = C.scan_lines(az, t)
+    assert C.lines_per_sector(got) == [12, 12, 12]
     inner = np.abs(np.repeat(az.reshape(-1, 3)[:, 1], 3)) < 9.8              # a turn's own firing may go to either line
-    assert same_partition(got[inner], line[inner])
+    assert same_partition(got[inner], line[inner]) and (got % 3 == line % 3).all()
+
+
+def test_a_sector_that_sweeps_past_its_nominal_border_stays_one_sector():
+    """VAL 101/42: on the bottom rows the middle sector reaches 12.4 deg; with a limit of 11.5 deg its points went to the
+    left sector and back at every firing (459 'lines')."""
+    az, t, line = sweep(12, amp=12.4, offsets=(-18.9, 0.0, 18.6))
+    assert C.lines_per_sector(C.scan_lines(az, t)) == [12, 12, 12]
 
 
 def test_scan_lines_survive_missing_returns_noise_and_empty_stretches():
     az, t, line = sweep(20)
     rng = np.random.default_rng(1)
     keep = rng.random(len(az)) < 0.4
-    keep &= ~((line >= 8) & (line < 11))                       # nothing returned for three whole lines
+    keep &= ~((line // 3 >= 8) & (line // 3 < 11))             # nothing returned for three whole lines
+    keep &= ~((line % 3 == 2) & (line // 3 >= 14) & (line // 3 < 17))        # one sector looks at the sky
     noisy = az + rng.normal(0, 0.03, len(az))
     got = C.scan_lines(noisy[keep], t[keep])
     inner = np.abs(np.repeat(az.reshape(-1, 3)[:, 1], 3))[keep] < 8.5
@@ -108,12 +120,15 @@ def test_an_object_crossed_by_three_lines_counts_three():
     got = C.scan_lines(az, t)
     k = np.repeat(np.arange(5), 600)
     box = (np.abs(az - 5.0) < 0.3) & (k >= 1) & (k <= 3)       # a narrow object, a few points per line
-    assert C.lines_per_object(box[None], got).tolist() == [3]
+    border = np.abs(az - 9.9) < 0.6                            # an object on a border, seen by two sectors
+    assert C.lines_per_object(np.stack([box, border]), got, sectors=True).tolist() == [3, 5]
+    assert C.lines_per_object(border[None], got).tolist() == [10]
 
 
-@pytest.mark.parametrize('seq,frame', [('002', 10), ('019', 40), ('064', 60)])
+@pytest.mark.parametrize('seq,frame', [('002', 10), ('019', 40), ('064', 60), ('101', 43)])
 def test_lines_of_a_moving_frame_need_the_pose_at_each_points_time(seq, frame):
-    """The first version took the azimuth from the frame's one pose: 43,696 'lines' in 019/40, where the car moves."""
+    """The first version took the azimuth from the frame's one pose: 43,696 'lines' in 019/40, where the car moves.
+    101/43: near returns on the bottom rows, where the sectors come closer (geometry only, no label is read)."""
     from pcseg_render_common import ROOT
     if not os.path.isdir(os.path.join(ROOT, seq)):
         pytest.skip('no PandaSet here')
