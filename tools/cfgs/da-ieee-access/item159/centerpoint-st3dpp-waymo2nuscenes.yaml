@@ -39,8 +39,15 @@ SELF_TRAIN:
     DSNORM: True
     FROZEN_TEACHER_SINGLE_PASS: False
     EPOCH_FOLLOWS: target
-    # CUTS PENDING: SCORE_THRESH (rule B, Waymo val) and NEG_THRESH (rule A, nuScenes train) of the start 31624 come from
-    # scripts/_item159_cuts_w2n.sh. Absent until then, so a launch without them stops.
+    # Job 43271 (scripts/_item159_cuts_w2n.sh), teacher 31624 epoch 7, pre-declared rules, nothing chosen here:
+    #   rule B on Waymo val, interval 5 (source-val precision >= 0.50): Car 0.13, Pedestrian 0.24, Cyclist 0.13
+    #   rule A on nuScenes train (background-plateau upper half-maximum; plateau mode 0.107 / 0.107 / 0.133):
+    #       NEG_THRESH Car 0.147, Pedestrian 0.148, Cyclist 0.197
+    # Car's and Cyclist's rule-B cuts are below their NEG_THRESH, so (plateau_neg_thresh.py step 6) they are raised to it.
+    # Pedestrian keeps its rule-B cut and so has an ignore band (negative class labels). Predicted first pass per frame:
+    # positives 25.596 / 1.587 / 0.015, ignored 0 / 4.082 / 0.
+    SCORE_THRESH: [0.147, 0.24, 0.197]
+    NEG_THRESH: [0.147, 0.148, 0.197]
     UPDATE_PSEUDO_LABEL: [0]
     UPDATE_PSEUDO_LABEL_INTERVAL: 2
     INIT_PS: None
