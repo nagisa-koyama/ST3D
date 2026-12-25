@@ -4,7 +4,8 @@
   target             PandarGT val, as trained: the procedure check against the row's in-run evaluation
   source             Pandar64 val, in the input the row was trained on (a mapped-intensity row reads the mapped
                      intensities here too)
-  target_adabn       PandarGT val, every BatchNorm re-estimated on 1,000 PandarGT TRAIN clouds
+  target_adabn       PandarGT val, every BatchNorm re-estimated on 1,000 PandarGT TRAIN clouds (a segmentation-only row,
+                     MODEL.SEG_ONLY: the layers of the 3D backbone and the decoder, the only ones it runs)
   target_adabn_cone  the same, each BatchNorm2d over the BEV cells inside PandarGT's published field of view only
                      (pcdet/utils/adabn_masked.py, T05 item 45)
 
@@ -20,6 +21,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -93,8 +95,23 @@ def load_exactly(model, path, logger):
     return int(state['epoch'])
 
 
+SEG_LAYERS = '^(backbone_3d|seg_head)[.]'            # what a segmentation-only row runs
+
+
+def check_reached(model, layers):
+    """A BatchNorm layer that no batch reached keeps the reset values (mean 0, variance 1): its scores mean nothing."""
+    from pcdet.utils import adabn_utils
+    left = [n for n, m in adabn_utils.bn_layers(model) if re.search(layers, n)
+            and bool((m.running_mean == 0).all()) and bool((m.running_var == 1).all())]
+    if left:
+        raise RuntimeError('no statistics reached %d BatchNorm layers: %s' % (len(left), left[:4]))
+
+
 def adapt(model, cfg, cone, args, logger):
     from pcdet.utils import adabn_masked, adabn_utils
+    layers = SEG_LAYERS if getattr(model, 'seg_only', False) else None
+    if cone and layers:
+        raise ValueError('the cone statistics are of the BEV layers, which a segmentation-only row never runs')
     block = stats_block(cfg)
     loader = WithoutLabels(adabn_utils.train_split_stats_loader(block, cfg.CLASS_NAMES, cfg.get('ONTOLOGY', None),
                                                                 args.stats_frames, args.stats_batch, args.workers,
@@ -105,12 +122,14 @@ def adapt(model, cfg, cone, args, logger):
         saved, diag = adabn_masked.reestimate_bn_bev_masked(
             model, loader, adabn_masked.cone_mask_fn(block.POINT_CLOUD_RANGE, fov, heading), logger)
     else:
-        saved = adabn_utils.reestimate_bn(model, loader, logger)
-    summary = adabn_utils.summarise_gap(adabn_utils.bn_gap(model, saved))
+        saved = adabn_utils.reestimate_bn(model, loader, logger, layers=layers)
+    check_reached(model, layers or '')
+    gap = {n: g for n, g in adabn_utils.bn_gap(model, saved).items() if re.search(layers or '', n)}
+    summary = adabn_utils.summarise_gap(gap)
     for k, v in summary.items():
         logger.info('AdaBN gap %-12s %3d layers, mean shift %.3f, |log sd ratio| %.3f'
                     % (k, v['layers'], v['mean_shift'], v['log_sd_ratio']))
-    return {'frames': args.stats_frames, 'cone': cone, 'gap': summary, 'mask': diag}
+    return {'frames': args.stats_frames, 'layers': len(gap), 'cone': cone, 'gap': summary, 'mask': diag}
 
 
 def main(argv=None):

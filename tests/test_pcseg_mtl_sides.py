@@ -140,3 +140,51 @@ def test_load_exactly_refuses_another_config(tmp_path):
     torch.save({'model_state': {'weight': torch.zeros(3, 2), 'bias': net.bias}, 'epoch': 3}, f)
     with pytest.raises(RuntimeError, match='does not fit'):
         E.load_exactly(net, f, _Log())
+
+
+class _SegOnly(torch.nn.Module):
+    """The layout of a segmentation-only row: the detector's layers exist and never run."""
+    seg_only = True
+
+    def __init__(self, decoder_runs=True):
+        super().__init__()
+        self.backbone_3d = torch.nn.Sequential(torch.nn.BatchNorm1d(2))
+        self.seg_head = torch.nn.Sequential(torch.nn.BatchNorm1d(2))
+        self.dense_head = torch.nn.Sequential(torch.nn.BatchNorm1d(2))
+        self.decoder_runs = decoder_runs
+        for m in (self.backbone_3d[0], self.seg_head[0], self.dense_head[0]):
+            m.running_mean.fill_(3.0)
+
+    def forward(self, batch):
+        x = self.backbone_3d(batch['x'])
+        return self.seg_head(x + 1) if self.decoder_runs else x
+
+
+def _adapt(model, monkeypatch, cone=False):
+    from types import SimpleNamespace
+
+    from pcdet.utils import adabn_utils
+    rng = torch.Generator().manual_seed(0)
+    batches = [{'x': 5 + 2 * torch.randn(64, 2, generator=rng), 'gt_boxes': 1} for _ in range(4)]
+    real = adabn_utils.reestimate_bn
+    monkeypatch.setattr(adabn_utils, 'train_split_stats_loader', lambda *a, **k: batches)
+    monkeypatch.setattr(adabn_utils, 'reestimate_bn', lambda m, l, g=None, **k: real(m, l, None, to_gpu=False, **k))
+    cfg = SimpleNamespace(CLASS_NAMES=[], get=lambda k, d=None: d)
+    monkeypatch.setattr(E, 'stats_block', lambda cfg: None)
+    log = SimpleNamespace(info=lambda *a: None)
+    return E.adapt(model, cfg, cone, SimpleNamespace(stats_frames=4, stats_batch=1, workers=0), log)
+
+
+def test_a_segmentation_only_row_adapts_the_layers_it_runs_and_no_other(monkeypatch):
+    m = _SegOnly()
+    info = _adapt(m, monkeypatch)
+    assert set(info['gap']) == {'backbone_3d', 'seg_head'} and info['layers'] == 2
+    assert abs(float(m.backbone_3d[0].running_mean.mean()) - 5) < 0.5        # the new clouds'
+    assert torch.equal(m.dense_head[0].running_mean, torch.full((2,), 3.0))  # never run: as in the checkpoint
+    with pytest.raises(ValueError, match='BEV'):
+        _adapt(_SegOnly(), monkeypatch, cone=True)
+
+
+def test_a_layer_that_no_batch_reached_stops_the_scoring(monkeypatch):
+    with pytest.raises(RuntimeError, match='no statistics reached 1 BatchNorm layers'):
+        _adapt(_SegOnly(decoder_runs=False), monkeypatch)
