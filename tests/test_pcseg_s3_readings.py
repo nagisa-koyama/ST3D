@@ -143,3 +143,17 @@ def test_v1_layout_reads_b0_as_its_identity_arm():
     src = open(os.path.join(REPO, 'tools', 'analysis', 'pcseg_s3_readings.py')).read()
     assert "'term_v1': ([diff(a[('b0', s, 'gt')], a[('v1', s, 'gt')])" in src
     assert "'v1_correction': summary([diff(a[('v1', s, '64')], a[('b0', s, '64')])" in src
+
+
+def test_the_two_same_density_terms_add_up_to_the_lines_term():
+    """b0d (experiments_md 20261226_02): (b0 - b0d) + (b0d - b1) = b0 - b1 for every seed; the AdaBN reader uses the same
+    pairs."""
+    import sys
+    m = _mod()
+    assert m.SAME_DENSITY == {'term_density_in_render': ('b0', 'b0d'), 'term_scan_pattern_at_one_density': ('b0d', 'b1')}
+    s = {'b0': .50, 'b0d': .46, 'b1': .44}
+    assert sum(m.diff(s[p], s[q]) for p, q in m.SAME_DENSITY.values()) == pytest.approx(m.diff(s['b0'], s['b1']))
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'analysis'))
+    import pcseg_adabn_readings as A
+    assert [A.TERMS[k][:2] for k in ('b0d density in render', 'b1 at one density')] == list(m.SAME_DENSITY.values())
+    assert A.MODELS['b0d'] == ('gt',)

@@ -1,0 +1,15 @@
+# pcseg b0d, the same-density control of b1 (experiments_md episodes/20261225_01 §2.1; run: episodes/20261226_02).
+# b0's training set (PandarGT re-rendered onto its OWN rays, cache `gt_on_gtrays`) thinned at random to b1's density:
+# each rendered point is kept with rate[b] = min(1, rho_b1(b) / rho_b0(b)) of its planar range bin b (0-300 m, 1.5 m
+# bins), rho = in-cone points per frame of each render cache's TRAIN split (label-free; tools/analysis/
+# pcseg_render_density_bins.py, job 43229: total within 0.03% of b1, every counted bin within 1.5%). The draw is
+# frame-keyed: the same thinned frame in every epoch (pcseg/factor_ops.py DENSITY, applied after RENDER).
+#   mIoU(b0) - mIoU(this row) = the density cost inside the render pipeline;
+#   mIoU(this row) - mIoU(b1)  = the scan-pattern cost at one density; both on the UNPERTURBED PandarGT val, in the cone.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandasetgt.yaml
+
+DATA:
+  FACTOR_SWAP:
+    RENDER: {CACHE: /home/koyama/data/pcseg/render_cache/v1/gt_on_gtrays}
+    DENSITY: {RATES: /home/koyama/data/pcseg/factor_stats/b0d_density_rate_gtrays_to_p64ring.json}

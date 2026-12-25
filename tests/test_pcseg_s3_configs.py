@@ -28,7 +28,7 @@ B_ARMS = {  # config: (block, cache kind)
     'spunet-p1-v1-viewpoint-reliance': ('EVAL_PERTURB', 'gt_on_gtrays_p64pos'),
 }
 SMOKES = ['spunet-p1-a1-density', 'spunet-p1-a2-intensity', 'spunet-p1-a3-cone', 'spunet-p1-a4-intensity',
-          'spunet-p1-b0-identity', 'spunet-p1-b1-lines', 'spunet-p1-v1-viewpoint']
+          'spunet-p1-b0-identity', 'spunet-p1-b1-lines', 'spunet-p1-v1-viewpoint', 'spunet-p1-b0d-identity-density']
 SMOKE_OPT = {'BATCH_SIZE': 4, 'NUM_EPOCHS': 2, 'SAVE_EVERY': 1, 'MAX_CKPT': 2, 'LOG_EVERY': 5}
 
 
@@ -138,6 +138,80 @@ def test_smoke_equals_its_arm_but_the_smoke_overrides(arm):
     es.pop('EVERY', None), ea.pop('EVERY', None)
     assert es == ea
     assert s.MODEL == a.MODEL
+
+
+# --- b0d, the same-density control of b1 (episodes/20261225_01 §2.1, 20261226_02) ---------------------------------------------
+
+B0D = 'spunet-p1-b0d-identity-density'
+B0D_RATES = '/home/koyama/data/pcseg/factor_stats/b0d_density_rate_gtrays_to_p64ring.json'
+
+
+def test_b0d_is_b0_plus_the_density_thinning_on_the_train_split_only(monkeypatch):
+    cfg = _load_cfg(B0D)
+    tr, va = _routed(monkeypatch, cfg)
+    assert 'FACTOR_OPS' not in va
+    assert dict(tr['FACTOR_OPS']) == {'RENDER': {'CACHE': os.path.join(CACHE, 'gt_on_gtrays')},
+                                      'DENSITY': {'RATES': B0D_RATES}}
+    a, b0 = _strip(_load_cfg(B0D)), _strip(_load_cfg('spunet-p1-b0-identity'))
+    a.DATA.FACTOR_SWAP.pop('DENSITY')
+    assert a == b0
+
+
+def test_b0d_rates_are_the_declared_file():
+    if not os.path.isfile(B0D_RATES):
+        pytest.skip('rate file absent')
+    from pcseg.factor_ops import sha256_file
+    d = json.load(open(B0D_RATES))
+    assert sha256_file(B0D_RATES).startswith('9a5543c2')                    # the file whose counts passed (job 43229)
+    assert d['apply_to_cache'] == 'gt_on_gtrays' and d['reference_cache'] == 'gt_on_p64ring'
+    assert int(d['apply_to_device']) == 1 and d['arm'] == 'b0d'
+
+
+def _thinned(n=20000, seed=3):
+    import numpy as np
+    ck = _checker()
+    rng = np.random.default_rng(seed)
+    r, az = rng.uniform(1, 120, n), rng.uniform(-0.5, 0.5, n)
+    xyz = np.stack([r * np.cos(az), r * np.sin(az), rng.uniform(-2, 2, n)], 1).astype(np.float32)
+    seg, inten = rng.integers(0, 5, n), rng.random(n).astype(np.float32)
+    shift = np.array([0.3, -0.2, 1.6], dtype=np.float32)
+    rates = {'kind': 'pcseg_density_rate', 'apply_to_device': 1, 'max_dist': 300.0, 'num_bins': 200,
+             'rate': list(np.linspace(0.1, 0.9, 200))}
+    return ck, xyz, seg, inten, shift, rates
+
+
+def test_thinned_render_check_accepts_the_operator_and_flags_shifted_labels_and_a_wrong_rate(tmp_path):
+    import numpy as np
+    from pcseg.factor_ops import FactorOps
+    ck, xyz, seg, inten, shift, rates = _thinned()
+    path = tmp_path / 'r.json'
+    path.write_text(json.dumps(rates))
+    coord = xyz + shift
+    idx, kept = FactorOps({'DENSITY': {'RATES': str(path)}}, 1, shift)(coord, inten, '035/00')
+    good = (coord[idx], kept[:, None], seg[idx], '035/00')
+    assert ck.check_thinned_render(good, xyz, seg, inten, shift, rates, '035/00') == []
+    labels = (coord[idx], kept[:, None], np.roll(seg[idx], 1), '035/00')
+    assert ck.check_thinned_render(labels, xyz, seg, inten, shift, rates, '035/00')
+    other = dict(rates, rate=list(np.linspace(0.2, 0.9, 200)))
+    assert ck.check_thinned_render(good, xyz, seg, inten, shift, other, '035/00')
+    whole = (coord, inten[:, None], seg, '035/00')
+    assert ck.check_thinned_render(whole, xyz, seg, inten, shift, rates, '035/00')          # nothing thinned
+    assert ck.check_thinned_render(good, xyz, seg, inten, shift, rates, '035/01')           # another frame's draw
+
+
+def test_identity_check_passes_on_b0ds_smoke_and_flags_a_block_that_moves_points(tmp_path, monkeypatch):
+    """Rates of one leave the render alone, point for point (bug_prevention_checklist rule 8), on real frames."""
+    if not os.path.isfile(os.path.join(CACHE, 'gt_on_gtrays', 'manifest.json')) or not os.path.isfile(B0D_RATES):
+        pytest.skip('render cache or rate file absent')
+    ck = _checker()
+    cfg = _load_cfg(B0D + '-smoke')
+    assert ck.arm_block(cfg) == ('train', ['DENSITY', 'RENDER'])
+    n, errs = ck.check_identity(cfg, 'train', 3, str(tmp_path))
+    assert (n, errs) == (3, [])
+    from pcseg import factor_ops
+    keep = factor_ops.density_keep
+    monkeypatch.setattr(factor_ops, 'density_keep', lambda r, m, rate, u: keep(r, m, rate, u) & (u > 0.001))
+    assert len(ck.check_identity(cfg, 'train', 3, str(tmp_path))[1]) == 3
 
 
 # --- the checker --------------------------------------------------------------------------------------------------------

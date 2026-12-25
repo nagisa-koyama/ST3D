@@ -18,9 +18,11 @@ ROOT = S3.ROOT
 SEEDS = S3.SEEDS
 # model -> the vals it is scored on ('gt' PandarGT, '64' Pandar64)
 MODELS = {'o64': ('gt', '64'), 'ogt': ('gt', '64'), 'a1': ('gt',), 'a2': ('gt', '64'), 'a3': ('64',), 'a4': ('gt', '64'),
-          'b0': ('gt',), 'b1': ('gt',), 'v1': ('gt',)}
+          'b0': ('gt',), 'b1': ('gt',), 'v1': ('gt',), 'b0d': ('gt',)}
 TERMS = {'a1 density': ('ogt', 'a1', 'gt'), 'a2 intensity': ('ogt', 'a2', 'gt'), 'b1 lines': ('b0', 'b1', 'gt'),
-         'v1 viewpoint': ('b0', 'v1', 'gt'), 'a3 cone': ('o64', 'a3', '64'), 'a4 intensity': ('o64', 'a4', '64')}
+         'v1 viewpoint': ('b0', 'v1', 'gt'), 'a3 cone': ('o64', 'a3', '64'), 'a4 intensity': ('o64', 'a4', '64'),
+         # the two parts of 'b1 lines' (20261226_02): density inside the render, and the scan pattern at one density
+         'b0d density in render': ('b0', 'b0d', 'gt'), 'b1 at one density': ('b0d', 'b1', 'gt')}
 OWN_CHECK = 1.0
 
 

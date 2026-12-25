@@ -15,7 +15,11 @@ the arm's block and without it (the oracle's base), and checks:
        CONE       points and class counts equal the base's points inside the evaluation's cone;
        INTENSITY  same points and class counts, same coordinates, intensities changed on most points;
        RENDER     points equal the cache record's, and class counts equal the source labels read at the cached
-                  (frame, index) straight from read_frame, independently of RenderCache.load; intensities likewise.
+                  (frame, index) straight from read_frame, independently of RenderCache.load; intensities likewise;
+       DENSITY + RENDER (b0d, 20261226_02)  coordinates, labels and intensities equal the cached render thinned here by
+                  the rate file and the frame-keyed draw, both recomputed without pcseg.factor_ops; the number of points
+                  kept is within 5 SD of the sum of the rates; and, over --identity_frames frames of the touched split,
+                  the same block with every rate at 1 gives the render alone, point for point (checklist rule 8).
 
     python3 analysis/pcseg_arm_smoke_check.py --cfg cfgs/pcseg/spunet-p1-a1-density-smoke.yaml \
         --dump /home/koyama/data/wandb/run-.../files/target_dump.json --out <dir>/arm_smoke_check.json
@@ -24,6 +28,7 @@ Run from <worktree>/tools. Exit status 1 if any check fails.
 """
 import argparse
 import copy
+import hashlib
 import json
 import os
 import sys
@@ -117,9 +122,9 @@ def check_equal_counts(arm_row, expect_points, expect_counts, what):
     return errs
 
 
-def render_expectation(base_ds, cache_dir, seq, frame, names):
-    """Labels and intensities of a cached render, read independently of RenderCache.load: the cache's (src_off,
-    src_idx) into read_frame's points of the source frames, then the class map."""
+def render_points(base_ds, cache_dir, seq, frame):
+    """Coordinates (ego frame), classes and intensities of a cached render, read independently of RenderCache.load: the
+    cache's (src_off, src_idx) into read_frame's points of the source frames, then the class map."""
     from pcseg.pandaset_seg import read_frame
     with np.load(os.path.join(cache_dir, seq, '%02d.npz' % frame)) as z:
         off, idx, xyz = z['src_off'].astype(int), z['src_idx'].astype(int), z['xyz']
@@ -132,8 +137,70 @@ def render_expectation(base_ds, cache_dir, seq, frame, names):
         inten[sel] = pts[idx[sel], 3]
     if (raw == -999).any():
         raise ValueError('%s/%02d: points left without a source' % (seq, frame))
-    seg = base_ds.class_map(raw)
+    return xyz, base_ds.class_map(raw), inten
+
+
+def render_expectation(base_ds, cache_dir, seq, frame, names):
+    xyz, seg, inten = render_points(base_ds, cache_dir, seq, frame)
     return len(xyz), counts(seg, names), inten
+
+
+def density_draw(xyz, shift, rates, key):
+    """(keep mask, rate of each point) of a DENSITY op on ego-frame points, written out from its documentation and not
+    through pcseg.factor_ops: planar range about the sensor's origin, uniform bins on [0, max_dist) with the points beyond
+    in the last one, and one uniform draw per point from the sha256 of '<frame key>|factor_ops/density'."""
+    shift = np.asarray(shift, dtype=np.float32)
+    coord = np.asarray(xyz, dtype=np.float32)[:, :3] + shift                     # the loader's float32 shift
+    x, y = coord[:, 0] - shift[0], coord[:, 1] - shift[1]
+    r = np.sqrt(x * x + y * y)                                                   # float32, as the loader's planar range
+    n = int(rates['num_bins'])
+    b = np.minimum((r / float(rates['max_dist']) * n).astype(np.int64), n - 1)
+    p = np.asarray(rates['rate'], dtype=np.float64)[b]
+    seed = int.from_bytes(hashlib.sha256(('%s|factor_ops/density' % key).encode()).digest()[:8], 'little') >> 1
+    return np.random.default_rng(seed).random(len(coord)) < p, p
+
+
+def check_thinned_render(got, xyz, seg, inten, shift, rates, key):
+    """`got` = PandasetSeg.load's (coord, strength, segment, key) of a RENDER + DENSITY block, against the cached render
+    (xyz, seg, inten) thinned by density_draw: the same points, with their own labels and intensities. The number kept is
+    also held against the rates alone (5 SD), which would show a wrong draw that both sides shared."""
+    keep, p = density_draw(xyz, shift, rates, key)
+    coord, strength, segment, _ = got
+    errs = []
+    want = np.flatnonzero(keep)
+    if len(coord) != len(want):
+        errs.append('%s: %d points kept, the rates and the draw give %d' % (key, len(coord), len(want)))
+    elif not np.allclose(coord, np.asarray(xyz, dtype=np.float32)[want, :3] + np.asarray(shift, dtype=np.float32),
+                         rtol=0, atol=1e-5):
+        errs.append('%s: the kept points are not the ones the rates and the draw give' % key)
+    elif not np.array_equal(segment, seg[want]) or not np.allclose(strength[:, 0], inten[want], rtol=0, atol=1e-6):
+        errs.append('%s: labels or intensities do not follow the kept points' % key)
+    sd = float(np.sqrt(np.sum(p * (1 - p))))
+    if abs(len(coord) - p.sum()) > 5 * sd + 1:
+        errs.append('%s: %d points kept, the rates sum to %.0f +- %.0f' % (key, len(coord), p.sum(), sd))
+    return errs
+
+
+def check_identity(cfg, touched, n_frames, out_dir):
+    """The block with every rate at 1 against the block without DENSITY, on n_frames strided frames: point for point."""
+    import train_seg
+    block = 'FACTOR_SWAP' if touched == 'train' else 'EVAL_PERTURB'
+    rates = json.load(open(cfg.DATA[block].DENSITY.RATES))
+    rates['rate'] = [1.0] * int(rates['num_bins'])
+    path = os.path.join(out_dir, 'identity_rates.json')
+    os.makedirs(out_dir, exist_ok=True)
+    json.dump(rates, open(path, 'w'))
+    ones, plain = copy.deepcopy(cfg), copy.deepcopy(cfg)
+    ones.DATA[block].DENSITY.RATES = path
+    plain.DATA[block].pop('DENSITY')
+    a, b = train_seg.build_datasets(ones)[touched], train_seg.build_datasets(plain)[touched]
+    idxs = np.unique(np.linspace(0, len(a) - 1, num=min(n_frames, len(a))).round().astype(int))
+    errs = []
+    for i in idxs:
+        x, y = a.load(int(i)), b.load(int(i))
+        if x[3] != y[3] or not all(np.array_equal(p, q) for p, q in zip(x[:3], y[:3])):
+            errs.append('%s: rates of 1 do not give the render alone' % x[3])
+    return len(idxs), errs
 
 
 def main():
@@ -141,6 +208,7 @@ def main():
     ap.add_argument('--cfg', required=True)
     ap.add_argument('--dump', required=True)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--identity_frames', type=int, default=40, help='DENSITY + RENDER only: frames of the identity check')
     args = ap.parse_args()
     import train_seg
     from pcseg import engine
@@ -173,6 +241,13 @@ def main():
             got = ds_a.load(int(i))[1][:, 0]
             if len(got) != len(inten) or not np.allclose(got, inten, rtol=0, atol=1e-6):
                 errs.append('%s: intensities differ from the source points at the cached index' % ra['frame'])
+        elif ops == ['DENSITY', 'RENDER']:
+            seq, frame = ds_a.frames[int(i)]
+            xyz, seg, inten = render_points(ds_b, spec.RENDER.CACHE, seq, frame)
+            got = ds_a.load(int(i))
+            errs += check_thinned_render(got, xyz, seg, inten, ds_b.shift, json.load(open(spec.DENSITY.RATES)), got[3])
+            errs += check_equal_counts(ra, len(got[0]), counts(got[2], names), "the loader's own frame")
+            row.update({'points_render': len(xyz), 'kept_of_render': len(got[0]) / len(xyz)})
         elif ops == ['DENSITY']:
             errs += check_subset(ra, rb)
         elif ops == ['CONE']:
@@ -195,6 +270,10 @@ def main():
         row['kept'] = ra['points'] / max(rb['points'], 1)
         res['frames'].append(row)
     res['checks']['C_touched_split_as_declared'] = errs
+    if ops == ['DENSITY', 'RENDER']:
+        n, bad = check_identity(cfg, touched, args.identity_frames, os.path.dirname(os.path.abspath(args.out)))
+        res['identity_frames'] = n
+        res['checks']['D_rates_of_one_are_the_render_alone'] = bad
     res['pass'] = all(not v for v in res['checks'].values())
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, 'w') as f:

@@ -17,6 +17,9 @@ shards) or that train_seg.py writes in-run (eval_epoch_391.json). Rows are groun
       Pandar64 val. Share = correction mean / gap mean of that direction (the part of the gap recovered).
   v1, viewpoint (§8.11): term_v1 = b0 - v1 on PandarGT val (b0 is v1's identity arm), v1's correction = v1 - b0 on
       Pandar64 val, and the reliance forms on spunet-p1-v1-viewpoint-reliance (the oracle and b0).
+  b0d, the same-density control (episodes/20261225_01 §2.1, 20261226_02): b0's render thinned at random to b1's density per
+      range bin. term_density_in_render = b0 - b0d and term_scan_pattern_at_one_density = b0d - b1, on PandarGT val; the
+      two add up to term_b1 seed by seed. Their readings on Pandar64 val are reported beside b2's correction.
 
 Nothing here chooses anything: every row is ANALYSIS (target labels).
 
@@ -126,6 +129,9 @@ def reliance_dir(model, seed, cfg):
 CORRECTIONS = {'intensity_a4_on_gt': ('a4', 'gt', '64', 'gap_64_to_gt'),
                'intensity_a2_on_64': ('a2', '64', 'gt', 'gap_gt_to_64')}
 
+# The two parts of term_b1 = b0 - b1 (20261226_02): name -> (reference, row), both on PandarGT val.
+SAME_DENSITY = {'term_density_in_render': ('b0', 'b0d'), 'term_scan_pattern_at_one_density': ('b0d', 'b1')}
+
 
 # --- statistics ---------------------------------------------------------------------------------------------------------
 
@@ -211,9 +217,10 @@ def main():
     # terms, on the target's unperturbed val
     a = {(arm, s, v): score(arm_dir(arm, s, VAL[v])) for s in SEEDS
          for arm, v in [('a1', 'gt'), ('a2', 'gt'), ('a3', '64'), ('a4', '64'), ('b0', 'gt'), ('b0', '64'),
-                        ('b1', 'gt'), ('b1', '64'), ('v1', 'gt'), ('v1', '64')]}
+                        ('b1', 'gt'), ('b1', '64'), ('v1', 'gt'), ('v1', '64'), ('b0d', 'gt'), ('b0d', '64')]}
     for s in SEEDS:
-        for arm, v in [('a1', 'gt'), ('a2', 'gt'), ('a3', '64'), ('a4', '64'), ('b0', 'gt'), ('b1', 'gt'), ('v1', 'gt')]:
+        for arm, v in [('a1', 'gt'), ('a2', 'gt'), ('a3', '64'), ('a4', '64'), ('b0', 'gt'), ('b1', 'gt'), ('v1', 'gt'),
+                       ('b0d', 'gt')]:
             u3(arm_dir(arm, s, VAL[v]))
     og = {s: x[s][('gt', 'gt')] for s in SEEDS}
     o6 = {s: x[s][('64', '64')] for s in SEEDS}
@@ -223,6 +230,8 @@ def main():
              'term_a4': ([diff(o6[s], a[('a4', s, '64')]) for s in SEEDS], 'gap_gt_to_64'),
              'term_b1': ([diff(a[('b0', s, 'gt')], a[('b1', s, 'gt')]) for s in SEEDS], 'gap_64_to_gt'),
              'term_v1': ([diff(a[('b0', s, 'gt')], a[('v1', s, 'gt')]) for s in SEEDS], 'gap_64_to_gt')}
+    terms.update({k: ([diff(a[(p, s, 'gt')], a[(q, s, 'gt')]) for s in SEEDS], 'gap_64_to_gt')
+                  for k, (p, q) in SAME_DENSITY.items()})
     res['terms'] = {}
     for k, (vals, gap) in terms.items():
         t = summary(vals)
@@ -233,7 +242,10 @@ def main():
         res['terms'][k] = t
     res['readings'] = {'render_cost': summary([diff(og[s], a[('b0', s, 'gt')]) for s in SEEDS]),
                        'b2_correction': summary([diff(a[('b1', s, '64')], a[('b0', s, '64')]) for s in SEEDS]),
-                       'v1_correction': summary([diff(a[('v1', s, '64')], a[('b0', s, '64')]) for s in SEEDS])}
+                       'v1_correction': summary([diff(a[('v1', s, '64')], a[('b0', s, '64')]) for s in SEEDS]),
+                       'b0d_correction': summary([diff(a[('b0d', s, '64')], a[('b0', s, '64')]) for s in SEEDS]),
+                       'b1_correction_at_one_density': summary([diff(a[('b1', s, '64')], a[('b0d', s, '64')])
+                                                                for s in SEEDS])}
 
     # reliance forms: model(unperturbed) - model(on the arm's -reliance config)
     rel = {}
