@@ -1,0 +1,40 @@
+# Item 164 (experiments_md 20261003_05 §5 item 164; the paper session's request of 2026-12-26): IA-SSD's scan-pattern run P on
+# Lyft-64 under item 98's x4 network. ANALYSIS row (Lyft-64 TRAIN labels train it, val labels score it). Launched only with
+# this session's user's approval.
+# = the x4 Lyft-64 oracle item98/iassd-x4-oracle-pb-lyft64.yaml (38490: LIDAR_CONFIG 64, SHIFT_COOR 2.04, 30 epochs, eval block
+# Lyft-64 val at 110,592, Lyft-64's own mean_size) plus exactly CenterPoint's P keys (item 121, factorswap-lyft64/
+# centerpoint-factorswap-lyft64-p-ringpattern.yaml: KEEP_FRAMES and RING_PATTERN on the v2 ring cache, HDL-32E's 1.33 deg
+# lattice, 0.332 deg azimuth step and field of view), and the training budget below. The loader thins the raw scan, so the
+# processor's order is the oracle's. (tests/test_item164_configs.py)
+# Budget: ONE value for P and L (iassd-x4-latcount-pb-lyft64.yaml), 28,672, the larger of the two rule-PB census values of their
+# training blocks (design 2026-12-26 02:16 JST; census CPU job 43388, 1,000 strided TRAIN frames in training mode), so the pair
+# differs in the arrangement only. P's own value is 20,480 (points entering the step: median 18,284, P99 19,606, max 20,069);
+# at 28,672 no frame is subsampled and the median frame holds about 1.57 copies per distinct point.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-oracle-pb-lyft64.yaml
+DATA_CONFIG:
+    KEEP_FRAMES:
+        LIST: /home/koyama/data/lyft_rings/v2_64beam/kept_frames_v2_64beam.txt
+        SHA256: e10f0fa2fb65e71cf70917e1fe1cc55db5e42b0b66973d80d961a32bde25da31
+    RING_PATTERN:
+        PLATFORM: '64'               # the v2 cache (absent = the 40-beam v1 cache)
+        RING_CACHE: /home/koyama/data/lyft_rings/v2_64beam/rings_v2_64beam.pkl   # CPU job 39930
+        SHA256: 6a78d4a90039d7b5290c0a9fe7d8fa7dfb0ec57d78877c16ef9692f7472fe9d0
+        N_RINGS: 64                  # exact-count frames only (KEEP_FRAMES)
+        SPACING_DEG: 1.33            # nuScenes HDL-32E vertical spacing (published)
+        AZ_RES_DEG: 0.332            # HDL-32E azimuth step at 20 Hz; nuScenes TRAIN clouds median 0.332
+        TARGET_FOV_DEG: [-30.67, 10.67]   # HDL-32E published vertical field of view
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 28672,
+            'test': 28672
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }

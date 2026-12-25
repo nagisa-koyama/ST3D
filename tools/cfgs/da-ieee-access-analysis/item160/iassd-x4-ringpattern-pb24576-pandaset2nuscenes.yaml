@@ -1,0 +1,19 @@
+# Item 160b (experiments_md 20261003_05 §5 item 160; the paper session's request of 2026-12-26): Table 3's own IA-SSD
+# scan-pattern run on PandaSet's Pandar64 at its control's point budget. ANALYSIS row. Launched only with this session's
+# user's approval.
+# = item 98's x4 Pandar64 P, item98/iassd-x4-ringpattern-pb-pandaset2nuscenes.yaml (38612 / 39301), with ONE change: the
+# training block's budget (sample_points NUM_POINTS, both mode keys) 20,480 -> 24,576, the budget of its equal-density control
+# item98/iassd-x4-latcount-pb-pandaset2nuscenes.yaml (38611 / 39298), whose calibration is measured with the budget removed on
+# both sides (HIST_DIST_BEFORE_POINT_BUDGET).
+# MODEL (x4 NPOINT_LIST, Pandar64 means), OPTIMIZATION and DATA_CONFIG_TAR are unchanged (tests/test_item160b_configs.py).
+# The cell is Pandar64 val over 360 deg, rule A, epoch 115, item98/iassd-x4-pb-evalonly-on-pandar64.yaml.
+# Every PandaSet job needs `--bind /home/koyama/code/ST3D:/root/ST3D` (the launcher binds the snapshot there).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-ringpattern-pb-pandaset2nuscenes.yaml
+DATA_CONFIG:
+  DATA_PROCESSOR:
+  - {NAME: mask_points_and_boxes_outside_range, REMOVE_OUTSIDE_BOXES: true}
+  - NAME: sample_points
+    NUM_POINTS: {train: 24576, test: 24576}
+  - {NAME: drop_empty_gt_boxes, MIN_POINTS: 1}
+  - NAME: shuffle_points
+    SHUFFLE_ENABLED: {train: true, test: false}

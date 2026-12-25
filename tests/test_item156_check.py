@@ -59,3 +59,23 @@ def test_post_checks_seed_and_batch():
 def test_rows_point_at_the_recorded_twins():
     assert K.ROWS['W2N'][4] == {666: 30413, 667: 40092} and K.ROWS['PS'][4] == {666: 30445, 667: 40094}
     assert K.ROWS['W2N'][1:3] == (16384, 20480) and K.ROWS['PS'][1:3] == (20480, 24576)
+
+
+def test_x4_rows_allow_the_same_lines_in_another_order_and_nothing_else():
+    swapped = [NEW[0], NEW[2], NEW[1]] + NEW[3:]
+    probs = K.config_problems(swapped, TWIN, 16384, 20480)
+    assert probs == ([K.ORDER], [])
+    assert K.split_order(probs, False) == (probs, False)              # item 156's own rows stay strict
+    assert K.split_order(probs, True) == (([], []), True)
+    changed = [NEW[0], 'cfg.MODEL.X: 2', NEW[1]] + NEW[3:]
+    probs = K.config_problems(changed, TWIN, 16384, 20480)
+    assert K.split_order(probs, True) == (probs, False) and probs[0]
+    old = parsed(TWIN)
+    assert K.post_problems(parsed(swapped), old, 666, 16384, 20480)[0]
+    assert K.post_problems(parsed(swapped), old, 666, 16384, 20480, order_ok=True) == ([], [K.ORDER])
+
+
+def test_item_160b_rows_point_at_table_3s_runs():
+    assert K.ROWS['X4W'][1:] == (16384, 20480, 7, {666: 38482, 667: 39299})
+    assert K.ROWS['X4P64'][1:] == (20480, 24576, 115, {666: 38612, 667: 39301})
+    assert set(K.ORDER_OK) == {'X4W', 'X4P64'}

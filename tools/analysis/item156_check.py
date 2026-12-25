@@ -20,11 +20,19 @@ import item118_read as R  # noqa: E402  (stdlib only)
 import item129c_twin_check as C  # noqa: E402  (stdlib only at import)
 
 A = 'cfgs/da-ieee-access-analysis/item156/'
+A160 = 'cfgs/da-ieee-access-analysis/item160/'
 # row: (config, old budget, new budget, epochs, {seed: twin training job})
 ROWS = {
     'W2N': (A + 'iassd-ringpattern-pb20480-waymo2nuscenes.yaml', 16384, 20480, 7, {666: 30413, 667: 40092}),
     'PS': (A + 'iassd-ringpattern-pb24576-pandaset2nuscenes.yaml', 20480, 24576, 115, {666: 30445, 667: 40094}),
+    # item 160b: the same change on Table 3's own (x4 network) scan-pattern runs
+    'X4W': (A160 + 'iassd-x4-ringpattern-pb20480-waymo2nuscenes.yaml', 16384, 20480, 7, {666: 38482, 667: 39299}),
+    'X4P64': (A160 + 'iassd-x4-ringpattern-pb24576-pandaset2nuscenes.yaml', 20480, 24576, 115, {666: 38612, 667: 39301}),
 }
+ORDER = 'same lines in another order'
+# Item 160b's configs set DATA_CONFIG on a base that sets MODEL first, so the child lists its own block first. Single source,
+# no DATA_CONFIGS, and a list (the processor's order) is one logged line, so the order of the lines has no runtime reader.
+ORDER_OK = ('X4W', 'X4P64')
 BOOKKEEPING = ('cfg._BASE_CONFIG_:', 'cfg.TAG:', 'cfg.EXP_GROUP_PATH:')
 ARGS_MAY_DIFFER = {'run_name', 'extra_tag', 'cfg_file'}
 
@@ -54,11 +62,18 @@ def config_problems(new_lines, twin_lines, old, new):
     b = normalise_twin(twin_lines, old, new)
     n, o = C.line_diff(a, b)
     if not n and not o and a != b:
-        return (['same lines in another order'], [])
+        return ([ORDER], [])
     return n, o
 
 
-def post_problems(new, old, seed, old_budget, new_budget):
+def split_order(problems, order_ok):
+    """(problems, order_differs): for the rows in ORDER_OK the same lines in another order are listed, not a problem."""
+    if order_ok and problems == ([ORDER], []):
+        return ([], []), True
+    return problems, False
+
+
+def post_problems(new, old, seed, old_budget, new_budget, order_ok=False):
     """(problems, listed) for the new row's parsed training log against its twin's."""
     a, b = new['args'], old['args']
     listed = ['%s %s' % (k, a[k]) for k in sorted(set(a) - set(b))]
@@ -72,7 +87,9 @@ def post_problems(new, old, seed, old_budget, new_budget):
         probs.append('arguments differ from the twin: ' + ', '.join('%s %s / %s' % (k, a.get(k), b.get(k)) for k in diff))
     if new['batch'] is None or new['batch'] != old['batch']:
         probs.append('global batch size %s, twin %s' % (new['batch'], old['batch']))
-    n, o = config_problems(new['cfg'], old['cfg'], old_budget, new_budget)
+    (n, o), other = split_order(config_problems(new['cfg'], old['cfg'], old_budget, new_budget), order_ok)
+    if other:
+        listed.append(ORDER)
     if n or o:
         probs.append('configuration beyond the declared change: only new %s; only twin %s' % (n[:3], o[:3]))
     return probs, listed
@@ -83,7 +100,9 @@ def cmd_pre(args):
     twin = twins[args.seed]
     old = R.setup(C.log_lines(twin))['cfg']
     new = C.config_lines_at_head(cfg_file)
-    n, o = config_problems(new, old, old_b, new_b)
+    (n, o), other = split_order(config_problems(new, old, old_b, new_b), args.row in ORDER_OK)
+    if other:
+        print('  %s: listed, no runtime reader' % ORDER)
     print('%s s%d: %s at HEAD, %d lines; twin %d logged %d lines' % (args.row, args.seed, cfg_file, len(new), twin, len(old)))
     for x in n:
         print('  only at HEAD: %s' % x[:200])
@@ -98,7 +117,7 @@ def cmd_post(args):
     _, old_b, new_b, _, twins = ROWS[args.row]
     twin = twins[args.seed]
     new, old = R.setup(C.log_lines(args.job)), R.setup(C.log_lines(twin))
-    probs, listed = post_problems(new, old, args.seed, old_b, new_b)
+    probs, listed = post_problems(new, old, args.seed, old_b, new_b, args.row in ORDER_OK)
     print('%s s%d: job %d against twin %d' % (args.row, args.seed, args.job, twin))
     print('  arguments the twin lacks: %s' % (', '.join(listed) or 'none'))
     print('  -> %s' % ('PASS' if not probs else 'FAIL\n  ' + '\n  '.join(probs)))
