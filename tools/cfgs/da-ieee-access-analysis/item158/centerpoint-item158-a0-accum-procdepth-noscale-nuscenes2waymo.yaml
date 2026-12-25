@@ -1,0 +1,17 @@
+# Item 158 A0 (experiments_md T05 §5 item 158; referee B's R8): the accumulation teacher (Boston 22 / Singapore 17) WITHOUT
+# object scaling. ANALYSIS. Read on KITTI val against 29354 (seed 666) / 38469 (seed 667), the N->K teacher rows of the
+# manuscript's Table 4; no method row changes whatever it scores.
+#
+# One change from centerpoint-accum-procdepth-nuscenes2waymo.yaml (29354 / 38428 -> 38469): random_object_scaling joins both
+# source platforms' DISABLE_AUG_LIST (Car and Pedestrian boxes keep their labelled sizes). Removing an augmentation uses no
+# target label. Launch as the references: 2 GPUs, global batch 6, 20 epochs, per-GPU BN (no --sync_bn); --ddp_sampler_seed
+# for seed 667 only (38428 / 38469 passed it), 150 GB.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2waymo.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        DATA_AUGMENTOR:
+            DISABLE_AUG_LIST: ['normalize_object_size', 'random_object_rotation', 'random_object_scaling']
+    NUSCENES_N015:
+        DATA_AUGMENTOR:
+            DISABLE_AUG_LIST: ['normalize_object_size', 'random_object_rotation', 'random_object_scaling']
