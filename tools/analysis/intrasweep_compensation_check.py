@@ -11,6 +11,8 @@ uncompensated data: it stays at its standstill value. Label-free; no box is read
 
     python analysis/intrasweep_compensation_check.py selftest
     python analysis/intrasweep_compensation_check.py {kitti|semkitti|nuscenes|pandaset} <n_frames> <out.json>
+    python analysis/intrasweep_compensation_check.py seam <n_frames> <out.json>   (KITTI seams ahead and behind)
+    python analysis/intrasweep_compensation_check.py match <n_max> <out.json>     (KITTI object scans found in odometry)
 
 - kitti: KITTI object TRAINING velodyne (no poses, so no speed): the swing's distribution only.
 - semkitti: KITTI odometry sequences 00-10 (SemanticKITTI copy) with poses.txt / times.txt for the speed; the
@@ -187,6 +189,121 @@ def run_pandaset(n):
                 by_speed_point_pose=summarize(rows, 'swing_point_pose'))
 
 
+def seam_steps(p, lab, c=0.0, win=1.5):
+    """Across azimuth c (0 = straight ahead, 180 = straight behind), per laser: the median horizontal range of the points
+    just past c minus that of the points just before c, when both sides hit one surface (ranges within 2.5 m, 4-40 m
+    away). Medians over the lasers hitting vertical surfaces (median z > -1.2 m; the sensor is 1.73 m up) and over those
+    hitting the ground (median z < -1.4 m). Where the rotation's 0.1 s time boundary lies, a vehicle driving at v gives:
+    uncompensated, |step| about v * 0.1 s on static vertical surfaces and about 0 on the ground; compensated, the
+    reverse. Away from the time boundary both read about 0. 'high' (median z > 0.3 m, over 2 m above the ground:
+    buildings, trees, poles, signs) leaves out most vehicles, which move with the traffic."""
+    a = np.mod(np.degrees(np.arctan2(p[:, 1], p[:, 0])) - c + 180.0, 360.0) - 180.0   # azimuth relative to c
+    r = np.hypot(p[:, 0], p[:, 1])
+    vert, grd, high = [], [], []
+    for k in np.unique(lab):
+        idx = np.where(lab == k)[0]
+        s_, e_ = idx[(a[idx] > -win) & (a[idx] < 0)], idx[(a[idx] > 0) & (a[idx] < win)]
+        if len(s_) < 3 or len(e_) < 3:
+            continue
+        rs, re = np.median(r[s_]), np.median(r[e_])
+        if not (4.0 <= rs <= 40.0 and abs(re - rs) < 2.5):
+            continue
+        z = np.median(p[np.concatenate([s_, e_]), 2])
+        if z > -1.2:
+            vert.append(re - rs)
+        elif z < -1.4:
+            grd.append(re - rs)
+        if z > 0.3:
+            high.append(re - rs)
+
+    def med(x):
+        return float(np.median(x)) if len(x) >= 3 else np.nan
+    return med(vert), med(grd), med(high)
+
+
+def run_seam(n):
+    """|seam_steps| ahead and behind on KITTI object frames (no speed) and on KITTI odometry frames (speed from poses)."""
+    out = dict(kitti=[], semkitti=[])
+    files = sorted(glob.glob('/home/koyama/data/kitti/training/velodyne/*.bin'))
+    for f in files[::max(1, len(files) // n)][:n]:
+        p = np.fromfile(f, dtype=np.float32).reshape(-1, 4)
+        lab, nl = kitti_lasers(p)
+        if nl == 64:
+            row = dict(frame=os.path.basename(f))
+            for c in (0.0, 180.0):
+                row['vert%d' % c], row['ground%d' % c], row['high%d' % c] = seam_steps(p, lab, c)
+            out['kitti'].append(row)
+    root = '/home/koyama/data/semantic_kitti/dataset/sequences/'
+    for sq in ['%02d' % i for i in range(11)]:
+        d = root + sq + '/'
+        poses = np.loadtxt(d + 'poses.txt').reshape(-1, 3, 4)
+        times = np.loadtxt(d + 'times.txt')
+        fl = sorted(glob.glob(d + 'velodyne/*.bin'))
+        for i in np.linspace(1, len(fl) - 1, max(1, n // 11)).astype(int):
+            p = np.fromfile(fl[i], dtype=np.float32).reshape(-1, 4)
+            lab, nl = kitti_lasers(p)
+            if nl == 64:
+                v = np.linalg.norm(poses[i][:, 3] - poses[i - 1][:, 3]) / max(times[i] - times[i - 1], 1e-6)
+                row = dict(frame='%s/%06d' % (sq, i), speed=float(v))
+                for c in (0.0, 180.0):
+                    row['vert%d' % c], row['ground%d' % c], row['high%d' % c] = seam_steps(p, lab, c)
+                out['semkitti'].append(row)
+
+    def q(xs):
+        xs = [abs(x) for x in xs if np.isfinite(x)]
+        return dict(frames=len(xs), p10=round(float(np.percentile(xs, 10)), 3), median=round(float(np.median(xs)), 3),
+                    p90=round(float(np.percentile(xs, 90)), 3)) if xs else {}
+    keys = ('vert0', 'ground0', 'high0', 'vert180', 'ground180', 'high180')
+    summ = dict(kitti={k: q([x[k] for x in out['kitti']]) for k in keys})
+    for lo, hi in SPEED_BANDS:
+        rows = [x for x in out['semkitti'] if lo <= x['speed'] < hi]
+        summ['semkitti %g-%g m/s (v*0.1 s median %.2f m)' % (lo, hi, np.median([x['speed'] for x in rows]) * 0.1 if rows else 0)] = \
+            {k: q([x[k] for x in rows]) for k in keys}
+    return dict(rows=out, summary=summ)
+
+
+def run_match(n):
+    """KITTI object TRAINING scans that are also KITTI odometry scans (sequences 00-21): same file size and the same
+    reflectance column point for point (compensation moves points, it does not reorder or drop them). For each match:
+    the odometry frame's speed (poses), and the displacement odometry xyz - object xyz per point (0 if both releases
+    store the scan the same way). The elevation swing of both copies beside. n = the most matches to keep."""
+    root = '/home/koyama/data/semantic_kitti/dataset/sequences/'
+    by_size = {}
+    for sq in sorted(os.listdir(root)):
+        for f in sorted(glob.glob(root + sq + '/velodyne/*.bin')):
+            by_size.setdefault(os.path.getsize(f), []).append(f)
+    files = sorted(glob.glob('/home/koyama/data/kitti/training/velodyne/*.bin'))
+    pose_cache, rows = {}, []
+    for f in files:
+        cands = by_size.get(os.path.getsize(f), [])
+        if not cands:
+            continue
+        p = np.fromfile(f, dtype=np.float32).reshape(-1, 4)
+        for g in cands:
+            q = np.fromfile(g, dtype=np.float32).reshape(-1, 4)
+            if not np.array_equal(p[:, 3], q[:, 3]):
+                continue
+            sq, i = g.split('/')[-3], int(os.path.basename(g)[:-4])
+            if sq not in pose_cache:
+                pose_cache[sq] = (np.loadtxt(root + sq + '/poses.txt').reshape(-1, 3, 4), np.loadtxt(root + sq + '/times.txt'))
+            poses, times = pose_cache[sq]
+            j = i - 1 if i > 0 else i + 1
+            v = np.linalg.norm(poses[i][:, 3] - poses[j][:, 3]) / max(abs(times[i] - times[j]), 1e-6)
+            d = np.linalg.norm(q[:, :3].astype(np.float64) - p[:, :3], axis=1)
+            lab, nl = kitti_lasers(p)
+            sw_obj = frame_swing(p[:, :3].astype(np.float64), lab)[0] if nl == 64 else np.nan
+            lab2, nl2 = kitti_lasers(q)
+            sw_odo = frame_swing(q[:, :3].astype(np.float64), lab2)[0] if nl2 == 64 else np.nan
+            rows.append(dict(object=os.path.basename(f), odometry='%s/%06d' % (sq, i), speed=float(v),
+                             v_times_0p1=float(v * 0.1), disp_median=float(np.median(d)),
+                             disp_p99=float(np.percentile(d, 99)), disp_max=float(d.max()),
+                             swing_object=sw_obj, swing_odometry=sw_odo))
+            break
+        if len(rows) >= n:
+            break
+    return dict(rows=rows, matched=len(rows), object_frames_scanned=files.index(f) + 1)
+
+
 def selftest():
     """Synthetic flat-ground scan from a sensor 1.8 m up moving along x: uncompensated rings are flat, rings moved
     to the end of the rotation swing with speed."""
@@ -220,7 +337,8 @@ if __name__ == '__main__':
         selftest()
         sys.exit(0)
     ds, n, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-    res = dict(kitti=run_kitti, semkitti=run_semkitti, nuscenes=run_nuscenes, pandaset=run_pandaset)[ds](n)
+    res = dict(kitti=run_kitti, semkitti=run_semkitti, nuscenes=run_nuscenes, pandaset=run_pandaset,
+               seam=run_seam, match=run_match)[ds](n)
     res['dataset'], res['n_requested'] = ds, n
     os.makedirs(os.path.dirname(out), exist_ok=True)
     json.dump(res, open(out, 'w'), indent=1, default=float)
