@@ -1,0 +1,184 @@
+# DTS ROW "D", W->N (Waymo -> nuScenes), in our settings (experiments_md 20261003_05 §5 item 159; asked by the paper session
+# for the manuscript's Table 6, referee B round 7 A1).
+#
+# = item 51's N->K row (item51/centerpoint-dts-nuscenes2kitti.yaml: our three classes, x y z, 2 GPUs x 3, LR 0.0015, EMA teacher,
+#   OGA with the student's features not detached, our post-processing, label-free cuts, final epoch) with the source and target
+#   swapped, and with the method values the release sets for THIS pair (WoodwindHu/DTS @ 4aad196,
+#   da-waymo-nus_models/secondiou_dts/dts.yaml), as item 51 took the released N->K values for N->K:
+#     - views: a denser source means the TARGET is up-sampled: the student takes the nuScenes frame with RBRS up-sampling (pair
+#       probability 0.5, phi 0.03), the teacher the original points (item 132 B2's port). The N->K views drop target beams;
+#     - target augmentation: flip x y, world rotation +-0.3925, world scaling [0.95, 1.05]; no object scaling or rotation;
+#     - 15 epochs (N->K 10).
+#   Departure as item 51: both views share one augmentation draw.
+# The released 0.5 / 0.2 cuts, intensity input, one-class model, post-processing 0.2 / 0.01, batch 32 and best-epoch start of
+# item 132's B2R are NOT used here: they are its released settings, this row is our protocol.
+# Start and frozen teacher: D0_W (item159/centerpoint-dts-d0-sourceonly-waymo.yaml, seed 666, epoch 7), for both seeds.
+# UDA-legal: no target label in a value or a choice; third-party values as released (decision F).
+# Test: tests/test_item159_configs.py.
+# Launch: scripts/_item159_launch.sh (--pretrained_model and --pretrained_model_teacher = D0_W ep7)
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml
+
+DATA_CONFIG_TAR:
+    _BASE_CONFIG_: cfgs/da-ieee-access/da_nuscenes_dataset.yaml
+    USE_PSEUDO_LABEL: True
+    DTS_VIEWS:
+        MODE: upsample
+        BEAM_PROB: 0.5
+        PHI_THRESHOLD: 0.03
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['random_object_scaling', 'random_object_rotation']
+        AUG_CONFIG_LIST:
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.3925, 0.3925]
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+OPTIMIZATION:
+    NUM_EPOCHS: 15
+    LR: 0.0015
+
+SELF_TRAIN:
+    TEACHER_IS_STUDENT: False
+    FROZEN_TEACHER_SINGLE_PASS: True
+    EPOCH_FOLLOWS: target
+    # CUTS PENDING: SCORE_THRESH (rule B, Waymo val) and NEG_THRESH (rule A, nuScenes train) of the start D0_W come from
+    # scripts/_item159_cuts_w2n.sh. Absent until then, so a launch without them stops.
+    UPDATE_PSEUDO_LABEL: [0]
+    UPDATE_PSEUDO_LABEL_INTERVAL: 100
+    INIT_PS: None
+
+    SRC:
+        USE_DATA: False
+        USE_GRAD: False
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    TAR:
+        USE_DATA: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    PROG_AUG:
+        ENABLED: False
+        UPDATE_AUG: [5, 10, 20, 25]
+        SCALE: 1.1
+
+    MEMORY_ENSEMBLE:
+        ENABLED: False
+
+    DTS:
+        EMA_MODEL_ALPHA: 0.999
+        CONSISTENCY_LOSS: {
+            'inter_graph_loss_weight': 0.3,
+            'GLR_loss_weight': 0.4,
+            'object_loss_weight': 0.05
+        }
+        INTER_GRAPH_THRESHOLD: 0.1
+        GRAPH_MATRIX_REWEIGHT: True
+        TEMPERATURE: 13.0
+        GRID_SIZE: 7
+        STUDENT_NODES: {TOPK: 9000, NMS_THRESH: 0.8, POST_MAX: 512}
+        TEACHER_NODES: {TOPK: 1024, NMS_THRESH: 0.7, POST_MAX: 100}
+
+    # The frozen teacher that makes the epoch-0 pseudo-labels (D0, --pretrained_model_teacher): the student's architecture.
+    MODEL_TEACHER:
+        CLASS_NAMES: ['Car', 'Pedestrian', 'Cyclist']
+        ONTOLOGY: 'kitti'
+        NAME: CenterPoint
+
+        VFE:
+            NAME: MeanVFE
+
+        BACKBONE_3D:
+            NAME: VoxelResBackBone8x
+
+        MAP_TO_BEV:
+            NAME: HeightCompression
+            NUM_BEV_FEATURES: 256
+
+        BACKBONE_2D:
+            NAME: BaseBEVBackbone
+
+            LAYER_NUMS: [5]
+            LAYER_STRIDES: [1]
+            NUM_FILTERS: [128]
+            UPSAMPLE_STRIDES: [2]
+            NUM_UPSAMPLE_FILTERS: [256]
+
+        DENSE_HEAD:
+            NAME: CenterHead
+            CLASS_AGNOSTIC: False
+
+            CLASS_NAMES_EACH_HEAD: [
+                ['Car', 'Pedestrian', 'Cyclist'],
+            ]
+
+            SHARED_CONV_CHANNEL: 64
+            USE_BIAS_BEFORE_NORM: True
+            NUM_HM_CONV: 2
+            SEPARATE_HEAD_CFG:
+                HEAD_ORDER: ['center', 'center_z', 'dim', 'rot']
+                HEAD_DICT: {
+                    'center': {'out_channels': 2, 'num_conv': 2},
+                    'center_z': {'out_channels': 1, 'num_conv': 2},
+                    'dim': {'out_channels': 3, 'num_conv': 2},
+                    'rot': {'out_channels': 2, 'num_conv': 2},
+                }
+
+            TARGET_ASSIGNER_CONFIG:
+                FEATURE_MAP_STRIDE: 4
+                NUM_MAX_OBJS: 500
+                GAUSSIAN_OVERLAP: 0.1
+                MIN_RADIUS: 2
+
+            LOSS_CONFIG:
+                LOSS_WEIGHTS: {
+                    'cls_weight': 1.0,
+                    'loc_weight': 2.0,
+                    'code_weights': [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+                }
+
+            # CenterPoint has TWO live POST_PROCESSING blocks - this one and the model-level one below -
+            # each with its own SCORE_THRESH and NMS_CONFIG. Both are set to 0.0001 here; changing only
+            # one is a common way to get an unexplained AP shift.
+            POST_PROCESSING:
+                SCORE_THRESH: 0.0001
+                POST_CENTER_LIMIT_RANGE: [-75.2, -75.2, -2, 75.2, 75.2, 4]
+                MAX_OBJ_PER_SAMPLE: 500
+                NMS_CONFIG:
+                    NMS_TYPE: nms_gpu
+                    NMS_THRESH: 0.5
+                    NMS_PRE_MAXSIZE: 4096
+                    NMS_POST_MAXSIZE: 500
+
+        POST_PROCESSING:
+            RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+
+            # 0.0001, uniform across this whole family, and NOT the 0.01 the existing sourceonly
+            # configs use. eval_class() fills only len(thresholds) of its 41 R40 precision slots and
+            # averages the rest as ZERO, so discarding low-confidence detections before scoring caps
+            # achievable recall and biases AP DOWNWARD - worst exactly in the weak cross-domain regime
+            # a source-only floor lives in. Never raise this to relieve eval-time OOM; if numba's
+            # separate CUDA pool runs out (it is not PyTorch's allocator), add
+            # torch.cuda.empty_cache() before dataset.evaluation() in tools/eval_utils/eval_utils.py.
+            # See experiments_md/20260920_01 and 20260920_02.
+            SCORE_THRESH: 0.0001
+            OUTPUT_RAW_SCORE: False
+
+            # KITTI R40 AP. Note what this means with a NON-KITTI evaluation target: nuscenes_dataset.py
+            # fabricates the 2D bbox as [0, 0, 50, 50] with truncation/occlusion 0, so every GT passes
+            # all three difficulty levels, nothing is ever ignored, and easy == moderate == hard
+            # identically. Three identical AP values in the log is the expected output, not a bug. Those
+            # numbers are "all objects, no difficulty filter" - stricter than KITTI hard, and NOT
+            # comparable with a KITTI-target row's "moderate". The bbox/aos columns are meaningless here
+            # (all boxes identical, so 2D IoU is trivially 1). See experiments_md/20260919_05 sections 6-8.
+            EVAL_METRIC: kitti
+
+            NMS_CONFIG:
+                MULTI_CLASSES_NMS: False
+                NMS_TYPE: nms_gpu
+                NMS_THRESH: 0.5
+                NMS_PRE_MAXSIZE: 4096
+                NMS_POST_MAXSIZE: 500

@@ -1,0 +1,83 @@
+# ST3D++ ROW "S", W->N (Waymo -> nuScenes), in our settings (experiments_md 20261003_05 §5 item 159; asked by the paper session
+# for the manuscript's Table 6, referee B round 7 A1).
+#
+# = item 51's N->K row (item51/centerpoint-st3dpp-nuscenes2kitti.yaml; its header states every released value and every
+#   departure) with the SOURCE swapped to Waymo (centerpoint-sourceonly-waymo.yaml) and the TARGET to nuScenes, as item 51's
+#   N->W row swapped its target. CVMI-Lab/ST3D has no ST3D++ file for W->N, so the N->K recipe is used as on N->W; the
+#   paper's "random world sampling" on the source is not in the release and is absent here (disclosed).
+# Start: the pair's source-only detector 31624 (2 GPUs x 3, seed 666, epoch 7), for both seeds, as 25743 was for both on N->K.
+# Cuts: the family's label-free rules for 31624 (see SELF_TRAIN). Final epoch (30) read.
+# UDA-legal: no ROS / SN statistic of the target, no selection on nuScenes labels; third-party values as released (decision F).
+# Test: tests/test_item159_configs.py.
+# Launch: scripts/_item159_launch.sh (run_sourceonly_2gpu.sh <this cfg> <tag> <run> --pretrained_model <31624 ep7>)
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml
+
+DATA_CONFIG_TAR:
+    _BASE_CONFIG_: cfgs/da-ieee-access/da_nuscenes_dataset.yaml
+    USE_PSEUDO_LABEL: True
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['placeholder']
+        AUG_CONFIG_LIST:
+            - NAME: random_object_scaling
+              SCALE_UNIFORM_NOISE: [0.9, 1.1]
+            - NAME: random_object_rotation
+              ROT_PROB: 1.0
+              ROT_UNIFORM_NOISE: [-0.78539816, 0.78539816]
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.78539816, 0.78539816]
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+OPTIMIZATION:
+    NUM_EPOCHS: 30
+    LR: 0.0015
+
+SELF_TRAIN:
+    TEACHER_IS_STUDENT: True
+    DSNORM: True
+    FROZEN_TEACHER_SINGLE_PASS: False
+    EPOCH_FOLLOWS: target
+    # CUTS PENDING: SCORE_THRESH (rule B, Waymo val) and NEG_THRESH (rule A, nuScenes train) of the start 31624 come from
+    # scripts/_item159_cuts_w2n.sh. Absent until then, so a launch without them stops.
+    UPDATE_PSEUDO_LABEL: [0]
+    UPDATE_PSEUDO_LABEL_INTERVAL: 2
+    INIT_PS: None
+
+    SRC:
+        USE_DATA: True
+        USE_GRAD: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+        SEP_LOSS_WEIGHTS:
+            HM_CLASS_WEIGHTS: [0.0, 1.0, 1.0]
+            LOC_WEIGHT: 1.0
+
+    TAR:
+        USE_DATA: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    PROG_AUG:
+        ENABLED: False
+        UPDATE_AUG: [5, 10, 20, 25]
+        SCALE: 1.1
+
+    MEMORY_ENSEMBLE:
+        ENABLED: True
+        NAME: consistency_ensemble
+        IOU_THRESH: 0.1
+        UNION_CLASSES: True
+        NMS_CONFIG:
+            NMS_TYPE: nms_gpu
+            MULTI_CLASSES_NMS: False
+            NMS_PRE_MAXSIZE: 512
+            NMS_POST_MAXSIZE: 100
+            NMS_THRESH: 0.1
+        MEMORY_VOTING:
+            ENABLED: True
+            IGNORE_THRESH: 2
+            RM_THRESH: 3
+            KEEP_CLASS: True
+            VOTE_ON_EMPTY: False

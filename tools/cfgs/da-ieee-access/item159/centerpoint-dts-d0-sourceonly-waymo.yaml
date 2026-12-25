@@ -1,0 +1,38 @@
+# DTS source model D0_W for W->N (experiments_md 20261003_05 §5 item 159), in our settings.
+#
+# = the pair's source-only recipe (centerpoint-sourceonly-waymo.yaml: Waymo train interval 2, x y z, default object scaling
+#   Car [0.85, 1.20], 7 epochs, 2 GPUs x 3, final epoch) + DTS's random beam re-sampling of a denser source, as released for
+#   W->N (WoodwindHu/DTS @ 4aad196, da-waymo-nus_models/secondiou/secondiou_rbrs.yaml: random_beam_downsample, BEAM 200, one
+#   keep flag per range-image row per frame with the released 200 probabilities), on item 132 B2's port
+#   (TRAIN_BEAM_DOWNSAMPLE, training only; pcdet/datasets/waymo/waymo_rings.py).
+# It is the W->N counterpart of item 51's D0 (up-sampling of the sparser nuScenes source). Legality: the probabilities are the
+# release's published values (decision F); no target label. Test: tests/test_item159_configs.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml
+
+DATA_CONFIG:
+    _BASE_CONFIG_: cfgs/da-ieee-access/da_waymo_dataset.yaml
+    TRAIN_BEAM_DOWNSAMPLE:
+        TOP_CALIB: /home/koyama/data/waymo_top_calib/top_calib.pkl
+        SIDE_CALIB: /home/koyama/data/waymo_side_calib/side_calib.pkl
+        BEAM_PROB: [
+            0.532386, 0.5530835, 0.530295, 0.5075155, 0.4911735, 0.4841575, 0.4703735, 0.458613, 0.46233, 0.4830745,
+            0.4381075, 0.4229, 0.414903, 0.405715, 0.396594, 0.405042, 0.3918055, 0.370481, 0.370486, 0.3578405,
+            0.340017, 0.343171, 0.3481505, 0.306295, 0.319499, 0.2876225, 0.2845675, 0.2778025, 0.2755555, 0.266948,
+            0.2397945, 0.229783, 0.231592, 0.2193625, 0.2213705, 0.2126275, 0.200208, 0.1758475, 0.1772715, 0.1640345,
+            0.160751, 0.149885, 0.156518, 0.1246995, 0.1485895, 0.1452645, 0.139593, 0.15828, 0.1524965, 0.1420405,
+            0.1425655, 0.13872, 0.136245, 0.1651625, 0.1467685, 0.147889, 0.14083, 0.1373445, 0.140193, 0.1527495,
+            0.156713, 0.1430685, 0.1531535, 0.1531535, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+            0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5
+        ]
