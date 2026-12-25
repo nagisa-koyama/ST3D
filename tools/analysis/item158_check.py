@@ -51,7 +51,7 @@ def block_order(lines):
     return out
 
 
-ARGS_MAY_DIFFER = {'run_name', 'extra_tag', 'cfg_file'}
+ARGS_MAY_DIFFER = {'run_name', 'extra_tag', 'cfg_file', 'tcp_port'}   # tcp_port: the launcher draws a free port per start
 OLD = "['normalize_object_size', 'random_object_rotation']"
 NEW = "['normalize_object_size', 'random_object_rotation', 'random_object_scaling']"
 

@@ -80,3 +80,13 @@ def test_reference_without_a_logged_seed_reads_as_666():
 def test_rows_point_at_the_recorded_references():
     assert K.ROWS['S0'][2] == {666: 25743, 667: 31818} and K.ROWS['S0'][3] == ()
     assert K.ROWS['A0'][2] == {666: 29354, 667: 38428} and K.ROWS['A0'][3] == (667,)
+
+
+def test_post_allows_the_ddp_port_only():
+    old = parsed(REF, extra={'tcp_port': '39643'})
+    new = parsed(NEW, extra={'tcp_port': '43514', 'ddp_sampler_seed': 'False'})
+    probs, _ = K.post_problems(new, old, 666, BLOCKS, False)
+    assert probs == []
+    new['args']['workers'] = '8'; old['args']['workers'] = '4'
+    probs, _ = K.post_problems(new, old, 666, BLOCKS, False)
+    assert probs and 'workers' in probs[0]
