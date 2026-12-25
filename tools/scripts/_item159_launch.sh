@@ -6,6 +6,7 @@
 # by another session is not one).
 #   APPROVAL="<the user's words, date>" bash scripts/_item159_launch.sh <D0W 666 | S 666 | S 667 | D 666 | D 667>   (from ST3D/tools)
 # D0W also queues its cut job (_item159_cuts_w2n.sh, 1 GPU, afterany). D is refused until those cuts are in the DTS config.
+# DEP (optional), e.g. DEP=afterok:<smoke job>: the training waits for it.
 # Records /home/koyama/data/item159/jobs.tsv ("<row> <seed> <train job> <cut job or ->"). Do not edit while a submission runs it.
 set -eu
 ROW=${1:?usage: _item159_launch.sh <D0W|S|D> <666|667>}
@@ -43,7 +44,7 @@ N=i159${ROW}$SEED
 if squeue -u koyama -h -o "%j" | /usr/bin/grep -q "^$N\$"; then echo "$N already queued"; exit 0; fi
 jid() { sed -n 's/^submitted job \([0-9]*\):.*/\1/p'; }
 export WANDB_NOTES="Item 159 (T05 §5): W->N in our settings, $WHAT; seed $SEED, Car BEV / 3D AP_R40 @0.7, nuScenes val, final epoch. 2 GPUs x 3, per-GPU BN${SAMPLER:+, $SAMPLER}. User's approval: $APPROVAL"
-J=$(scripts/submit.sh --partition=a6000_ada,a6000,a100 --exclude="${EXCLUDE:-node[01-03]}" --gres=gpu:2 --cpus-per-task=20 --mem=150G \
+J=$(scripts/submit.sh ${DEP:+--dependency=$DEP --kill-on-invalid-dep=yes} --partition=a6000_ada,a6000,a100 --exclude="${EXCLUDE:-node[01-03]}" --gres=gpu:2 --cpus-per-task=20 --mem=150G \
   --time=$LIM --job-name=$N --output=logs/output_%j_%x.txt --error=logs/error_%j_%x.txt \
   --wrap="bash scripts/run_sourceonly_2gpu.sh $CFG 20261225_item159_${ROW}_s$SEED i159_${ROW}_s$SEED --seed $SEED $SAMPLER $ARGS" | jid)
 [ -n "$J" ] || { echo "item159: submission failed" >&2; exit 1; }

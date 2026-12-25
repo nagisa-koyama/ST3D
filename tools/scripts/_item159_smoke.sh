@@ -5,6 +5,7 @@
 #   d0:    DTS's Waymo start config, three epochs
 #   s:     ST3D++ from 31624 with its real cuts, three epochs (passes at epochs 0 and 2)
 #   d:     DTS from 31624 (the smoke config: 31624's cuts), three epochs (one pass, at 0)
+#   dreal: DTS from its own start D0_W (43282) with its real cuts, three epochs; not run by default
 # Usage: bash scripts/_item159_smoke.sh [stage ...].  Do not edit while a job runs it.
 set -u
 cd /home/koyama/code/ST3D/tools
@@ -40,6 +41,9 @@ for STAGE in "$@"; do
              --pretrained_model $K --use_subset --epochs 3 --num_epochs_to_eval 1; r=$?; ps_check s || r=1 ;;
     d)     BATCH=3 bash scripts/run_sourceonly_2gpu.sh $I/centerpoint-dts-waymo2nuscenes-smoke.yaml i159_smoke_d i159_smoke_d \
              --pretrained_model $K --pretrained_model_teacher $K --use_subset --epochs 3 --num_epochs_to_eval 1; r=$?; ps_check d || r=1 ;;
+    dreal) D0=$(bash analysis/ckpt_of_job.sh 43282 7) && D0=${D0/#\/home\/koyama\/data\//\/storage\/} \
+             && BATCH=3 bash scripts/run_sourceonly_2gpu.sh $I/centerpoint-dts-waymo2nuscenes.yaml i159_smoke_dreal i159_smoke_dreal \
+             --pretrained_model $D0 --pretrained_model_teacher $D0 --use_subset --epochs 3 --num_epochs_to_eval 1; r=$?; ps_check dreal || r=1 ;;
     *) echo "unknown stage $STAGE"; r=2 ;;
   esac
   echo "=== stage $STAGE exit $r ==="; [ $r -eq 0 ] || RC=1
