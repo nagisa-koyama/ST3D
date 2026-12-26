@@ -64,8 +64,8 @@ def main():
     logger = logging.getLogger('oga'); logger.setLevel(logging.INFO); logger.addHandler(logging.StreamHandler(sys.stdout))
     loader = adabn_utils.train_split_stats_loader(cfg.DATA_CONFIG_TAR, cfg.CLASS_NAMES, cfg.get('ONTOLOGY', None), a.frames, 1, 4,
                                                   logger)
-    teacher = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=loader.dataset).cuda().eval()
-    student = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=loader.dataset).cuda().eval()
+    teacher = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=loader.dataset.dataset).cuda().eval()
+    student = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=loader.dataset.dataset).cuda().eval()
     bn = {n for n, _ in teacher.named_buffers() if n.rsplit('.', 1)[-1] in ('running_mean', 'running_var', 'num_batches_tracked')}
     assert len(bn) == 3 * len(adabn_utils.bn_layers(teacher)), (len(bn), len(adabn_utils.bn_layers(teacher)))
     start = torch.load(a.start, map_location='cpu', weights_only=False)['model_state']
