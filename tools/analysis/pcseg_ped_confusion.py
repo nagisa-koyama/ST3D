@@ -18,6 +18,8 @@ SECTOR_STEP deg apart, back and forth (seen in the stored order of a TRAIN frame
     python3 analysis/pcseg_ped_confusion.py --part check_lines --out lines_check.json    # TRAIN frames, no labels
     python3 analysis/pcseg_ped_confusion.py --part frames --out frames.json
     python3 analysis/pcseg_ped_confusion.py --read frames.json --out readings.json
+With b0d (20261226_02 §3): --same_density --s3_file <s3 readings with b0d> --seg_points <pcseg_points_terms.py --part seg
+--same_density> for --part frames; --read takes them from the frames file.
 CPU only, from <worktree>/tools.
 """
 import argparse
@@ -227,10 +229,10 @@ def lines_per_object(inside, line, sectors=False):
 
 # --- data -------------------------------------------------------------------------------------------------------------
 
-def recorded(names):
+def recorded(names, s3_file=T.S3_FILE, same_density=False):
     """{(row, seed): recorded cone matrix}, rows named as in pcseg_points_terms."""
     out = {}
-    for (row, seed), (_, _, d) in T.s3_checkpoints().items():
+    for (row, seed), (_, _, d) in T.s3_checkpoints(s3_file, same_density).items():
         m = R.load_test_seg(d)
         if m is None or m['cone'].shape != (len(names),) * 2:
             raise ValueError('%s: no complete cone matrix' % d)
@@ -324,21 +326,24 @@ def part_frames(a):
     from pcseg.engine import cone_mask
     from pcseg.losses_metrics import ConfusionMatrix
     from pcseg_dump_predictions import frame_file
-    ckpts = T.s3_checkpoints()
+    ckpts, device = T.s3_checkpoints(a.s3_file, a.same_density), T.seg_rows(a.same_density)
     names = R.class_names(T.SEG_CFG[0])
     if names != R.class_names(T.SEG_CFG[1]):
         raise ValueError('class orders differ')
-    mats = recorded(names)
-    old = json.load(open(SEG_POINTS))
+    mats = recorded(names, a.s3_file, a.same_density)
+    old = json.load(open(a.seg_points))
+    if bool(old.get('same_density', False)) != a.same_density or not old['checks_passed']:
+        raise ValueError('%s: not the points file of these rows, or its checks failed' % a.seg_points)
     S = T.setup()
     out = {'names': names, 'checks': {'class_terms_max_difference': check_class_terms(mats, names)},
-           'objects': {}, 'raw_predicted_pedestrian': {}, 'moved': {}}
+           'objects': {}, 'raw_predicted_pedestrian': {}, 'moved': {}, 's3_file': a.s3_file,
+           'seg_points': a.seg_points, 'same_density': a.same_density}
     ped = names.index('pedestrian')
     for dev in (0, 1):
         cfg = train_seg.load_cfg(T.SEG_CFG[dev])
         cmap = build_class_map(cfg.DATA.CLASS_MAP)
         cone = (float(cfg.EVAL.CONE.FOV_DEG), float(cfg.EVAL.CONE.HEADING_DEG))
-        runs = sorted('%s_%s' % k for k in ckpts if T.DEVICE[k[0]] == dev)
+        runs = sorted('%s_%s' % k for k in ckpts if device[k[0]] == dev)
         cms = {r: ConfusionMatrix(len(names)) for r in runs}
         raw_fp = {r: np.zeros(64, np.int64) for r in runs}
         obj = {c: {'n_pts': [], 'dist': [], 'lines': []} for c in CLASSES}
@@ -392,20 +397,22 @@ def read(a):
     fr = json.load(open(a.read))
     if not fr.get('checks_passed'):
         raise SystemExit('the frames part did not pass its checks')
-    names, seg = fr['names'], json.load(open(SEG_POINTS))
-    mats = recorded(names)
+    same_density = bool(fr.get('same_density', False))                          # files before b0d: the first rows
+    names, seg = fr['names'], json.load(open(fr.get('seg_points', SEG_POINTS)))
+    mats = recorded(names, fr.get('s3_file', T.S3_FILE), same_density)
+    device, pairs = T.seg_rows(same_density), T.pairs(same_density)
     out = {'checks': fr['checks'], 'sides': {}, 'misses': {}, 'false_positives': {}, 'raw_false_positives': {},
            'matched': {}, 'sampling': {}}
-    for arm, ref in T.TERMS.items():
+    for name, (arm, ref) in pairs.items():
         for c, n in CLASSES.items():
             k, groups = names.index(n), group_ids(names, n)
             parts = [split_term(mats[(ref, s)], mats[(arm, s)], k) for s in T.SEEDS]
             term = [100 * (R.per_class(mats[(ref, s)], names)[n] - R.per_class(mats[(arm, s)], names)[n])
                     for s in T.SEEDS]
             if max(abs(sum(p) - t) for p, t in zip(parts, term)) > 1e-9:       # check 2
-                raise RuntimeError('%s %s: the parts do not add up to the term' % (arm, c))
+                raise RuntimeError('%s %s: the parts do not add up to the term' % (name, c))
             word, share = side_reading(term, [p[0] for p in parts])
-            out['sides'].setdefault(arm, {})[c] = {'term': term, 'miss': [p[0] for p in parts],
+            out['sides'].setdefault(name, {})[c] = {'term': term, 'miss': [p[0] for p in parts],
                                                    'false_positive': [p[1] for p in parts], 'reading': word,
                                                    'miss_share': share}
             ch = [group_changes(mats[(ref, s)], mats[(arm, s)], k, groups) for s in T.SEEDS]
@@ -415,18 +422,18 @@ def read(a):
                 diff = np.mean([mats[(arm, s)] - mats[(ref, s)] for s in T.SEEDS], axis=0)
                 one = diff[k] if j == 0 else diff[:, k]
                 g = float(mats[(ref, T.SEEDS[0])][k].sum())
-                out[what].setdefault(arm, {})[c] = {
+                out[what].setdefault(name, {})[c] = {
                     'groups': cell, 'readable': {x: T.readable(v) for x, v in cell.items()},
                     'per_class': {m: float(100 * one[i] / g) for i, m in enumerate(names) if m != n}}
             if c == 'Pedestrian':
-                w, sh = static_reading(out['misses'][arm][c]['groups'][STATIC], out['misses'][arm][c]['groups']['all'])
-                out['misses'][arm][c].update({'reading': w, 'static_share': sh})
+                w, sh = static_reading(out['misses'][name][c]['groups'][STATIC], out['misses'][name][c]['groups']['all'])
+                out['misses'][name][c].update({'reading': w, 'static_share': sh})
         g = float(mats[(ref, T.SEEDS[0])][names.index('pedestrian')].sum())
         raw = [np.subtract(fr['raw_predicted_pedestrian']['%s_%s' % (arm, s)],
                            fr['raw_predicted_pedestrian']['%s_%s' % (ref, s)]) for s in T.SEEDS]
-        out['raw_false_positives'][arm] = {'building': [float(100 * x[41] / g) for x in raw],
+        out['raw_false_positives'][name] = {'building': [float(100 * x[41] / g) for x in raw],
                                            'other static object': [float(100 * x[42] / g) for x in raw]}
-        dev = T.DEVICE[arm]
+        dev = device[arm]
         for what, key, bins in (('distance', 'dist', T.RANGES), ('lines', 'lines', LINE_BINS)):
             dm, dp, cov, cells = [], [], [], []
             for s in T.SEEDS:
@@ -443,9 +450,12 @@ def read(a):
                 p, q = x['Pedestrian'], x['Car']
                 r = matched_difference(p[0], q[0], p[1], p[2], q[1], q[2])
                 dm.append(r[0]), dp.append(r[1]), cov.append(r[2]), cells.append(r[3])
-            out['matched'].setdefault(arm, {})[what] = {
+            out['matched'].setdefault(name, {})[what] = {
                 'd_match': dm, 'd_points': dp, 'coverage': min(cov), 'cells': cells,
                 'reading': matched_reading(dm, dp, min(cov))}
+    if same_density:
+        for c in CLASSES:
+            T.parts_add_up({n: out['sides'][n][c]['term'] for n in ('b0-b0d', 'b0d-b1', 'b1')})
     for dev in (0, 1):
         for c in CLASSES:
             o = fr['objects']['dev%d_%s' % (dev, c)]
@@ -456,7 +466,7 @@ def read(a):
                 for j in range(len(T.BINS))]
     json.dump(out, open(a.out, 'w'), indent=1)
     f = lambda v: 'n.d.' if v is None or None in v else '%+.2f' % np.mean(v)       # noqa: E731
-    for arm in T.TERMS:
+    for arm in pairs:
         for c in CLASSES:
             x = out['sides'][arm][c]
             print('%s %-10s term %s miss %s fp %s -> %s' % (arm, c, f(x['term']), f(x['miss']), f(x['false_positive']),
@@ -473,6 +483,9 @@ def main():
     ap.add_argument('--part', choices=('check_lines', 'frames'))
     ap.add_argument('--pred_root', default='/home/koyama/data/pcseg/pred_pts')
     ap.add_argument('--read', metavar='FRAMES_JSON')
+    ap.add_argument('--s3_file', default=T.S3_FILE, help='s3 readings that list the checkpoints')
+    ap.add_argument('--seg_points', default=SEG_POINTS, help='pcseg_points_terms.py --part seg of the same rows')
+    ap.add_argument('--same_density', action='store_true', help='with b0d')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     if bool(a.part) == bool(a.read):

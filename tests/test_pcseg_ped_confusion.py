@@ -11,6 +11,7 @@ sys.path.insert(0, TOOLS)
 sys.path.insert(0, os.path.join(TOOLS, 'analysis'))
 import _init_path  # noqa: F401,E402
 import pcseg_ped_confusion as C  # noqa: E402
+import pcseg_points_terms as T  # noqa: E402
 from pcseg.class_map import PANDASET_SCALR17_NAMES as NAMES  # noqa: E402
 
 
@@ -178,3 +179,57 @@ def test_matched_reading_follows_the_declared_table():
     assert C.matched_reading([-5.0] * 3, [-4.0] * 3, 0.9) == 'the difference remains'
     assert C.matched_reading([-5.0] * 3, [4.0] * 3, 0.9) == 'unclear'
     assert C.matched_reading([9.0, 1.0, -1.0], [4.0] * 3, 0.9) == 'unclear'
+
+
+@pytest.mark.parametrize('identity', [False, True])
+def test_reading_with_the_same_density_row(tmp_path, monkeypatch, identity):
+    """20261226_02 §3: b1's term split into b0 - b0d and b0d - b1. With b0d equal to b0 the first is 0 and the second is
+    b1's term; the terms of the first reading do not change with b0d in the files."""
+    import argparse
+    import json
+    names = list(NAMES)
+    rng = np.random.default_rng(1)
+    k = len(names)
+    gt = rng.integers(5000, 20000, k)
+
+    def matrix():
+        return np.stack([rng.multinomial(g, rng.dirichlet(np.where(np.arange(k) == i, 20, 0.5)))
+                         for i, g in enumerate(gt)]).astype(np.int64)
+    n = 60 * len(T.BINS)
+    lab = {c: rng.integers(1, 9, n) for c in C.CLASSES}
+    mats, runs, raw = {}, {}, {}
+    for r in list(T.DEVICE) + ['b0d']:
+        for s in T.SEEDS:
+            src = ('b0', s) if identity and r == 'b0d' else None
+            mats[(r, s)] = mats[src] if src else matrix()
+            runs['%s_%s' % (r, s)] = runs['%s_%s' % src] if src else {
+                c: {'labelled': lab[c].tolist(), 'hits': rng.integers(0, lab[c] + 1).tolist()} for c in C.CLASSES}
+            raw['%s_%s' % (r, s)] = raw['%s_%s' % src] if src else rng.integers(0, 99, 64).tolist()
+    objects = {'dev%d_%s' % (d, c): {'n_pts': np.repeat([3, 20, 80, 300], 60).tolist(),
+                                     'dist': np.tile([10.0, 30.0], n // 2).tolist(),
+                                     'lines': np.tile([2, 6], n // 2).tolist()} for d in (0, 1) for c in C.CLASSES}
+    (tmp_path / 'seg.json').write_text(json.dumps({'runs': runs}))
+    asked = []
+    monkeypatch.setattr(C, 'recorded', lambda nm, f=T.S3_FILE, sd=False: asked.append((f, sd)) or {
+        key: m for key, m in mats.items() if sd or key[0] != 'b0d'})
+    out = {}
+    for sd in (True, False):
+        fr = {'names': names, 'checks': {}, 'checks_passed': True, 'objects': objects, 'raw_predicted_pedestrian': raw,
+              'seg_points': str(tmp_path / 'seg.json')}
+        if sd:
+            fr.update({'same_density': True, 's3_file': 'new.json'})
+        (tmp_path / 'fr.json').write_text(json.dumps(fr))
+        C.read(argparse.Namespace(read=str(tmp_path / 'fr.json'), out=str(tmp_path / ('%s.json' % sd))))
+        out[sd] = json.loads((tmp_path / ('%s.json' % sd)).read_text())
+    assert asked == [('new.json', True), (T.S3_FILE, False)]
+    for part in ('sides', 'misses', 'false_positives', 'raw_false_positives', 'matched'):
+        assert set(out[True][part]) == set(T.TERMS) | {'b0-b0d', 'b0d-b1'} and set(out[False][part]) == set(T.TERMS)
+        assert all(out[True][part][t] == out[False][part][t] for t in T.TERMS)
+    for c, name in C.CLASSES.items():
+        x = {t: out[True]['sides'][t][c]['term'] for t in ('b0-b0d', 'b0d-b1', 'b1')}
+        assert np.allclose(np.add(x['b0-b0d'], x['b0d-b1']), x['b1'], atol=1e-9)
+        i = names.index(name)
+        want = [100 * (iou(mats[('b0', s)], i) - iou(mats[('b0d', s)], i)) for s in T.SEEDS]
+        assert np.allclose(x['b0-b0d'], want, atol=1e-9)                               # reference - swapped row
+        if identity:
+            assert x['b0-b0d'] == [0.0] * 3 and np.allclose(x['b0d-b1'], x['b1'], atol=1e-9)

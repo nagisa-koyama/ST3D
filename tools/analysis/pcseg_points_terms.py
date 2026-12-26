@@ -15,10 +15,14 @@ the box. Bins of n: [1, 10), [10, 40), [40, 160), [160, inf), fixed before any n
                 predicts as the class, averaged over the bin's objects, x100. Objects without such a point are left out.
 Terms are reference - arm (a1, a2 against R_gt; b1 against b0; a3, a4 against R_64). Readings: 20261219_03 §5.
 Listed, not read: the same measures by centre distance, [0, 20), [20, 40), [40, 75] m.
+--same_density (20261226_02 §3, segmentation only): the three b0d seeds beside the 24 checkpoints, and b1's term split
+into its two parts, b0 - b0d (density inside the render) and b0d - b1 (scan pattern at one density). The 24 runs must
+come back exactly as in the first reading, and the two parts must add up to b1's term.
 
     python3 analysis/pcseg_points_terms.py --part det --out det.json
     python3 analysis/pcseg_points_terms.py --part seg --pred_root /home/koyama/data/pcseg/pred_pts --out seg.json
     python3 analysis/pcseg_points_terms.py --read det.json seg.json --out readings.json
+    python3 analysis/pcseg_points_terms.py --part dump_list|seg --same_density --s3_file <s3 readings with b0d> --out ...
 CPU only, from <worktree>/tools.
 """
 import argparse
@@ -48,15 +52,48 @@ SEG_CLASS = {'Car': 'car', 'Pedestrian': 'pedestrian'}
 ALIGN = {'Car': ('car', 'truck'), 'Pedestrian': ('pedestrian',)}
 DEVICE = {'R_gt': 1, 'a1': 1, 'a2': 1, 'b0': 1, 'b1': 1, 'R_64': 0, 'a3': 0, 'a4': 0}   # 1 PandarGT, 0 Pandar64
 TERMS = {'a1': 'R_gt', 'a2': 'R_gt', 'b1': 'b0', 'a3': 'R_64', 'a4': 'R_64'}
+SAME_DENSITY_ROWS = {'b0d': 1}                               # row -> its sensor; segmentation only
+SAME_DENSITY = {'b0-b0d': ('b0d', 'b0'), 'b0d-b1': ('b1', 'b0d')}       # term -> (swapped row, reference)
 SEEDS = ('s666', 's667', 's668')
 SEG_CFG = {0: 'cfgs/pcseg/spunet-pandaset64.yaml', 1: 'cfgs/pcseg/spunet-pandasetgt.yaml'}
 DET_FILE = '/home/koyama/data/pcseg/xtask/det_terms_s666.json'
 S3_FILE = '/home/koyama/data/pcseg/s3_readings/s3_all_cf83b1f.json'
+SEG_FIRST = '/home/koyama/data/pcseg/pred_pts/seg_points_s3.json'       # the first reading's segmentation part (41285)
 GT = '/home/koyama/code/ST3D/output/analysis/pandaset_val_gt_points_dev%d.pkl'
 FRAMES = 1200
 
 
 # --- pure helpers (tests/test_pcseg_points_terms.py) ----------------------------------------------------------------
+
+def seg_rows(same_density=False):
+    """Segmentation row -> the sensor it is scored on."""
+    return dict(DEVICE, **(SAME_DENSITY_ROWS if same_density else {}))
+
+
+def pairs(same_density=False):
+    """Term -> (swapped row, reference). A term is reference - swapped row."""
+    out = {t: (t, ref) for t, ref in TERMS.items()}
+    if same_density:
+        out.update(SAME_DENSITY)
+    return out
+
+
+def parts_add_up(terms, tol=1e-9):
+    """terms: {term: numbers}. The two same-density parts add up to b1's term, number by number (None = no object, then
+    in all three). Raises otherwise."""
+    a, b, whole = terms['b0-b0d'], terms['b0d-b1'], terms['b1']
+    if not len(a) == len(b) == len(whole):
+        raise ValueError('terms of different length')
+    for x, y, z in zip(a, b, whole):
+        if (x is None, y is None) != (z is None, z is None) or (z is not None and abs(x + y - z) > tol):
+            raise RuntimeError('b0 - b0d and b0d - b1 do not add up to b0 - b1: %s + %s, %s' % (x, y, z))
+
+
+def same_as_first(first, now):
+    """The first reading's runs and objects come back exactly. Returns the names that differ or are missing."""
+    bad = ['run ' + r for r, v in first['runs'].items() if now['runs'].get(r) != v]
+    return bad + ['objects ' + o for o, v in first['objects'].items() if now['objects'].get(o) != v]
+
 
 def bin_of(values, bins):
     """Index of the bin holding each value, -1 outside every bin. A bin is [lo, hi), hi None = open."""
@@ -321,33 +358,36 @@ def part_det(a):
         raise SystemExit('checks failed: %s' % bad)
 
 
-def s3_checkpoints():
+def s3_checkpoints(s3_file=S3_FILE, same_density=False):
     """(row, seed) -> (checkpoint, config, the evaluation directory the dump is checked against)."""
-    d = json.load(open(S3_FILE))
-    out = {}
+    d = json.load(open(s3_file))
+    rows, out = seg_rows(same_density), {}
     for k, v in d['inputs'].items():
         t = k.replace('/home/koyama/data/pcseg/test_seg/', '')
         m = re.match(r'p1_cross_391(_s66\d)?/model_(gt|64)_on_pandaset(gt|64)$', t)
         if m and m.group(2) == m.group(3):
             out[('R_' + m.group(2), (m.group(1) or '_s666')[1:])] = (v['ckpt'], v['cfg_file'], k)
             continue
-        m = (re.match(r's3_(a1|a2|b0|b1)_(s66\d)/spunet-pandasetgt$', t)
+        m = (re.match(r's3_(a1|a2|b0|b1|b0d)_(s66\d)/spunet-pandasetgt$', t)
              or re.match(r's3_(a3|a4)_(s66\d)/spunet-pandaset64$', t))
-        if m:
+        if m and m.group(1) in rows:
             out[(m.group(1), m.group(2))] = (v['ckpt'], v['cfg_file'], k)
-    want = {(r, s) for r in DEVICE for s in SEEDS}
+    want = {(r, s) for r in rows for s in SEEDS}
     if set(out) != want:
         raise ValueError('S3 checkpoints: missing %s, extra %s' % (sorted(want - set(out)), sorted(set(out) - want)))
     for (r, _), (_, cfg, _) in out.items():
-        if cfg != SEG_CFG[DEVICE[r]]:
-            raise ValueError('%s: config %s, expected %s' % (r, cfg, SEG_CFG[DEVICE[r]]))
+        if cfg != SEG_CFG[rows[r]]:
+            raise ValueError('%s: config %s, expected %s' % (r, cfg, SEG_CFG[rows[r]]))
     return out
 
 
 def dump_list(a):
-    """The dump job's input: name, checkpoint, its recorded evaluation (shard json), config."""
+    """The dump job's input: name, checkpoint, its recorded evaluation (shard json), config. With --same_density only the
+    rows that the first dump (41284) did not store."""
     rows = []
-    for (r, s), (ckpt, cfg, ev) in sorted(s3_checkpoints().items()):
+    for (r, s), (ckpt, cfg, ev) in sorted(s3_checkpoints(a.s3_file, a.same_density).items()):
+        if a.same_density and r not in SAME_DENSITY_ROWS:
+            continue
         shard = os.path.join(ev, 'shard_000_of_001.json')
         if not os.path.exists(ckpt) or not os.path.exists(shard):
             raise FileNotFoundError(ckpt if not os.path.exists(ckpt) else shard)
@@ -363,16 +403,18 @@ def part_seg(a):
     from pcdet.ops.roiaware_pool3d.roiaware_pool3d_utils import points_in_boxes_cpu
     from pcseg.class_map import build_class_map
     from pcseg_dump_predictions import frame_file
-    ckpts = s3_checkpoints()
+    ckpts = s3_checkpoints(a.s3_file, a.same_density)
+    device = seg_rows(a.same_density)
     S = setup()
     out = {'inputs': {'%s_%s' % k: v[0] for k, v in sorted(ckpts.items())}, 'pred_root': a.pred_root, 'bins': BINS,
-           'ranges': RANGES, 'runs': {}, 'objects': {}, 'checks': {}}
+           'ranges': RANGES, 'runs': {}, 'objects': {}, 'checks': {}, 's3_file': a.s3_file,
+           'same_density': a.same_density}
     for dev in (0, 1):
         s = S[dev]
         cmap = build_class_map(train_seg.load_cfg(SEG_CFG[dev]).DATA.CLASS_MAP)
         ids = {c: cmap.names.index(SEG_CLASS[c]) for c in SEG_CLASS}
         align_ids = {c: [cmap.names.index(n) for n in ALIGN[c]] for c in ALIGN}
-        runs = sorted('%s_%s' % k for k in ckpts if DEVICE[k[0]] == dev)
+        runs = sorted('%s_%s' % k for k in ckpts if device[k[0]] == dev)
         for run in runs:
             n = len([x for x in os.listdir(os.path.join(a.pred_root, run)) if x.endswith('.npy')])
             if n != FRAMES:
@@ -412,6 +454,9 @@ def part_seg(a):
             dev, len(runs), {c: len(obj[c]['n_pts']) for c in ids},
             {c: round(out['checks']['align_dev%d_%s' % (dev, c)], 3) for c in ids}), flush=True)
     bad = [k for k, v in out['checks'].items() if k.startswith('align') and v < ALIGN_MIN]
+    if a.same_density:
+        out['checks']['differs_from_the_first_reading'] = same_as_first(json.load(open(SEG_FIRST)), out)
+        bad += out['checks']['differs_from_the_first_reading']
     out['checks_passed'] = not bad
     json.dump(out, open(a.out, 'w'))
     if bad:
@@ -434,10 +479,12 @@ def read(a):
     if not det.get('checks_passed') or not seg.get('checks_passed'):
         raise SystemExit('a part did not pass its checks')
     out = {'checks': {'det': det['checks'], 'seg': seg['checks']}, 'detection': {}, 'segmentation': {}, 'readings': {}}
+    same_density = bool(seg.get('same_density', False))
+    device = seg_rows(same_density)
     for what, edges, key in (('points', BINS, 'bins'), ('range', RANGES, 'ranges')):
-        for t, ref in TERMS.items():
-            dev = DEVICE[t]
-            for task in ('detection', 'segmentation'):
+        for name, (t, ref) in pairs(same_density).items():
+            dev = device[t]
+            for task in ('segmentation',) if name in SAME_DENSITY else ('detection', 'segmentation'):
                 cell = {}
                 for cls in IOU:
                     if task == 'detection':
@@ -461,7 +508,7 @@ def read(a):
                         counts = [rb[j][1] for j in range(len(edges))]
                     cell[cls] = {'terms': terms, 'objects': counts, 'overall': overall, 'values': values,
                                  'read_bins': [n >= MIN_OBJECTS for n in counts]}
-                out[task].setdefault(what, {})[t] = cell
+                out[task].setdefault(what, {})[name] = cell
                 if what != 'points':
                     continue
                 ped, car = cell['Pedestrian'], cell['Car']
@@ -470,16 +517,22 @@ def read(a):
                 word, diffs = class_difference(per_bin, (cell['Pedestrian']['overall'], cell['Car']['overall']))
                 second = {cls: sparse_dense([(cell[cls]['terms'][j], cell[cls]['read_bins'][j])
                                              for j in range(len(edges))]) for cls in IOU}
-                out['readings'].setdefault(task, {})[t] = {
+                out['readings'].setdefault(task, {})[name] = {
                     'class_difference': word, 'shared_bin_differences': diffs,
                     'overall_difference': readable([a - b for a, b in zip(cell['Pedestrian']['overall'],
                                                                           cell['Car']['overall'])]),
                     'sparse_minus_dense': {c: {'reading': w, 'value': v} for c, (w, v) in second.items()},
                     'terms_read': {cls: [readable(cell[cls]['terms'][j]) if cell[cls]['read_bins'][j] else None
                                          for j in range(len(edges))] for cls in IOU}}
+        if same_density:
+            v = out['segmentation'][what]
+            for cls in IOU:
+                parts_add_up({n: v[n][cls]['overall'] for n in ('b0-b0d', 'b0d-b1', 'b1')})
+                for j in range(len(edges)):
+                    parts_add_up({n: v[n][cls]['terms'][j] for n in ('b0-b0d', 'b0d-b1', 'b1')})
     for task, v in out['readings'].items():
         for t, r in v.items():
-            print('%-12s %-3s %s | sparse - dense: %s' % (task, t, r['class_difference'],
+            print('%-12s %-6s %s | sparse - dense: %s' % (task, t, r['class_difference'],
                                                           {c: r['sparse_minus_dense'][c]['reading'] for c in IOU}))
     json.dump(out, open(a.out, 'w'), indent=1)
 
@@ -489,10 +542,14 @@ def main():
     ap.add_argument('--part', choices=('det', 'seg', 'dump_list'))
     ap.add_argument('--pred_root', default='/home/koyama/data/pcseg/pred_pts')
     ap.add_argument('--read', nargs=2, metavar=('DET_JSON', 'SEG_JSON'))
+    ap.add_argument('--s3_file', default=S3_FILE, help='s3 readings that list the checkpoints')
+    ap.add_argument('--same_density', action='store_true', help='with b0d; --read takes it from SEG_JSON')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     if bool(a.part) == bool(a.read):
         raise SystemExit('give --part or --read')
+    if a.same_density and a.part not in ('seg', 'dump_list'):
+        raise SystemExit('--same_density is for --part seg and --part dump_list: detection has no b0d')
     os.chdir(TOOLS)
     if a.read:
         read(a)

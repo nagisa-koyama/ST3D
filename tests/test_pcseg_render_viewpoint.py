@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(REPO, 'tools', 'analysis'))
 
 from pcseg.render import angles_deg, to_sensor  # noqa: E402
 
+ANGLE_ATOL = 1e-12                                          # deg: rounding only, a moved origin turns rays by degrees
 MODELS = {'pandargt': {'origin': [1.22, 0.0, 1.573]}, 'pandar64': {'origin': [0.782, 0.001, 1.860]}}
 
 
@@ -65,13 +66,23 @@ def test_viewpoint_kind_differs_from_b0s_kind_only_in_the_ray_origin():
     b = m.target_model('gt_on_gtrays_p64pos', _Track(), 10, xyz, t, MODELS, None)
     La, Oa, Ra, ta, t0a, qa, ea = a
     Lb, Ob, Rb, tb, t0b, qb, eb = b
-    assert np.array_equal(La.az_el, Lb.az_el) and La.tol == Lb.tol          # the same rays
+    # the same rays. Not array_equal: angles_deg repeated on the same points differed by a rounding step (up to 1.8e-15
+    # deg) in 3 to 14 % of 300 to 500 repeats, so the exact comparison failed at random (gate 43479)
+    assert np.allclose(La.az_el, Lb.az_el, rtol=0, atol=ANGLE_ATOL) and La.tol == Lb.tol
     assert np.array_equal(Ra, Rb) and np.array_equal(Ra, np.eye(3))       # the attitude is not changed
     assert t0a == t0b and np.array_equal(qa, qb)                            # same start time, same real-sensor cells
     az, el, _ = angles_deg(qa[::7])
     assert np.array_equal(ta(az, el), tb(az, el))                           # same firing time per direction
     assert np.allclose(Oa, MODELS['pandargt']['origin']) and np.allclose(Ob, MODELS['pandar64']['origin'])
     assert ea == {} and np.allclose(eb['cast_origin'], MODELS['pandar64']['origin'])
+
+
+def test_the_rounding_tolerance_still_sees_a_moved_origin():
+    xyz, _ = _frame()
+    rays = [np.stack(angles_deg(to_sensor(xyz, np.array(MODELS[m]['origin']), np.eye(3)))[:2], 1)
+            for m in sorted(MODELS)]
+    moved = np.abs(rays[0] - rays[1]).max(1)
+    assert np.median(moved) > 1e6 * ANGLE_ATOL and moved.max() > 1
 
 
 def test_identity_from_the_own_origin_and_rays_from_the_pandar64_position():
