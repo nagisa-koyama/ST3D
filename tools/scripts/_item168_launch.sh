@@ -7,6 +7,7 @@
 #      (afterok) from the same epoch, with the config the cuts job writes.
 #   F  beside: the four students scored once at the starts' score floor 0.1 (1 GPU each, afterany).
 # Usage: _item168_launch.sh <D|M|F>... ; job ids go to /home/koyama/data/item168/jobs.txt. DRY=1 prints only.
+# AFTER=<job id>: row 2 waits for that job to pass (the smoke's start stage).
 set -u
 cd /home/koyama/code/ST3D/tools
 OUT=/home/koyama/data/item168; mkdir -p $OUT
@@ -36,7 +37,7 @@ D)
 M)
   [ "${DRY:-0}" = 1 ] || [ ! -e $OUT/cuts_start/pl.yaml ] || { echo "the cuts of row 2 exist already" >&2; exit 1; }
   S2=$(BATCH=32 WANDB_NOTES="$H: row 2, our start: 40601's recipe with our scan-pattern downsampling to nuScenes (RING_PATTERN of 27807 / 27840) in place of DTS's random beam drop, seed 666 as 40601" \
-    run scripts/submit.sh $G --time=30:00:00 --job-name=i168Mst scripts/run_sourceonly_2gpu.sh $START i168_M_start i168_M_start --seed 666 | jid)
+    run scripts/submit.sh ${AFTER:+--dependency=afterok:$AFTER --kill-on-invalid-dep=yes} $G --time=30:00:00 --job-name=i168Mst scripts/run_sourceonly_2gpu.sh $START i168_M_start i168_M_start --seed 666 | jid)
   need "$S2" "row 2"
   CU=$(WANDB_NOTES="No W&B: $H: label-free cuts of row 3 from row 2 ($S2) epoch 30, rules B and A, Car" \
     run scripts/submit.sh --dependency=afterany:$S2 --kill-on-invalid-dep=yes --partition=a6000_ada,a6000,rtx8000 --exclude='node[01-03]' \
