@@ -13,10 +13,16 @@ compare exits 1 unless both files hold the same keys and every array is equal (d
 """
 import os
 import random
+import re
 import sys
 import time
 
 import numpy as np
+
+
+def stable_repr(v):
+    """repr without memory addresses: KITTI samples hold a Calibration object, whose default repr differs in every process."""
+    return re.sub(r' at 0x[0-9a-f]+', '', repr(v))
 
 
 def use_code(root):
@@ -55,7 +61,7 @@ def dump(root, cfg_path, block, n, out):
                 if isinstance(v, np.ndarray):
                     arrays['%d.%d.%s' % (i, s, k)] = v
                 else:
-                    other.append('%d.%d.%s=%r' % (i, s, k, v))
+                    other.append('%d.%d.%s=%s' % (i, s, k, stable_repr(v)))
     arrays['__other__'] = np.array(other)
     np.savez_compressed(out, **arrays)
     print('dumped %d frames, %d arrays of %s [%s] to %s; %.3f s per sample'
