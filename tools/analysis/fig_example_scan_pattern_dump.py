@@ -129,9 +129,10 @@ def car_points(ctx, sensor, role, xyz, shift):
         ctx['counts'][sensor][role]['points_in_picked_car'] = points_in_box(xyz, box)
 
 
-def dump(ctx, sensor, role, ds, index, stored, origin, line=None, extra_meta=None, keep=None):
+def dump(ctx, sensor, role, ds, index, stored, origin, line=None, extra_meta=None, keep=None, suffix=''):
     """One role of one sensor: sample, check the subset at 1 mm, save. `line` is per stored point;
-    `keep(xyz)` drops points of the sample before saving (Waymo: the side lidars). Returns the points."""
+    `keep(xyz)` drops points of the sample before saving (Waymo: the side lidars); `suffix` names a second version of the
+    role's file (KITTI before its crop). Returns the points."""
     title, frame = RUNS[base_of(sensor)][0], ctx['frames'].get(sensor, RUNS[base_of(sensor)][1])
     cfg, jobs, frozen = runs_of(sensor)[role]
     d = fx.pandaset_sample(ds, index) if sensor == 'pandargt' else fx.sample(ds, index)
@@ -142,11 +143,11 @@ def dump(ctx, sensor, role, ds, index, stored, origin, line=None, extra_meta=Non
     xyz = np.asarray(d['points'])[:, :3]
     got = fx.match_values(stored, np.zeros(len(stored), np.int16) if line is None else line, xyz)
     extra = {} if line is None else dict(line=got.astype(np.int16))
-    meta = dict(dataset=title, split='train', role=role, what=ROLE_TEXT[role], config=cfg, frozen=frozen,
+    meta = dict(dataset=title, split='train', role=role + suffix, what=ROLE_TEXT[role], config=cfg, frozen=frozen,
                 jobs=[dict(job=j, seed=s, wandb='https://wandb.ai/nagisa/st3d/runs/%s' % w) for j, s, w in jobs],
                 points_in_grid=in_grid(xyz, ds.point_cloud_range), **(extra_meta or {}))
-    fx.save(ctx, '%s_%s' % (sensor, role), d, extra, meta, frame, origin)
-    ctx['counts'].setdefault(sensor, {})[role] = dict(points=len(xyz), in_grid=meta['points_in_grid'],
+    fx.save(ctx, '%s_%s%s' % (sensor, role, suffix), d, extra, meta, frame, origin)
+    ctx['counts'].setdefault(sensor, {})[role + suffix] = dict(points=len(xyz), in_grid=meta['points_in_grid'],
                                                       lines=None if line is None else int(len(np.unique(got))))
     return xyz
 
@@ -160,7 +161,19 @@ def same_cloud(a, b, tol=2e-3):
     return len(a) == 0 or bool(max(cKDTree(a).query(b)[0].max(), cKDTree(b).query(a)[0].max()) <= tol)
 
 
-def sensor_kitti(ctx):
+def is_subset(a, b):
+    """Every point of `a` is a point of `b` at 1 mm."""
+    try:
+        fx.match_values(b, np.zeros(len(b), np.int8), a)
+        return True
+    except ValueError:
+        return False
+
+
+def sensor_kitti(ctx, crop=True):
+    """The three runs' frame. crop=False switches the camera crop off and nothing else: kitti_dataset applies
+    TRAIN_FACTOR_SWAP to the raw scan, with a draw seeded by the frame id, before it crops, so the full cloud is the one the
+    run's training frame is cut from."""
     from pcdet.datasets.kitti.kitti_rings import rings_from_order
     frame = RUNS['kitti'][1]
     stored = line = None
@@ -169,6 +182,7 @@ def sensor_kitti(ctx):
         blk = cfg.DATA_CONFIG
         assert blk.FOV_POINTS_ONLY and blk.ALLOW_FOV_POINTS_ONLY and int(blk.get('MAX_SWEEPS', 1)) == 1
         assert (blk.get('TRAIN_FACTOR_SWAP', None) is None) == (role == 'oracle')
+        blk.FOV_POINTS_ONLY = bool(crop)
         ds = fx.build(cfg, blk, True, ctx['logger'])
         i = [str(x['point_cloud']['lidar_idx']) for x in ds.kitti_infos].index(frame)
         if stored is None:
@@ -179,9 +193,21 @@ def sensor_kitti(ctx):
             ctx['checks']['kitti_rings'] = int(ring.max()) + 1
             assert ring.max() + 1 == 64, 'KITTI %s: %d rings from the stored order' % (frame, ring.max() + 1)
         assert np.allclose(shift, fx.shift_of(blk))
-        dump(ctx, 'kitti', role, ds, i, stored, shift, line)
+        xyz = dump(ctx, 'kitti', role, ds, i, stored, shift, line, suffix='' if crop else '_full',
+                   extra_meta={} if crop else dict(crop='switched off for this file; the run trains on the camera\'s view'))
+        if not crop:
+            with np.load(ctx['out'] / ('kitti_%s.npz' % role)) as z:
+                ctx['checks']['kitti_%s_is_a_subset_of_its_full_cloud' % role] = is_subset(z['points'], xyz)
+            if role == 'oracle':
+                with np.load(Path(LEGACY) / 'N2K_kitti_reference.npz') as z:
+                    ctx['checks']['kitti_oracle_full_equals_N2K_kitti_reference'] = bool(
+                        str(z['frame_id']) == frame and same_cloud(xyz, z['points'] - z['origin'] + shift))
         del ds
         gc.collect()
+
+
+def sensor_kittifull(ctx):
+    sensor_kitti(ctx, crop=False)
 
 
 def sensor_pandargt(ctx):
@@ -323,7 +349,28 @@ def previews(out):
         if all((out / ('%s.npz' % f)).exists() for f, _ in rows):
             fx.render_depth(out, pdir / ('%s.png' % s), title, rows, zoom=30.0 if s in ('kitti', 'pandargt') else 35.0)
             made['%s.png' % s] = title
+    rows = [('kitti_%s_full' % r[0], '%s, before the crop: %s' % (r[0], ROLE_TEXT[r[0]])) for r in RUNS['kitti'][2]]
+    if all((out / ('%s.npz' % f)).exists() for f, _ in rows):
+        fx.render_depth(out, pdir / 'kitti_full.png', 'KITTI, the full scan', rows, zoom=30.0)
+        made['kitti_full.png'] = 'KITTI, the full scan before the crop'
     return made
+
+
+def merge(old, new):
+    """The manifest of an earlier run of this tool in the same directory, updated by this run's: a file, sensor or check
+    named by both is the new one's."""
+    out = dict(old)
+    names = {f['file'] for f in new['files']}
+    for k, v in new.items():
+        if k == 'files':
+            out[k] = [f for f in old.get(k, []) if f['file'] not in names] + v
+        elif k == 'counts':
+            out[k] = {s: dict(old.get(k, {}).get(s, {}), **v.get(s, {})) for s in dict(old.get(k, {}), **v)}
+        elif isinstance(v, dict):
+            out[k] = dict(old.get(k, {}) or {}, **v)
+        else:
+            out[k] = v
+    return out
 
 
 def write_readme(out, m):
@@ -340,7 +387,7 @@ def write_readme(out, m):
           % (f['file'], f['dataset'], f['what'], f['points'], f['points_in_grid'], f['gt_boxes'],
              m['counts'][f['file'].split('_')[0]][f['role']]['lines'] or 'none stored', f['config']) for f in m['files']]
     L += ['', '## Runs', '', '| sensor | role | job | seed | frozen at | W&B run |', '|---|---|---|---|---|---|']
-    for s in m['status']:
+    for s in [s for s in m['status'] if s != 'kittifull']:
         title, _, runs = RUNS[base_of(s)]
         for role, _, jobs, frozen in runs:
             fr = frozen.split(' / ')
@@ -354,9 +401,12 @@ def write_readme(out, m):
               % ((s, m['frames'][s]) + NEAR[s][1:] + CAR_LENGTH + (NEAR_MIN_POINTS, p, {
                   r: c.get('points_in_picked_car') for r, c in m['counts'].get(s, {}).items()}))]
     L += ['', '## Notes', '',
-          '- **KITTI** is cropped to the camera\'s view in all three files, as the manuscript\'s KITTI runs are (item 133 F). The '
+          '- **KITTI** is cropped to the camera\'s view in the three files without `_full`, as the manuscript\'s KITTI runs are (item 133 F). The '
           'downsampling acts on the full scan and the crop follows. Forward is +x. Lines come from the stored point order '
           '(`kitti_rings.rings_from_order`, 64 rings on this frame), ranked by elevation.',
+          '- **`kitti_*_full.npz`** are the same clouds before the crop (the camera crop switched off, nothing else changed; the '
+          'downsampling draw is seeded by the frame id, so it is the same draw). **The runs of the manuscript train on the '
+          'camera\'s view of these clouds**, the files without `_full`.',
           '- **PandaSet-GT** has no laser lines. `line` in `pandargt_scanpattern.npz` is the index of nuScenes-32\'s line the '
           'point was kept for (0 = -30.67 deg, step 1.33 deg). The other two files have no `line`.',
           '- **Lyft-64 and Lyft-40**: `line` is the recovered ring of the run\'s own ring cache, ranked by elevation. Forward is '
@@ -367,7 +417,7 @@ def write_readme(out, m):
           '- **Lyft and Waymo random downsampling** uses the range-histogram calibration measured at start-up as `train.py` does; the '
           'draw of the 1,000 frames differs from the runs\' own, so the rates agree with theirs up to sampling noise.',
           '- Random downsampling matches the points per range bin on average over frames on KITTI, Lyft and Waymo, and per '
-          'frame on PandaSet-GT, so on one frame the two counts differ by a few percent on the former.', '',
+          'frame on PandaSet-GT, so on one frame the two counts differ on the former (see the table).', '',
           '## Checks', '', '- Every point of every file is a point of the stored frame, matched at 1 mm.']
     L += ['- %s: %s' % kv for kv in m['checks'].items()]
     L += ['- calibration %s: %s' % kv for kv in m['calibration'].items()]
@@ -378,7 +428,7 @@ def write_readme(out, m):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', default=LEGACY + '/scan_pattern_20261227')
-    ap.add_argument('--sensors', nargs='+', default=DEFAULT, choices=DEFAULT + list(NEAR))
+    ap.add_argument('--sensors', nargs='+', default=DEFAULT, choices=DEFAULT + ['kittifull'] + list(NEAR))
     ap.add_argument('--calib_frames', type=int, default=None, help='default: the block\'s HIST_DIST_FRAMES, as train.py')
     ap.add_argument('--previews_only', action='store_true')
     a = ap.parse_args()
@@ -407,6 +457,8 @@ def main():
         gc.collect()
     m = dict(commit=head, seed=fx.SEED, calib_frames=a.calib_frames, status=status, counts=ctx['counts'], checks=ctx['checks'],
              frames=ctx['frames'], picked=ctx['picked'], calibration=ctx['calibration'], files=ctx['files'], previews=previews(out))
+    if (out / 'manifest.json').exists():
+        m = merge(json.loads((out / 'manifest.json').read_text()), m)
     (out / 'manifest.json').write_text(json.dumps(m, indent=1, default=str))
     write_readme(out, m)
     print(json.dumps(dict(status=status, frames=ctx['frames'], picked=ctx['picked'], counts=ctx['counts'],

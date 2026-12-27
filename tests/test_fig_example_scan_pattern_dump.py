@@ -83,3 +83,33 @@ def test_pick_near_skips_a_sparse_car_and_reports_the_picked_one():
     assert i == 50 and car['points_recorded'] == m.NEAR_MIN_POINTS and car['range_m'] == 10.0
     with pytest.raises(AssertionError, match='no waymonear'):
         m.pick_near('waymonear', 101, lambda n: (box, ['car'], (0.0, 0.0)), lambda n: full[:10], {'car'})
+
+
+def test_is_subset():
+    a = np.random.default_rng(1).uniform(-50, 50, (300, 3)).astype(np.float32)
+    assert m.is_subset(a[::3], a) and not m.is_subset(a, a[::3])
+
+
+def test_merge_keeps_earlier_files_and_roles_and_replaces_same_names():
+    old = dict(files=[dict(file='a.npz', n=1), dict(file='b.npz', n=1)], counts=dict(kitti=dict(random=1)), checks=dict(x=1),
+               commit='old')
+    new = dict(files=[dict(file='b.npz', n=2)], counts=dict(kitti=dict(random_full=2)), checks=dict(y=2), commit='new')
+    out = m.merge(old, new)
+    assert [(f['file'], f['n']) for f in out['files']] == [('a.npz', 1), ('b.npz', 2)]
+    assert out['counts'] == dict(kitti=dict(random=1, random_full=2))
+    assert out['checks'] == dict(x=1, y=2) and out['commit'] == 'new'
+    assert old['counts'] == dict(kitti=dict(random=1))
+
+
+@pytest.mark.parametrize('role', ['scanpattern', 'random'])
+def test_kitti_swap_draw_does_not_depend_on_the_crop(role):
+    """The full files rest on this: the swap acts on the raw scan with a draw seeded by the frame alone."""
+    from pcdet.datasets.kitti import kitti_factor_swap as k
+    swap = _block(m.runs_of('kitti')[role][0]).TRAIN_FACTOR_SWAP
+    az = np.tile(np.linspace(0, 2 * np.pi, 400, endpoint=False), 64)
+    el = np.radians(np.repeat(np.linspace(2, -24, 64), 400))
+    p = np.stack([20 * np.cos(az), 20 * np.sin(az), 20 * np.tan(el), np.zeros(len(az))], 1).astype(np.float32)
+    np.random.seed(1)
+    a = k.apply_points(p, swap, '000513')
+    np.random.seed(2)
+    assert np.array_equal(a, k.apply_points(p, swap, '000513')) and 0 < len(a) < len(p)
