@@ -54,10 +54,15 @@ RUNS = {
          [(30312, 666, 'wvzuo8eu'), (30363, 667, 'h4p4rgmz')], 'c7c3e88 / 7989c37'),
         ('random', 'cfgs/da-ieee-access/centerpoint-global-recount-latcount-lyft40-lyft2nuscenes.yaml',
          [(32273, 666, '7oq3v4nf'), (32274, 667, 'z0ivxowd')], '7ba620e')]),
-    'waymo': ('Waymo, TOP lidar', None, [       # the 6 December files hold its first frame
+    'waymo': ('Waymo, TOP lidar', None, [       # the 6 December files hold its first frame; None = picked by the caller
         ('oracle', fx.CFG['waymo_full'], [], ''),
         ('scanpattern', fx.CFG['w2n_lat'], [(27807, 666, '87h61vfd')], 'b3c3eec'),
         ('random', fx.CFG['w2n_den'], [(31823, 666, '06mp9qfk')], '7d5e0c4')]),
+    'pandar64': ('PandaSet-64 (Pandar64)', None, [       # likewise
+        ('oracle', fx.CFG['ps_full'], [], ''),
+        ('scanpattern', fx.CFG['ps2n_lat'], [(28034, 666, 'lf9c36yn')], '34db697'),
+        ('random', fx.CFG['ps2n_den'], [(31539, 666, 'li7j89q6')], '0f38b7d')]),
+    'nuscenes': ('nuScenes-32, target view, single sweep', None, [('oracle', fx.CFG['w2n_den'], [], '')]),
 }
 # A second frame of a sensor, picked so that a car stands near it (the paper session's addition of the same day; labels are
 # read for a figure, not for a method): sensor name -> (the RUNS entry it uses, rmin, rmax in m from the sensor).
@@ -104,7 +109,7 @@ def near_cars(boxes, names, car_names, sensor_xy, rmin, rmax):
 
 def pick_near(sensor, n_frames, boxes_of, cloud_of, car_names, stride=25):
     """First frame, in steps of `stride`, with a car in the sensor's NEAR range that holds NEAR_MIN_POINTS points.
-    boxes_of(i) -> (boxes, names, sensor xy), unshifted; cloud_of(i) -> points in the frame of the boxes."""
+    boxes_of(i) -> (boxes, names, sensor origin), unshifted; cloud_of(i) -> points in the frame of the boxes."""
     _, rmin, rmax = NEAR[sensor]
     for i in range(0, n_frames, stride):
         boxes, names, xy = boxes_of(i)
@@ -115,7 +120,7 @@ def pick_near(sensor, n_frames, boxes_of, cloud_of, car_names, stride=25):
         for k in cand:
             n = points_in_box(xyz, boxes[k])
             if n >= NEAR_MIN_POINTS:
-                d = np.asarray(boxes[k][:2], dtype=np.float64) - np.asarray(xy, dtype=np.float64)
+                d = np.asarray(boxes[k][:2], dtype=np.float64) - np.asarray(xy, dtype=np.float64)[:2]
                 return i, dict(box=[round(float(v), 3) for v in boxes[k][:7]], range_m=round(float(np.hypot(*d)), 2),
                                bearing_deg=round(float(np.degrees(np.arctan2(d[1], d[0]))), 1), points_recorded=n)
     raise AssertionError('no %s TRAIN frame with a car at %g-%g m holding %d points' % (sensor, rmin, rmax, NEAR_MIN_POINTS))
@@ -135,8 +140,9 @@ def dump(ctx, sensor, role, ds, index, stored, origin, line=None, extra_meta=Non
     role's file (KITTI before its crop). Returns the points."""
     title, frame = RUNS[base_of(sensor)][0], ctx['frames'].get(sensor, RUNS[base_of(sensor)][1])
     cfg, jobs, frozen = runs_of(sensor)[role]
-    d = fx.pandaset_sample(ds, index) if sensor == 'pandargt' else fx.sample(ds, index)
-    if sensor != 'pandargt':
+    panda = sensor.startswith('pandar')
+    d = fx.pandaset_sample(ds, index) if panda else fx.sample(ds, index)
+    if not panda:
         fx.check_frame(d, frame)
     if keep is not None:
         d = dict(d, points=np.asarray(d['points'])[keep(np.asarray(d['points'])[:, :3])])
@@ -170,10 +176,10 @@ def is_subset(a, b):
         return False
 
 
-def sensor_kitti(ctx, crop=True):
+def sensor_kitti(ctx, crop=True, pick=None):
     """The three runs' frame. crop=False switches the camera crop off and nothing else: kitti_dataset applies
     TRAIN_FACTOR_SWAP to the raw scan, with a draw seeded by the frame id, before it crops, so the full cloud is the one the
-    run's training frame is cut from."""
+    run's training frame is cut from. `pick(n frames, boxes_of, cloud_of)` -> (index, record) chooses another frame."""
     from pcdet.datasets.kitti.kitti_rings import rings_from_order
     frame = RUNS['kitti'][1]
     stored = line = None
@@ -184,7 +190,14 @@ def sensor_kitti(ctx, crop=True):
         assert (blk.get('TRAIN_FACTOR_SWAP', None) is None) == (role == 'oracle')
         blk.FOV_POINTS_ONLY = bool(crop)
         ds = fx.build(cfg, blk, True, ctx['logger'])
-        i = [str(x['point_cloud']['lidar_idx']) for x in ds.kitti_infos].index(frame)
+        ids = [str(x['point_cloud']['lidar_idx']) for x in ds.kitti_infos]
+        if pick is not None and stored is None:
+            def boxes_of(n):
+                a = ds.kitti_infos[n]['annos']
+                return a['gt_boxes_lidar'], a['name'][:len(a['gt_boxes_lidar'])], (0.0, 0.0, 0.0)
+            i, ctx['picked']['kitti'] = pick(len(ids), boxes_of, lambda n: ds.get_lidar(ids[n]))
+            frame = ctx['frames']['kitti'] = ids[i]
+        i = ids.index(frame)
         if stored is None:
             raw = ds.get_lidar(frame)
             ring = rings_from_order(raw[:, :3])[0]
@@ -195,7 +208,8 @@ def sensor_kitti(ctx, crop=True):
         assert np.allclose(shift, fx.shift_of(blk))
         xyz = dump(ctx, 'kitti', role, ds, i, stored, shift, line, suffix='' if crop else '_full',
                    extra_meta={} if crop else dict(crop='switched off for this file; the run trains on the camera\'s view'))
-        if not crop:
+        car_points(ctx, 'kitti', role + ('' if crop else '_full'), xyz, shift)
+        if not crop and frame == RUNS['kitti'][1]:
             with np.load(ctx['out'] / ('kitti_%s.npz' % role)) as z:
                 ctx['checks']['kitti_%s_is_a_subset_of_its_full_cloud' % role] = is_subset(z['points'], xyz)
             if role == 'oracle':
@@ -212,7 +226,7 @@ def sensor_kittifull(ctx):
 
 def sensor_pandargt(ctx):
     from pcdet.datasets import lattice_swap
-    frame = RUNS['pandargt'][1]
+    frame = ctx['frames'].get('pandargt', RUNS['pandargt'][1])
     stored = lat = None
     for role, (path, _, _) in runs_of('pandargt').items():
         cfg = fx.load_cfg(path)
@@ -232,7 +246,8 @@ def sensor_pandargt(ctx):
             line = k.astype(np.int16)
             extra = dict(line_is='index of nuScenes-32\'s line (0 = -30.67 deg, step 1.33 deg), not a PandarGT channel')
         xyz = dump(ctx, 'pandargt', role, ds, i, stored, origin, line, extra)
-        if role == 'oracle':
+        car_points(ctx, 'pandargt', role, xyz, fx.shift_of(blk))
+        if role == 'oracle' and frame == RUNS['pandargt'][1]:
             with np.load(Path(LEGACY) / 'Pf2Ps_pandargt_full.npz') as z:
                 ctx['checks']['pandargt_oracle_equals_20261206_full'] = bool(
                     str(z['frame_id']) == frame and same_cloud(xyz, z['points'] - z['origin'] + origin))
@@ -240,7 +255,7 @@ def sensor_pandargt(ctx):
         gc.collect()
 
 
-def _lyft(ctx, sensor, lines_from):
+def _lyft(ctx, sensor, pick=None, lines_from='scanpattern'):
     from pcdet.datasets import point_calibration as pcal
     from pcdet.datasets.lyft import lyft_ring_pattern
     frame = RUNS[base_of(sensor)][1]
@@ -253,10 +268,10 @@ def _lyft(ctx, sensor, lines_from):
         assert int(blk.get('MAX_SWEEPS', 1)) == 1 and blk.get('TRAIN_FACTOR_SWAP', None) is None
         assert (blk.get('RING_PATTERN', None) is not None) == (role == 'scanpattern')
         ds = fx.build(cfg, blk, True, ctx['logger'])
-        if sensor in NEAR and stored is None:       # the scan-pattern run's dataset: its frame list, raw sensor frame
-            i, ctx['picked'][sensor] = pick_near(sensor, len(ds.infos),
-                                                 lambda n: (ds.infos[n]['gt_boxes'], ds.infos[n]['gt_names'], (0.0, 0.0)),
-                                                 lambda n: ds.get_lidar_with_sweeps(n, max_sweeps=1), {'car'})
+        if pick is not None and stored is None:       # the scan-pattern run's dataset: its frame list, raw sensor frame
+            i, ctx['picked'][sensor] = pick(len(ds.infos),
+                                            lambda n: (ds.infos[n]['gt_boxes'], ds.infos[n]['gt_names'], (0.0, 0.0, 0.0)),
+                                            lambda n: ds.get_lidar_with_sweeps(n, max_sweeps=1))
             frame = ctx['frames'][sensor] = Path(ds.infos[i]['lidar_path']).stem
         i = [Path(x['lidar_path']).stem for x in ds.infos].index(frame)
         if stored is None:
@@ -275,10 +290,10 @@ def _lyft(ctx, sensor, lines_from):
             extra = dict(calibration=ctx['calibration'][sensor])
         xyz = dump(ctx, sensor, role, ds, i, stored, shift, line, extra)
         car_points(ctx, sensor, role, xyz, shift)
-        if sensor == 'lyft40' and role == 'scanpattern':
+        if sensor == 'lyft40' and role == 'scanpattern' and frame == RUNS['lyft40'][1]:
             with np.load(Path(LEGACY) / 'L2N_lyft40_lattice.npz') as z:
                 ctx['checks']['lyft40_scanpattern_equals_20261206'] = bool(same_cloud(xyz, z['points']))
-        if sensor == 'lyft64' and role == 'oracle':
+        if sensor == 'lyft64' and role == 'oracle' and frame == RUNS['lyft64'][1]:
             with np.load(Path(LEGACY) / 'L2N_lyft64.npz') as z:
                 ctx['checks']['lyft64_oracle_equals_20261206'] = bool(same_cloud(xyz, z['points'] - z['origin'] + shift))
         del ds
@@ -286,20 +301,28 @@ def _lyft(ctx, sensor, lines_from):
 
 
 def sensor_lyft64(ctx):
-    _lyft(ctx, 'lyft64', 'scanpattern')
+    _lyft(ctx, 'lyft64')
 
 
 def sensor_lyft40(ctx):
-    _lyft(ctx, 'lyft40', 'scanpattern')
+    _lyft(ctx, 'lyft40')
+
+
+def near_picker(sensor, car_names, stride):
+    return lambda n, boxes_of, cloud_of: pick_near(sensor, n, boxes_of, cloud_of, car_names, stride)
 
 
 def sensor_lyft64near(ctx):
-    _lyft(ctx, 'lyft64near', 'scanpattern')
+    _lyft(ctx, 'lyft64near', near_picker('lyft64near', {'car'}, 25))
 
 
 def sensor_waymonear(ctx):
-    """Waymo's three TOP views of fig_example_clouds_dump.pair_w2n on a frame with a near car."""
-    sensor, roles = 'waymonear', runs_of('waymonear')
+    _waymo(ctx, 'waymonear', near_picker('waymonear', {'Vehicle'}, 50))
+
+
+def _waymo(ctx, sensor, pick):
+    """Waymo's three TOP views of fig_example_clouds_dump.pair_w2n on the frame `pick` chooses."""
+    roles = runs_of(sensor)
     cfgs = {r: fx.load_cfg(roles[r][0]) for r in roles}
     for c in cfgs.values():
         fx.assert_plain(c.DATA_CONFIG, ('TRAIN_FACTOR_SWAP', 'LIT_TRANSLATED', 'TRAIN_TOP_THIN', 'BEAM_DISTILL', 'BEAM_DROP'))
@@ -317,8 +340,8 @@ def sensor_waymonear(ctx):
 
     def boxes_of(n):
         a = ds.infos[n]['annos']            # TOP stands 1.43 m ahead of the vehicle origin on every Waymo car
-        return a['gt_boxes_lidar'], a['name'], (1.43, 0.0)
-    i, ctx['picked'][sensor] = pick_near(sensor, len(ds.infos), boxes_of, cloud_of, {'Vehicle'}, stride=50)
+        return a['gt_boxes_lidar'], a['name'], (1.43, 0.0, 2.184)
+    i, ctx['picked'][sensor] = pick(len(ds.infos), boxes_of, cloud_of)
     assert top['n'] == i
     frame = ctx['frames'][sensor] = ds.infos[i]['frame_id']
     assert abs(top['origin'][0] - shift[0] - 1.43) < 0.05 and abs(top['origin'][1] - shift[1]) < 0.05, top['origin']
@@ -337,6 +360,56 @@ def sensor_waymonear(ctx):
         xyz = dump(ctx, sensor, role, dr, i, top['pts'], top['origin'], top['line'], extra, keep)
         assert (fx.match_values(top['pts'], top['lidar'], xyz) == 0).all(), '%s keeps TOP points only' % role
         car_points(ctx, sensor, role, xyz, shift)
+
+
+def sensor_pandar64(ctx, pick=None):
+    """Pandar64's three views of fig_example_clouds_dump.pair_ps2n on ctx['frames']['pandar64'] or the frame `pick` chooses."""
+    from pcdet.datasets.pandaset.pandaset_rings import ORIGIN
+    sensor, roles = 'pandar64', runs_of('pandar64')
+    cfgs = {r: fx.load_cfg(roles[r][0]) for r in roles}
+    for c in cfgs.values():
+        fx.assert_plain(c.DATA_CONFIG, ('TRAIN_FACTOR_SWAP', 'POINT_CONE_CROP', 'EVAL_RING_THIN'))
+        assert int(c.DATA_CONFIG.get('MAX_SWEEPS', 1) or 1) == 1 and c.DATA_CONFIG.get('LIDAR_DEVICE', 0) == 0
+    assert fx.config_diff(cfgs['scanpattern'].DATA_CONFIG, cfgs['oracle'].DATA_CONFIG) == ['RING_PATTERN']
+    dss = {r: fx.build(cfgs[r], cfgs[r].DATA_CONFIG, True, ctx['logger']) for r in roles}
+    ds, blk = dss['oracle'], cfgs['oracle'].DATA_CONFIG
+    keys = [fx.pandaset_key(x) for x in ds.pandaset_infos]
+    if pick is not None:
+        def boxes_of(n):
+            boxes, names, _ = ds._get_annotations(ds.pandaset_infos[n], ds._get_pose(ds.pandaset_infos[n]))
+            return boxes, names, tuple(fx.pandaset_to_normative(ORIGIN))
+        i, ctx['picked'][sensor] = pick(len(keys), boxes_of, lambda n: ds._get_lidar_points(
+            ds.pandaset_infos[n], ds._get_pose(ds.pandaset_infos[n])), keys)
+        ctx['frames'][sensor] = ctx['frames']['pandargt'] = keys[i]
+    i = keys.index(ctx['frames'][sensor])
+    st, line, origin = fx.pandar64_stored(ds, i, cfgs['scanpattern'].DATA_CONFIG.RING_PATTERN.LABEL_CACHE)
+    for role in roles:
+        dr, extra = dss[role], {}
+        assert fx.pandaset_key(dr.pandaset_infos[i]) == keys[i], 'PandaSet infos differ'
+        if role == 'random':
+            np.random.seed(fx.SEED)
+            assert cfgs[role].DATA_CONFIG.HIST_DIST_REFERENCE_CFG == roles['scanpattern'][0]
+            ctx['calibration'][sensor], _ = fx.install_calibration(ctx, cfgs[role], dr)
+            extra = dict(calibration=ctx['calibration'][sensor])
+        xyz = dump(ctx, sensor, role, dr, i, st, origin, line, extra)
+        car_points(ctx, sensor, role, xyz, fx.shift_of(blk))
+
+
+def sensor_nuscenes(ctx, pick):
+    """The nuScenes target view (evaluation mode on the TRAIN split, one sweep) of W2N_nuscenes_reference.npz."""
+    from pcdet.datasets import point_calibration as pcal
+    cfg = fx.load_cfg(runs_of('nuscenes')['oracle'][0])
+    tcfg, split = pcal.calibration_target_config(cfg.DATA_CONFIG_TAR)
+    assert split == 'train' and int(tcfg.get('MAX_SWEEPS', 1)) == 1
+    ds = fx.build(cfg, tcfg, False, ctx['logger'])
+    i, ctx['picked']['nuscenes'] = pick(
+        len(ds.infos), lambda n: (ds.infos[n]['gt_boxes'], ds.infos[n]['gt_names'], (0.0, 0.0, 0.0)),
+        lambda n: ds.get_lidar_with_sweeps(n, max_sweeps=1), [Path(x['lidar_path']).name for x in ds.infos])
+    ctx['frames']['nuscenes'] = Path(ds.infos[i]['lidar_path']).stem
+    stored, line = fx.nus_keyframe_lines(ds, i)
+    ctx['picked']['nuscenes']['token'] = ds.infos[i]['token']
+    xyz = dump(ctx, 'nuscenes', 'oracle', ds, i, fx.shifted(stored, tcfg), fx.shift_of(tcfg), line)
+    car_points(ctx, 'nuscenes', 'oracle', xyz, fx.shift_of(tcfg))
 
 
 def previews(out):

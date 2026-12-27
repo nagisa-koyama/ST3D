@@ -25,12 +25,12 @@ def _block(path):
         os.chdir(old)
 
 
-@pytest.mark.parametrize('sensor,role', [(s, r) for s in m.RUNS for r in m.runs_of(s)])
+@pytest.mark.parametrize('sensor,role', [(s, r) for s in m.RUNS if s != 'nuscenes' for r in m.runs_of(s)])
 def test_config_holds_the_swap_of_its_role(sensor, role):
     blk = _block(m.runs_of(sensor)[role][0])
     swap = blk.get('TRAIN_FACTOR_SWAP', None)
     assert (list(swap) if swap else []) == ([ARMS[sensor, role]] if (sensor, role) in ARMS else [])
-    ringed = sensor.startswith('lyft') or sensor == 'waymo'
+    ringed = sensor.startswith('lyft') or sensor in ('waymo', 'pandar64')
     assert (blk.get('RING_PATTERN', None) is not None) == (ringed and role == 'scanpattern')
     assert blk.get('HIST_DIST_REFERENCE_CFG', None) == (m.runs_of(sensor)['scanpattern'][0] if ringed and role == 'random'
                                                         else None)
@@ -40,7 +40,7 @@ def test_config_holds_the_swap_of_its_role(sensor, role):
 def test_every_run_is_named_once_and_seeds_pair_across_roles():
     jobs = [j for s in m.RUNS for _, js, _ in m.runs_of(s).values() for j, _, _ in js]
     assert len(jobs) == len(set(jobs))
-    for s in m.RUNS:
+    for s in [s for s in m.RUNS if s != 'nuscenes']:         # nuScenes: the target view only
         r = m.runs_of(s)
         assert [x[1] for x in r['scanpattern'][1]] == [x[1] for x in r['random'][1]]
 
