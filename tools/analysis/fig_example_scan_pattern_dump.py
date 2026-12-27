@@ -143,7 +143,7 @@ def dump(ctx, sensor, role, ds, index, stored, origin, line=None, extra_meta=Non
     xyz = np.asarray(d['points'])[:, :3]
     got = fx.match_values(stored, np.zeros(len(stored), np.int16) if line is None else line, xyz)
     extra = {} if line is None else dict(line=got.astype(np.int16))
-    meta = dict(dataset=title, split='train', role=role + suffix, what=ROLE_TEXT[role], config=cfg, frozen=frozen,
+    meta = dict(dataset='KITTI, the full scan before the crop' if suffix else title, split='train', role=role + suffix, what=ROLE_TEXT[role], config=cfg, frozen=frozen,
                 jobs=[dict(job=j, seed=s, wandb='https://wandb.ai/nagisa/st3d/runs/%s' % w) for j, s, w in jobs],
                 points_in_grid=in_grid(xyz, ds.point_cloud_range), **(extra_meta or {}))
     fx.save(ctx, '%s_%s%s' % (sensor, role, suffix), d, extra, meta, frame, origin)
