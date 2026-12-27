@@ -1,0 +1,11 @@
+# experiments_md 20261003_05 §5 item 165: IA-SSD's single-sweep-density control for accumulation on N->K. ANALYSIS (a control, rule
+# M7), not a method row. Asked by the paper session, 2026-12-27.
+# NEVER TRAINED. The control's count reference: MAX_SWEEPS 1 on both platforms with A1's point steps, so each platform block loads
+# what A1 (one DATA_CONFIG at MAX_SWEEPS 1) loads for that platform's frames (item143_eq_checks.py refcheck compares them).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item165/iassd-item165-accplain-nuscenes2kitti.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        MAX_SWEEPS: 1
+    NUSCENES_N015:
+        MAX_SWEEPS: 1

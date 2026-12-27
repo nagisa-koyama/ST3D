@@ -1,0 +1,12 @@
+# experiments_md 20261003_05 §5 item 165: IA-SSD's single-sweep-density control for accumulation on N->K. ANALYSIS (a control, rule
+# M7), not a method row. Asked by the paper session, 2026-12-27.
+# NEVER TRAINED. The IDENTITY setting of the control (bug-prevention rule 8): its count reference is its own accumulated cloud
+# without the thinning, so the keep probability is 1 in every bin and the cloud and boxes entering the budget step must equal
+# the unthinned config's on the same frames under the same seeds (analysis/item165_checks.py identity).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item165/iassd-item165-eq-nuscenes2kitti.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/item165/iassd-item165-accplain-nuscenes2kitti.yaml
+    NUSCENES_N015:
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/item165/iassd-item165-accplain-nuscenes2kitti.yaml

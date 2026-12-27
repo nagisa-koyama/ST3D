@@ -1,0 +1,22 @@
+# experiments_md 20261003_05 §5 item 165: IA-SSD's single-sweep-density control for accumulation on N->K. ANALYSIS (a control, rule
+# M7), not a method row. Asked by the paper session, 2026-12-27.
+# The control's crop scoring twin: the target cropped to the camera field of view before its budget of 20,480, exactly as the
+# twins that score A1 (iassd-sourceonly-recount-pb-nuscenes2kitti-fovtar.yaml) and R1 / R2. Evaluation only.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item165/iassd-item165-eq-nuscenes2kitti.yaml
+
+DATA_CONFIG_TAR:
+    FOV_POINTS_ONLY: True
+    ALLOW_FOV_POINTS_ONLY: True
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 20480,
+            'test': 20480
+          }
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
