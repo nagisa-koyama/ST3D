@@ -278,7 +278,7 @@ def install_calibration(ctx, cfg, ds):
     """The row's range-histogram calibration, installed exactly as tools/train.py does (calibration_target_config ->
     calibration_reference -> link_point_calibration). Returns (summary, the target's eval-mode view on its TRAIN split)."""
     from pcdet.datasets import point_calibration as pcal
-    blk = cfg.DATA_CONFIG
+    blk = pcal.source_data_config(cfg)      # DATA_CONFIG, or the one DATA_CONFIGS entry (the Lyft-40 rows)
     assert blk.get('HIST_DIST_ON_THE_FLY', False), 'this row calibrates on the fly'
     tcfg, tsplit = pcal.calibration_target_config(cfg.DATA_CONFIG_TAR)
     tcal = build(cfg, tcfg, False, ctx['logger'])
