@@ -139,3 +139,13 @@ def test_emptied_boxes_count():
     before, after = np.array([3, 0, 5, 1]), np.array([1, 0, 0, 0])
     cls = np.array([1, 1, 1, 2])
     assert chk.emptied(cls, before, after, 3) == {1: (2, 1), 2: (1, 1), 3: (0, 0)}   # class: (held points before, emptied)
+
+
+def test_launcher_limits_the_threads_of_every_process_before_the_training_starts():
+    """Without the limit numpy's BLAS runs one thread per CPU in every loader process: 3.4 times slower (jobs 44456 / 44457)."""
+    s = open(os.path.join(TOOLS, 'scripts', '_item165_launch.sh')).read()
+    limits = [l for l in s.splitlines() if l.startswith('THREADS=')]
+    assert len(limits) == 1
+    assert all(f'{k}_NUM_THREADS=1' in limits[0] for k in ('OMP', 'MKL', 'OPENBLAS'))
+    wrap = [l for l in s.splitlines() if '--wrap=' in l][0]
+    assert wrap.index('export $THREADS;') < wrap.index('run_sourceonly_2gpu.sh')
