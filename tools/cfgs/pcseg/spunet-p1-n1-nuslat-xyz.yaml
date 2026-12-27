@@ -1,0 +1,13 @@
+# pcseg n1: Pandar64 thinned to nuScenes' scan pattern, x, y, z input (experiments_md episodes/20261227_02).
+# The detection paper's h^lat row on PandaSet-64: the channels nearest a 1.33 deg vertical lattice inside the HDL-32E's
+# published field of view, one point per channel per 0.332 deg of azimuth, both phases drawn per frame
+# (pcdet/datasets/pandaset/pandaset_rings.py RING_PATTERN; values of da-ieee-access/centerpoint-ringpattern-pandaset2nuscenes.yaml).
+# The draw is frame-keyed: the same thinned frame in every epoch, as in every S3 row (detection redraws at every load).
+#   mIoU(n1d) - mIoU(this row) = the scan-pattern cost at one density, on the UNPERTURBED Pandar64 val.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64-xyz.yaml
+
+DATA:
+  FACTOR_SWAP:
+    RING: {MODE: pattern, LABEL_CACHE: /home/koyama/data/pandaset_rings/v1, SPACING_DEG: 1.33, AZ_RES_DEG: 0.332,
+           TARGET_FOV_DEG: [-30.67, 10.67]}

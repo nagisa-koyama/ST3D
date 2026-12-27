@@ -12,6 +12,14 @@ labels by the index this module returns, in the same function (§4). Two config 
 
 Operators, applied in this fixed order whatever the order of the keys:
 
+  RING       {MODE: pattern | fov_cut, LABEL_CACHE, SPACING_DEG, AZ_RES_DEG, TARGET_FOV_DEG}: keep mask on the recorded
+             Pandar64 scan by its laser channels, read from detection's per-frame label cache. The rule is detection's own
+             code (pcdet/datasets/pandaset/pandaset_rings.py, loaded by path, never copied). `pattern` = RING_PATTERN:
+             the channels nearest a vertical lattice of SPACING_DEG inside TARGET_FOV_DEG, one point per channel per
+             azimuth bin of AZ_RES_DEG (null keeps every point of the kept channels), both phases drawn per frame.
+             `fov_cut` = RING_FOV_CUT, the control's half: only the channels outside the target's vertical field of view
+             go (no AZ_RES_DEG). Pandar64 (device 0) recorded frames only, never with RENDER. Arms n1 / n1d
+             (episodes/20261227_02).
   CONE       {FOV_DEG, HEADING_DEG}: keep mask, the evaluation's cone (engine.cone_mask, about the sensor's xy origin,
              SHIFT_COOR's xy removed). FOV_DEG >= 360 keeps every point: the identity (engine.cone_mask itself also
              requires x > 0, so at 360 it would keep only the front half). Arm a3.
@@ -23,7 +31,7 @@ Operators, applied in this fixed order whatever the order of the keys:
              `DataProcessor.map_intensity_to_reference` with its tables' format; integer intensities are dequantised
              over one step first. Arms a2 / a4.
 
-Draws (DENSITY's keep draw, INTENSITY's dequantisation) come from `key_seed(frame_key, salt)` and are taken over the
+Draws (RING's two phases, DENSITY's keep draw, INTENSITY's dequantisation) come from `key_seed(frame_key, salt)` and are taken over the
 frame's FULL point count, then indexed by the points still kept, so a frame gets the same cloud in every epoch and
 worker, and one operator's draw does not depend on another's mask. The arm is a fixed counterfactual dataset, not an
 augmentation. numpy's global RNG is never used.
@@ -32,6 +40,7 @@ Files carry the device they apply to; a file for the other sensor raises. PandaS
 the nuScenes and SemanticKITTI loaders (pair P2, episodes/20261128_01) pass a sensor NAME instead ('nuscenes',
 'semantickitti') and accept INTENSITY only, from a table that carries `from_sensor` / `to_sensor`.
 """
+import functools
 import hashlib
 import json
 import os
@@ -40,8 +49,8 @@ import numpy as np
 
 from .engine import cone_mask
 
-ORDER = ('CONE', 'DENSITY', 'INTENSITY')
-SALTS = {'DENSITY': 'factor_ops/density', 'INTENSITY': 'factor_ops/intensity'}
+ORDER = ('RING', 'CONE', 'DENSITY', 'INTENSITY')
+SALTS = {'RING': 'factor_ops/ring', 'DENSITY': 'factor_ops/density', 'INTENSITY': 'factor_ops/intensity'}
 DEVICE_NAMES = {0: 'Pandar64', 1: 'PandarGT'}
 
 
@@ -124,6 +133,27 @@ def map_intensity(v, r, tables, u=None):
     return out
 
 
+RINGS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          'pcdet/datasets/pandaset/pandaset_rings.py')
+
+
+@functools.lru_cache(maxsize=1)
+def rings_module():
+    """Detection's pandaset_rings.py, loaded by path: read only, without importing the pcdet package."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('pcseg_factor_pandaset_rings', RINGS_FILE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def pandaset_ego(coord, shift):
+    """load()'s shifted normative coordinates back in PandaSet's ego axes (x right, y forward, z up), float64: the frame
+    pandaset_rings.py works in. The inverse of pandaset_seg._ego_from_world's axis swap and of SHIFT_COOR."""
+    q = np.asarray(coord, dtype=np.float64)[:, :3] - np.asarray(shift, dtype=np.float64)
+    return np.stack([-q[:, 1], q[:, 0], q[:, 2]], axis=1)
+
+
 # --- magnitudes from histograms (the derivations of tools/analysis/pcseg_factor_tables.py) -------------------------
 
 def density_rates_from_histograms(rho_apply, rho_reference, min_fraction=0.01):
@@ -157,6 +187,38 @@ def intensity_tables_from_histograms(hist_from, hist_to, min_points=2000):
 
 
 # --- the operators ----------------------------------------------------------------------------------------------------
+
+class _Ring:
+    MODES = {'pattern': {'MODE', 'LABEL_CACHE', 'SPACING_DEG', 'AZ_RES_DEG', 'TARGET_FOV_DEG'},
+             'fov_cut': {'MODE', 'LABEL_CACHE', 'SPACING_DEG', 'TARGET_FOV_DEG'}}
+
+    def __init__(self, spec, device, shift):
+        spec = dict(spec)
+        self.mode = spec.get('MODE')
+        if self.mode not in self.MODES or set(spec) != self.MODES[self.mode]:
+            raise ValueError('RING: MODE %r with keys %s; expected one of %s' % (self.mode, sorted(spec), self.MODES))
+        if device != 0:
+            raise ValueError('RING thins Pandar64 (device 0) by its laser channels; the dataset reads device %s' % device)
+        self.cache = str(spec['LABEL_CACHE'])
+        self.cfg = {k: spec[k] for k in ('SPACING_DEG', 'AZ_RES_DEG', 'TARGET_FOV_DEG') if k in spec}
+        self.shift = shift
+        self.sha = sha256_file(RINGS_FILE)
+
+    def keep(self, coord, intensity, key, n0, idx):
+        rings = rings_module()
+        if len(idx) != n0:
+            raise ValueError('%s: RING must act first, on the whole recorded frame' % key)
+        seq, frame = key.split('/')
+        labels = rings.load_cached_labels(self.cache, seq, int(frame), n0)     # raises on another cloud's length
+        if self.mode == 'fov_cut':
+            return np.isin(labels, rings.channels_in_fov(self.cfg['TARGET_FOV_DEG'], self.cfg['SPACING_DEG']))
+        rng = np.random.default_rng(_key_seed(key, SALTS['RING']))
+        return rings.ring_pattern_points(pandaset_ego(coord, self.shift), labels, self.cfg, rng)
+
+    def describe(self):
+        return 'RING %s %s, labels %s, %s (sha256 %s)' % (self.mode, self.cfg, self.cache, os.path.basename(RINGS_FILE),
+                                                         self.sha[:12])
+
 
 class _Cone:
     def __init__(self, spec, device, shift):
@@ -233,7 +295,7 @@ class _Intensity:
             self.tables['from_step'])
 
 
-_BUILD = {'CONE': _Cone, 'DENSITY': _Density, 'INTENSITY': _Intensity}
+_BUILD = {'RING': _Ring, 'CONE': _Cone, 'DENSITY': _Density, 'INTENSITY': _Intensity}
 
 
 class FactorOps:

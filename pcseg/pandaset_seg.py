@@ -107,6 +107,8 @@ class PandasetSeg(torch.utils.data.Dataset):
         render = None if ops is None else ops.pop('RENDER', None)
         if render is None:
             self.render = None
+        elif ops.get('RING', None) is not None:
+            raise ValueError('RING reads the laser channels of the RECORDED frame; a RENDER cloud has none')
         else:
             from .render_cache import RenderCache
             self.render = RenderCache(render, self.device)

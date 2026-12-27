@@ -1,0 +1,15 @@
+# pcseg n1d, the same-density control of n1 (experiments_md episodes/20261227_02): Pandar64 without the channels outside
+# nuScenes' vertical field of view (detection's RING_FOV_CUT), then thinned at random to n1's density: each point is kept
+# with rate[b] = min(1, rho_n1(b) / rho_cut(b)) of its planar range bin b (0-300 m, 1.5 m bins), rho = points per frame
+# over all azimuths on the TRAIN split (label-free; tools/analysis/pcseg_ring_density_bins.py). The detection paper's h^eq
+# row on PandaSet-64 (RING_FOV_CUT + sample_points_hist_based to the lattice row's count). Frame-keyed draws.
+#   mIoU(spunet-pandaset64-xyz) - mIoU(this row) = the cost of the lost points; mIoU(this row) - mIoU(n1) = the
+#   scan-pattern cost at one density; both on the UNPERTURBED Pandar64 val.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64-xyz.yaml
+
+DATA:
+  FACTOR_SWAP:
+    RING: {MODE: fov_cut, LABEL_CACHE: /home/koyama/data/pandaset_rings/v1, SPACING_DEG: 1.33,
+           TARGET_FOV_DEG: [-30.67, 10.67]}
+    DENSITY: {RATES: /home/koyama/data/pcseg/factor_stats/n1d_density_rate_pandar64_to_nuslat.json}

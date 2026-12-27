@@ -19,7 +19,11 @@ the arm's block and without it (the oracle's base), and checks:
        DENSITY + RENDER (b0d, 20261226_02)  coordinates, labels and intensities equal the cached render thinned here by
                   the rate file and the frame-keyed draw, both recomputed without pcseg.factor_ops; the number of points
                   kept is within 5 SD of the sum of the rates; and, over --identity_frames frames of the touched split,
-                  the same block with every rate at 1 gives the render alone, point for point (checklist rule 8).
+                  the same block with every rate at 1 gives the render alone, point for point (checklist rule 8);
+       RING, DENSITY + RING (n1 / n1d, 20261227_02)  coordinates, labels and intensities equal the recorded frame thinned
+                  here from the channel labels by the documented rule (ring_draw, written without pcseg.factor_ops and
+                  without detection's pandaset_rings functions), then by density_draw; at most 0.1 % of the kept points may
+                  differ (azimuth bins are cut at float32 against float64); identity frames as above for DENSITY.
 
     python3 analysis/pcseg_arm_smoke_check.py --cfg cfgs/pcseg/spunet-p1-a1-density-smoke.yaml \
         --dump /home/koyama/data/wandb/run-.../files/target_dump.json --out <dir>/arm_smoke_check.json
@@ -39,7 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, os.path.join(HERE, '../..'))
 
-OPS = ('DENSITY', 'CONE', 'INTENSITY', 'RENDER')
+OPS = ('DENSITY', 'CONE', 'INTENSITY', 'RENDER', 'RING')
 
 
 def strip_blocks(cfg):
@@ -160,6 +164,66 @@ def density_draw(xyz, shift, rates, key):
     return np.random.default_rng(seed).random(len(coord)) < p, p
 
 
+def ring_draw(points, spec, key):
+    """Keep mask of a RING op on read_frame's points (ego frame, no SHIFT_COOR), written out from its documentation:
+    channels nearest a vertical lattice of SPACING_DEG inside the target's field of view, and of those the first point per
+    channel per azimuth bin; phases from the sha256 of '<frame key>|factor_ops/ring'. fov_cut: the channels within half a
+    spacing of the field of view. Only the channel elevations and the sensor origin are read from pandaset_rings."""
+    from pcseg.factor_ops import rings_module
+    el, origin = rings_module().EL, rings_module().ORIGIN
+    seq, frame = key.split('/')
+    lab = np.load(os.path.join(spec['LABEL_CACHE'], seq, frame + '.npy')).astype(int)
+    if len(lab) != len(points):
+        raise ValueError('%s: %d labels for %d points' % (key, len(lab), len(points)))
+    lo, hi = [float(v) for v in spec['TARGET_FOV_DEG']]
+    step = float(spec['SPACING_DEG'])
+    if spec['MODE'] == 'fov_cut':
+        ok = {c for c in range(len(el)) if lo - step / 2 <= el[c] <= hi + step / 2}
+        return np.array([c in ok for c in lab])
+    seed = int.from_bytes(hashlib.sha256(('%s|factor_ops/ring' % key).encode()).digest()[:8], 'little') >> 1
+    pv, ph = np.random.default_rng(seed).random(2)
+    lo, hi = max(lo, el.min()), min(hi, el.max())
+    ok = {int(np.argmin(np.abs(el - (j + pv) * step))) for j in range(-90, 91) if lo <= (j + pv) * step <= hi}
+    # ego (x forward, y left) -> PandaSet ego (x right, y forward), about the fitted sensor origin
+    az = np.degrees(np.arctan2(points[:, 0].astype(np.float64) - origin[1], -points[:, 1].astype(np.float64) - origin[0]))
+    n = int(round(360.0 / float(spec['AZ_RES_DEG'])))
+    b = np.floor(((az + 180.0) / 360.0 + ph / n) * n).astype(int) % n
+    keep, seen = np.zeros(len(points), dtype=bool), set()
+    for i, (c, k) in enumerate(zip(lab, b)):
+        if c in ok and (c, k) not in seen:
+            seen.add((c, k))
+            keep[i] = True
+    return keep
+
+
+def check_ring(got, points, seg, shift, spec, rates, key, max_diff=1e-3):
+    """`got` = PandasetSeg.load's output of a RING[ + DENSITY] block against the recorded frame (points, seg) thinned by
+    ring_draw and density_draw. Returns (errors, share of kept points that differ)."""
+    keep = ring_draw(points, spec, key)
+    if rates is not None:
+        keep = keep & density_draw(points[:, :3], shift, rates, key)[0]
+    want = np.flatnonzero(keep)
+    full = points[:, :3] + np.asarray(shift, dtype=np.float32)
+    coord, strength, segment, _ = got
+    # The loader never reorders, so a point's index is found by walking the recorded frame once.
+    idx, j = [], 0
+    for c, s in zip(coord, strength[:, 0]):
+        while j < len(full) and not (np.array_equal(full[j], c) and points[j, 3] == s):
+            j += 1
+        if j == len(full):
+            return ['%s: a loaded point is not in the recorded frame, or out of order' % key], 1.0
+        idx.append(j)
+        j += 1
+    idx = np.asarray(idx, dtype=int)
+    diff = len(np.setxor1d(idx, want)) / max(len(want), 1)
+    errs = []
+    if diff > max_diff:
+        errs.append('%s: %.2f%% of the kept points differ from the documented rule' % (key, 100 * diff))
+    if not np.array_equal(segment, seg[idx]):
+        errs.append('%s: labels do not follow the kept points' % key)
+    return errs, diff
+
+
 def check_thinned_render(got, xyz, seg, inten, shift, rates, key):
     """`got` = PandasetSeg.load's (coord, strength, segment, key) of a RENDER + DENSITY block, against the cached render
     (xyz, seg, inten) thinned by density_draw: the same points, with their own labels and intensities. The number kept is
@@ -199,7 +263,7 @@ def check_identity(cfg, touched, n_frames, out_dir):
     for i in idxs:
         x, y = a.load(int(i)), b.load(int(i))
         if x[3] != y[3] or not all(np.array_equal(p, q) for p, q in zip(x[:3], y[:3])):
-            errs.append('%s: rates of 1 do not give the render alone' % x[3])
+            errs.append('%s: rates of 1 do not give the block without DENSITY' % x[3])
     return len(idxs), errs
 
 
@@ -248,6 +312,16 @@ def main():
             errs += check_thinned_render(got, xyz, seg, inten, ds_b.shift, json.load(open(spec.DENSITY.RATES)), got[3])
             errs += check_equal_counts(ra, len(got[0]), counts(got[2], names), "the loader's own frame")
             row.update({'points_render': len(xyz), 'kept_of_render': len(got[0]) / len(xyz)})
+        elif ops in (['RING'], ['DENSITY', 'RING']):
+            from pcseg.pandaset_seg import read_frame
+            seq, frame = ds_a.frames[int(i)]
+            pts, raw, _ = read_frame(ds_b.root, seq, frame, ds_b.device, ds_b.pose(seq, frame))
+            got = ds_a.load(int(i))
+            rates = json.load(open(spec.DENSITY.RATES)) if 'DENSITY' in ops else None
+            bad, diff = check_ring(got, pts, ds_b.class_map(raw), ds_b.shift, spec.RING, rates, got[3])
+            errs += bad + check_subset(ra, rb) + check_equal_counts(ra, len(got[0]), counts(got[2], names),
+                                                                    "the loader's own frame")
+            row['differs_from_rule'] = diff
         elif ops == ['DENSITY']:
             errs += check_subset(ra, rb)
         elif ops == ['CONE']:
@@ -270,10 +344,10 @@ def main():
         row['kept'] = ra['points'] / max(rb['points'], 1)
         res['frames'].append(row)
     res['checks']['C_touched_split_as_declared'] = errs
-    if ops == ['DENSITY', 'RENDER']:
+    if ops in (['DENSITY', 'RENDER'], ['DENSITY', 'RING']):
         n, bad = check_identity(cfg, touched, args.identity_frames, os.path.dirname(os.path.abspath(args.out)))
         res['identity_frames'] = n
-        res['checks']['D_rates_of_one_are_the_render_alone'] = bad
+        res['checks']['D_rates_of_one_are_the_%s_alone' % ops[1].lower()] = bad
     res['pass'] = all(not v for v in res['checks'].values())
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, 'w') as f:
