@@ -374,10 +374,11 @@ def merge(old, new):
 
 
 def write_readme(out, m):
+    kind = 'extra frames with a car near the sensor' if m.get('picked') else 'same frames'
     L = ['# Example clouds of the scan-pattern swap, 27 December 2026', '',
-         'Written by `ST3D/tools/analysis/fig_example_scan_pattern_dump.py` at ST3D `%s`. ANALYSIS only. It adds to '
-         '`../README.md` (6 December): same frames, same arrays, same axes and conventions. Waymo and Pandar64 are complete '
-         'there (`W2N_waymo_*`, `Ps2N_pandar64_*`).' % m['commit'], '',
+         'Written by `ST3D/tools/analysis/fig_example_scan_pattern_dump.py` at ST3D `%s`. ANALYSIS only. It adds to the export '
+         'of 6 December (`%s/README.md`): %s, same arrays, same axes and conventions. That export holds Waymo and Pandar64 '
+         'already (`W2N_waymo_*`, `Ps2N_pandar64_*`).' % (m['commit'], LEGACY, kind), '',
          'Every file is one TRAIN frame as the named run\'s loader returns it in training mode: augmentation off, after the '
          'data processor (range mask, shuffle, the downsampling), loader frame (SHIFT_COOR applied), np.random seeded with %d '
          'before the sample. The loaders are HEAD\'s, not each run\'s own commit.' % m['seed'], '', '## Status', '']

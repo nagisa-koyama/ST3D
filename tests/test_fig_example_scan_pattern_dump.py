@@ -113,3 +113,13 @@ def test_kitti_swap_draw_does_not_depend_on_the_crop(role):
     a = k.apply_points(p, swap, '000513')
     np.random.seed(2)
     assert np.array_equal(a, k.apply_points(p, swap, '000513')) and 0 < len(a) < len(p)
+
+
+@pytest.mark.parametrize('picked,words', [({}, 'same frames'), ({'waymonear': dict(range_m=11.4)}, 'extra frames with a car')])
+def test_readme_says_which_frames_it_holds(tmp_path, picked, words):
+    s = 'waymonear' if picked else 'kitti'
+    f = dict(file='%s_random.npz' % s, dataset='d', what='w', points=1, points_in_grid=1, gt_boxes=0, role='random', config='c')
+    man = dict(commit='abc', seed=666, status={s: 'ok'}, files=[f], counts={s: dict(random=dict(lines=None))}, checks={},
+               calibration={}, picked=picked, frames={s: 'x'}, previews={})
+    m.write_readme(tmp_path, man)
+    assert words in (tmp_path / 'README.md').read_text().split('## Status')[0]
