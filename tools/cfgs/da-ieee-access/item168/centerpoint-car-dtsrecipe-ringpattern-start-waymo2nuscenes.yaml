@@ -1,0 +1,35 @@
+# experiments_md 20261003_05 §5 item 168, row 2: our scan-pattern downsampling in DTS's RELEASED W->N recipe, the start.
+# ANALYSIS (nuScenes intensity / 255 was decided after a target score was seen, item 132 B2R; disclosed). Read at its final epoch.
+#
+# = item 132 B2's DTS Waymo start (job 40601: centerpoint-car-official-dts-start-waymo2nuscenes.yaml, WoodwindHu/DTS @ 4aad196)
+# with one change in training: DTS's random beam drop (TRAIN_BEAM_DOWNSAMPLE) is replaced by the RING_PATTERN block of our W->N
+# method (centerpoint-ringpattern-waymo2nuscenes.yaml, 27807 / 27840). That block also drops the four side lidars and counts the
+# points per box on the thinned cloud, as in our method; DTS's start keeps five lidars and the stored counts.
+# For scoring, nuScenes intensity is divided by 255, as in the rescoring twin of 40601 and in B2R. Training never reads nuScenes.
+# Everything else as 40601: Car alone, boxes of 1-10 m length, every second Waymo frame, x y z and intensity (tanh), SHIFT_COOR
+# 0 / 1.8, 5 points per voxel, no object scaling, 30 epochs, LR 0.003, batch 32 (4 GPUs x 8), score floor 0.1, NMS 0.01.
+# Test: tests/test_item168_configs.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item132/centerpoint-car-official-start-waymo2nuscenes.yaml
+
+DATA_CONFIG:
+    RING_PATTERN:
+        TOP_CALIB: /home/koyama/data/waymo_top_calib/top_calib.pkl   # per-segment TOP inclinations + extrinsic (source)
+        SPACING_DEG: 1.33     # nuScenes HDL-32E vertical spacing (published)
+        AZ_RES_DEG: 0.332     # HDL-32E azimuth step at 20 Hz, nuScenes TRAIN clouds (label-free)
+        TOP_ONLY: True
+        RECOUNT_GT_POINTS: True
+
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity', 'elongation'],
+    }
+
+DATA_CONFIG_TAR:
+    INTENSITY_SCALE: 255.0
+
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity', 'timestamp'],
+    }

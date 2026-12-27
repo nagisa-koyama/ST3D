@@ -1,0 +1,155 @@
+# experiments_md 20261003_05 §5 item 168, row 3: our last step (pseudo-labelling) in DTS's RELEASED W->N recipe, from the final
+# epoch of row 2 (--pretrained_model and --pretrained_model_teacher). ANALYSIS, as item 132 B2R. Read at its final epoch.
+#
+# From the recipe (item 132 B2R, DTS @ 4aad196 dts.yaml): 15 epochs of the target, LR 0.0015, batch 32 (4 GPUs x 8), target flip,
+# rotation +-0.3925 and world scaling [0.95, 1.05], PROG_AUG off, the student scored at floor 0.2 with NMS 0.01.
+# From our method (centerpoint-ringpattern-st3d-waymo2nuscenes.yaml, 29334 / 38592): a frozen teacher that labels once at floor
+# 0.0001 with NMS 0.5 (the cut rules read low scores; the released floor of 0.2 is above the cuts of 29334), label-free cuts, and
+# one source batch (through the same scan pattern) beside one target batch per step, both with weight 1.
+# Without DTS's parts: no up-sampled student view, no EMA teacher, no graph loss.
+#
+# The cuts are NOT here (null stops a run that uses this file): scripts/_item168_cuts.sh computes them from the start by rules B
+# and A and writes /home/koyama/data/item168/cuts_<tag>/pl.yaml, which holds this file as its base and the two cut lines.
+# Test: tests/test_item168_configs.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item168/centerpoint-car-dtsrecipe-ringpattern-start-waymo2nuscenes.yaml
+
+DATA_CONFIG_TAR:
+    USE_PSEUDO_LABEL: True
+
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['random_object_scaling', 'random_object_rotation']
+        AUG_CONFIG_LIST:
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.3925, 0.3925]
+
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+MODEL:
+    DENSE_HEAD:
+        POST_PROCESSING:
+            SCORE_THRESH: 0.2
+
+    POST_PROCESSING:
+        SCORE_THRESH: 0.2
+
+OPTIMIZATION:
+    NUM_EPOCHS: 15
+    LR: 0.0015
+    NUM_EPOCHS_TO_EVAL: 15
+
+SELF_TRAIN:
+    TEACHER_IS_STUDENT: False
+    FROZEN_TEACHER_SINGLE_PASS: True
+    EPOCH_FOLLOWS: target
+
+    SCORE_THRESH: [null]
+    NEG_THRESH: [null]
+    UPDATE_PSEUDO_LABEL: [0]
+    UPDATE_PSEUDO_LABEL_INTERVAL: 1000
+    INIT_PS: None
+
+    SRC:
+        USE_DATA: True
+        USE_GRAD: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    TAR:
+        USE_DATA: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    PROG_AUG:
+        ENABLED: False
+        UPDATE_AUG: [5, 10, 20, 25]
+        SCALE: 1.1
+
+    MEMORY_ENSEMBLE:
+        ENABLED: False
+
+    # The frozen teacher (row 2's detector): the student's architecture with our labelling pass (floor 0.0001, NMS 0.5).
+    MODEL_TEACHER:
+        CLASS_NAMES: ['Car']
+        ONTOLOGY: 'kitti'
+        NAME: CenterPoint
+
+        VFE:
+            NAME: MeanVFE
+
+        BACKBONE_3D:
+            NAME: VoxelResBackBone8x
+
+        MAP_TO_BEV:
+            NAME: HeightCompression
+            NUM_BEV_FEATURES: 256
+
+        BACKBONE_2D:
+            NAME: BaseBEVBackbone
+
+            LAYER_NUMS: [5]
+            LAYER_STRIDES: [1]
+            NUM_FILTERS: [128]
+            UPSAMPLE_STRIDES: [2]
+            NUM_UPSAMPLE_FILTERS: [256]
+
+        DENSE_HEAD:
+            NAME: CenterHead
+            CLASS_AGNOSTIC: False
+
+            CLASS_NAMES_EACH_HEAD: [
+                ['Car'],
+            ]
+
+            SHARED_CONV_CHANNEL: 64
+            USE_BIAS_BEFORE_NORM: True
+            NUM_HM_CONV: 2
+            SEPARATE_HEAD_CFG:
+                HEAD_ORDER: ['center', 'center_z', 'dim', 'rot']
+                HEAD_DICT: {
+                    'center': {'out_channels': 2, 'num_conv': 2},
+                    'center_z': {'out_channels': 1, 'num_conv': 2},
+                    'dim': {'out_channels': 3, 'num_conv': 2},
+                    'rot': {'out_channels': 2, 'num_conv': 2},
+                }
+
+            TARGET_ASSIGNER_CONFIG:
+                FEATURE_MAP_STRIDE: 4
+                NUM_MAX_OBJS: 500
+                GAUSSIAN_OVERLAP: 0.1
+                MIN_RADIUS: 2
+
+            LOSS_CONFIG:
+                LOSS_WEIGHTS: {
+                    'cls_weight': 1.0,
+                    'loc_weight': 2.0,
+                    'code_weights': [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+                }
+
+            POST_PROCESSING:
+                SCORE_THRESH: 0.0001
+                POST_CENTER_LIMIT_RANGE: [-75.2, -75.2, -2, 75.2, 75.2, 4]
+                MAX_OBJ_PER_SAMPLE: 500
+                NMS_CONFIG:
+                    NMS_TYPE: nms_gpu
+                    NMS_THRESH: 0.5
+                    NMS_PRE_MAXSIZE: 4096
+                    NMS_POST_MAXSIZE: 500
+
+        POST_PROCESSING:
+            RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+
+            SCORE_THRESH: 0.0001
+            OUTPUT_RAW_SCORE: False
+
+            EVAL_METRIC: kitti
+
+            NMS_CONFIG:
+                MULTI_CLASSES_NMS: False
+                NMS_TYPE: nms_gpu
+                NMS_THRESH: 0.5
+                NMS_PRE_MAXSIZE: 4096
+                NMS_POST_MAXSIZE: 500
