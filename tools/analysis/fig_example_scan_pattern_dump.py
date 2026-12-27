@@ -50,6 +50,7 @@ RUNS = {
         ('random', BASE + 'factorswap-lyft64/centerpoint-factorswap-lyft64-l-latcount.yaml',
          [(39937, 666, 'sneuexoc'), (39941, 667, 'lxmo6jal')], '4951d4e')]),
     'lyft40': ('Lyft-40', 'host-a017_lidar1_1236118886901125926', [
+        ('oracle', BASE + 'factorswap-lyft40/centerpoint-factorswap-lyft40-oracle.yaml', [(31978, 666, '1r0c9h3f')], 'c444b9d'),
         ('scanpattern', 'cfgs/da-ieee-access/centerpoint-ringpattern-lyft40-lyft2nuscenes.yaml',
          [(30312, 666, 'wvzuo8eu'), (30363, 667, 'h4p4rgmz')], 'c7c3e88 / 7989c37'),
         ('random', 'cfgs/da-ieee-access/centerpoint-global-recount-latcount-lyft40-lyft2nuscenes.yaml',

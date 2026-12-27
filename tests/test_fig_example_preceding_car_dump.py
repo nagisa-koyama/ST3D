@@ -104,3 +104,10 @@ def test_finish_finds_the_row_and_counts_each_view(tmp_path):
         np.savez(tmp_path / ('waymo_%s.npz' % role), points=p[:n], gt_boxes=boxes, origin=np.array([0, 0, 1.7]))
     r = m.finish(tmp_path, 'waymo', dict(box=car(15)), 200)
     assert r['gt_boxes_row'] == 1 and r['passes_on_the_file'] and list(r['points_inside_by_view'].values()) == [300, 40, 50]
+
+
+def test_every_exported_sensor_has_its_recorded_view():
+    """Lyft-40 had none, and finish() stopped after the export (job 44545)."""
+    for s in m.VIEWS:
+        roles = set(m.sp.runs_of(s))
+        assert roles == ({'oracle'} if s == 'nuscenes' else {'oracle', 'scanpattern', 'random'}), s
