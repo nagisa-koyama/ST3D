@@ -7,8 +7,9 @@ lines. An arrow joins each target line inside Waymo's field of view with the Way
 waymo_rings.ring_pattern_mask does (called here, so the drawn selection is the training code's).
 Lyft-40: item 146's table measured on TRAIN clouds. nuScenes: the published 1.33 deg spacing from +10.67 deg; training draws the offset of
 this grid at random per sample, so W->N shows one draw.
-The shading behind the lines (user 2026-12-28: 「Car at 10 to 50 mを、voxelのz軸範囲に置き換えられる？」) is the detector's voxel grid, z from -2 to
-4 m in 40 layers of 0.15 m, seen from each sensor's height at --range m. --band cars draws the earlier band instead (cars at 10 to 50 m).
+The shading is the elevations of a car 10 to 50 m away, seen from Waymo's sensor on flat ground: atan((0.2 - h) / 10 m) to atan((1.55 - h) / 50 m)
+for a car body from 0.2 to 1.55 m and h = 2.184 m. Measured on 200 TRAIN frames, 92 % of Waymo's points on such cars lie inside
+(w2l40_car_elevations.py). --band voxel draws the detector's voxel layers at --range m instead (tried and not taken, user 2026-12-28).
 Run inside the container from ST3D/tools: python3 analysis/w2l40_line_matching_fig.py --out <pdf>   (also writes a PNG beside it)
 """
 import argparse
@@ -31,6 +32,7 @@ BAND2 = '#fbf6f2'
 HALF, YLIM = 0.31, (-19.2, 11.6)
 GRID_Z, LAYER = (-2.0, 4.0), 0.15                                    # POINT_CLOUD_RANGE and VOXEL_SIZE of both configs
 SENSOR_Z = {'Waymo': 2.184, 'Lyft-40': 1.68, 'nuScenes': 1.75}       # in the grid's frame: TOP extrinsic, SHIFT_COOR of both targets
+CAR_BAND = [float(np.degrees(np.arctan2(z - SENSOR_Z['Waymo'], d))) for z, d in ((0.2, 10.0), (1.55, 50.0))]
 
 
 def layers(ax, x, sensor, rng):
@@ -64,7 +66,7 @@ def panel(ax, w, target, name, n_target, title, band, rng):
     kept = sorted({i for _, i in pairs})
     matched = np.array([t for t, _ in pairs])
     if band == 'cars':
-        ax.axhspan(-11.2, -0.6, color=BAND, zorder=0, linewidth=0)
+        ax.axhspan(*CAR_BAND, color=BAND, zorder=0, linewidth=0)
     else:
         for x, n in ((0, 'Waymo'), (1, name)):
             e = layers(ax, x, n, rng)
@@ -96,7 +98,7 @@ def panel(ax, w, target, name, n_target, title, band, rng):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--band', choices=['voxel', 'cars'], default='voxel')
+    ap.add_argument('--band', choices=['voxel', 'cars'], default='cars')
     ap.add_argument('--range', type=float, default=20.0)
     a = ap.parse_args()
     w, l40, nus = tables()

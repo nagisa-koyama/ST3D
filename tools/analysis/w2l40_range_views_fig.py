@@ -121,7 +121,7 @@ def main():
     H = 3.05
     fig = plt.figure(figsize=(7.16, H))
     ax = fig.add_axes([0.05, 0.175, 0.155, 0.755])
-    ax.axhspan(-11.2, -0.6, color='#f3e3da', zorder=0, linewidth=0)
+    ax.axhspan(-11.2, -0.7, color='#f3e3da', zorder=0, linewidth=0)
     for i, (name, t) in enumerate(line_tables()):
         ax.hlines(t, i - 0.36, i + 0.36, color=INK, lw=0.55)
     ax.set_xlim(-0.55, 2.55)
