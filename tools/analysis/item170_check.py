@@ -6,7 +6,8 @@ of the same seed (42813 / 42814). ANALYSIS rows.
 
 The declared differences, and nothing else: the twin's RING_PATTERN lines are absent, the training block's sample_points
 budget is 114,688 instead of 24,576, and the bookkeeping lines of item 156's check plus the two dataset-file pointers that a
-full config file logs and a child of one does not (BLOCK_POINTERS). Exit 1 on any problem.
+full config file logs and a child of one does not (BLOCK_POINTERS). `post` lists the number of loader processes (`workers`, a
+speed setting) when it differs. Exit 1 on any problem.
 Tests: tests/test_item170_configs.py.
 """
 import argparse
@@ -43,7 +44,11 @@ def pre_problems(new_lines, twin_lines):
 
 
 def post_problems(new, old, seed):
-    return K.post_problems(dict(new, cfg=without_block_pointers(new['cfg'])), dict(old, cfg=without_ring_pattern(old['cfg'])), seed, OLD_BUDGET, NEW_BUDGET)
+    a, b = dict(new['args']), dict(old['args'])
+    w = (a.pop('workers', None), b.pop('workers', None))
+    probs, listed = K.post_problems(dict(new, args=a, cfg=without_block_pointers(new['cfg'])),
+                                    dict(old, args=b, cfg=without_ring_pattern(old['cfg'])), seed, OLD_BUDGET, NEW_BUDGET)
+    return probs, listed + (['workers %s (twin %s)' % w] if w[0] != w[1] else [])
 
 
 def main():

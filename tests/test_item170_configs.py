@@ -94,3 +94,11 @@ def test_check_refuses_a_twin_without_the_scan_pattern():
     except AssertionError:
         return
     raise AssertionError('a twin without RING_PATTERN lines must be refused')
+
+
+def test_post_lists_another_number_of_loader_processes_and_still_fails_other_arguments():
+    def log(cfg, **extra):
+        return dict(args={'seed': '666', 'fix_random_seed': 'True', 'epochs': '115', 'workers': '8', **extra}, cfg=cfg, cal=[], batch='6')
+    assert K.post_problems(log(ROW), log(TWIN), 666) == ([], [])
+    assert K.post_problems(log(ROW, workers='14'), log(TWIN), 666) == ([], ['workers 14 (twin 8)'])
+    assert K.post_problems(log(ROW, workers='14', epochs='7'), log(TWIN), 666)[0]
