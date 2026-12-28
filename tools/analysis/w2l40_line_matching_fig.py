@@ -7,6 +7,8 @@ lines. An arrow joins each target line inside Waymo's field of view with the Way
 waymo_rings.ring_pattern_mask does (called here, so the drawn selection is the training code's).
 Lyft-40: item 146's table measured on TRAIN clouds. nuScenes: the published 1.33 deg spacing from +10.67 deg; training draws the offset of
 this grid at random per sample, so W->N shows one draw.
+The shading behind the lines (user 2026-12-28: 「Car at 10 to 50 mを、voxelのz軸範囲に置き換えられる？」) is the detector's voxel grid, z from -2 to
+4 m in 40 layers of 0.15 m, seen from each sensor's height at --range m. --band cars draws the earlier band instead (cars at 10 to 50 m).
 Run inside the container from ST3D/tools: python3 analysis/w2l40_line_matching_fig.py --out <pdf>   (also writes a PNG beside it)
 """
 import argparse
@@ -25,7 +27,19 @@ import _init_path  # noqa: E402,F401
 from pcdet.datasets.waymo.waymo_rings import ring_pattern_mask  # noqa: E402
 
 KEPT, DROPPED, ARROW, BAND = '#2370cd', '#c3c6cc', '#c2407c', '#f3e3da'
+BAND2 = '#fbf6f2'
 HALF, YLIM = 0.31, (-19.2, 11.6)
+GRID_Z, LAYER = (-2.0, 4.0), 0.15                                    # POINT_CLOUD_RANGE and VOXEL_SIZE of both configs
+SENSOR_Z = {'Waymo': 2.184, 'Lyft-40': 1.68, 'nuScenes': 1.75}       # in the grid's frame: TOP extrinsic, SHIFT_COOR of both targets
+
+
+def layers(ax, x, sensor, rng):
+    """The grid's layers at `rng` m as alternating tints, in elevation about the sensor."""
+    z = np.arange(GRID_Z[0], GRID_Z[1] + 1e-6, LAYER)
+    e = np.degrees(np.arctan2(z - SENSOR_Z[sensor], rng))
+    for k in range(len(e) - 1):
+        ax.fill_between([x - HALF, x + HALF], e[k], e[k + 1], color=BAND if k % 2 else BAND2, linewidth=0, zorder=0)
+    return e
 
 
 def tables():
@@ -45,11 +59,16 @@ def match(w, target):
     return pairs
 
 
-def panel(ax, w, target, name, n_target, title):
+def panel(ax, w, target, name, n_target, title, band, rng):
     pairs = match(w, target)
     kept = sorted({i for _, i in pairs})
     matched = np.array([t for t, _ in pairs])
-    ax.axhspan(-11.2, -0.6, color=BAND, zorder=0, linewidth=0)
+    if band == 'cars':
+        ax.axhspan(-11.2, -0.6, color=BAND, zorder=0, linewidth=0)
+    else:
+        for x, n in ((0, 'Waymo'), (1, name)):
+            e = layers(ax, x, n, rng)
+            print('%s: grid at %g m from %.1f to %.1f deg, %d layers, %.2f deg each at the horizon' % (n, rng, e[0], e[-1], len(e) - 1, np.degrees(LAYER / rng)))
     for i, e in enumerate(w):
         on = i in kept
         ax.hlines(e, -HALF, HALF, color=KEPT if on else DROPPED, lw=0.8 if on else 0.55, zorder=3 if on else 2)
@@ -77,12 +96,14 @@ def panel(ax, w, target, name, n_target, title):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--band', choices=['voxel', 'cars'], default='voxel')
+    ap.add_argument('--range', type=float, default=20.0)
     a = ap.parse_args()
     w, l40, nus = tables()
     fig, axes = plt.subplots(1, 2, figsize=(3.5, 4.3), sharey=True)
     fig.subplots_adjust(left=0.105, right=0.998, top=0.945, bottom=0.165, wspace=0.03)
-    panel(axes[0], w, l40, 'Lyft-40', 40, 'W$\\rightarrow$L$_{40}$')
-    panel(axes[1], w, nus, 'nuScenes', 32, 'W$\\rightarrow$N')
+    panel(axes[0], w, l40, 'Lyft-40', 40, 'W$\\rightarrow$L$_{40}$', a.band, a.range)
+    panel(axes[1], w, nus, 'nuScenes', 32, 'W$\\rightarrow$N', a.band, a.range)
     axes[1].spines['left'].set_visible(False)
     axes[0].set_ylabel('elevation of the lines (deg)', fontsize=7)
     note = dict(fontsize=5.8, color=INK2, va='center', ha='left', linespacing=1.15)
@@ -104,8 +125,12 @@ def main():
         else:
             key.annotate('', xy=(x + 0.06, y), xytext=(x, y), arrowprops=dict(arrowstyle='-|>', mutation_scale=5, color=ARROW, lw=0.7, shrinkA=0, shrinkB=0))
         key.text(x + 0.072, y - 0.04, t, fontsize=5.9, color=INK, va='center')
-    key.fill_between([0.60, 0.655], 0.2, 0.8, color=BAND, linewidth=0)
-    key.text(0.672, 0.46, 'cars at 10 to 50 m', fontsize=5.9, color=INK, va='center')
+    if a.band == 'cars':
+        key.fill_between([0.60, 0.655], 0.2, 0.8, color=BAND, linewidth=0)
+    else:
+        for k in range(4):
+            key.fill_between([0.60, 0.655], 0.1 + 0.2 * k, 0.3 + 0.2 * k, color=BAND if k % 2 else BAND2, linewidth=0)
+    key.text(0.672, 0.46, 'cars at 10 to 50 m' if a.band == 'cars' else 'voxel layers at %g m' % a.range, fontsize=5.9, color=INK, va='center')
     fig.savefig(a.out, dpi=450)
     fig.savefig(a.out.replace('.pdf', '.png'), dpi=300)
     print('wrote', a.out)
