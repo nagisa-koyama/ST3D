@@ -117,15 +117,25 @@ def build_model(cfg, num_classes):
 
 def build_stats_dataset(cfg, logger=None):
     """The TRAIN split in the eval-mode view (no augmentation, frame-keyed voxel draw, no factor op): the clouds AdaBN
-    re-estimates the normalisation statistics on (experiments_md 20261210_01). PandaSet only so far."""
+    re-estimates the normalisation statistics on (experiments_md 20261210_01). PandaSet only so far.
+
+    DATA.STATS_PERTURBED (absent by default; experiments_md 20261229_01 §7): the statistics are read on clouds whose
+    intensities pass through the same EVAL_PERTURB map as the scored ones, i.e. on what the model is given at test time.
+    An INTENSITY map only: any other operator still raises."""
     d = cfg.DATA
     if d.NAME != 'PandasetSeg':
         raise NotImplementedError('AdaBN statistics loader for %s' % d.NAME)
-    if d.get('FACTOR_SWAP', None) is not None or d.get('EVAL_PERTURB', None) is not None:
+    perturb, mapped = d.get('EVAL_PERTURB', None), bool(d.get('STATS_PERTURBED', False))
+    if d.get('FACTOR_SWAP', None) is not None or (perturb is not None and not mapped):
         raise ValueError('AdaBN statistics are read on the sensor\'s own clouds: use the config without a factor block')
+    if mapped and (perturb is None or set(perturb) != {'INTENSITY'}):
+        raise ValueError('STATS_PERTURBED needs an EVAL_PERTURB block with an INTENSITY map and nothing else')
     from pcseg.pandaset_seg import PandasetSeg
     common = {k: d[k] for k in ('ROOT', 'LIDAR_DEVICE', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
-    return PandasetSeg(dict(common, SEQUENCES=d.SPLITS.train), False, logger)
+    stats_cfg = dict(common, SEQUENCES=d.SPLITS.train)
+    if mapped:
+        stats_cfg['FACTOR_OPS'] = dict(perturb)
+    return PandasetSeg(stats_cfg, False, logger)
 
 
 def main(argv=None):

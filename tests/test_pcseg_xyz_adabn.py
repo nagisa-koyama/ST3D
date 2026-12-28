@@ -153,6 +153,59 @@ def test_stats_set_is_the_train_split_without_augmentation(monkeypatch):
         t.build_stats_dataset(arm)
 
 
+def _with(cfg, **data):
+    import copy
+    c = copy.deepcopy(cfg)
+    for k, v in data.items():
+        c.DATA[k] = v
+    return c
+
+
+A2_TABLE = '/home/koyama/data/pcseg/factor_stats/a2_intensity_pandargt_to_pandar64_rings.npz'
+
+
+def test_mapped_stats_are_opt_in_and_intensity_only(monkeypatch):
+    """STATS_PERTURBED (experiments_md 20261229_01 §7): the same EVAL_PERTURB block reaches the statistics set, and only
+    with the flag, only for an INTENSITY map, never for a training swap."""
+    import pcseg.pandaset_seg as mod
+    t, cfg = _load_cfg('spunet-pandasetgt', monkeypatch)
+    seen = []
+    monkeypatch.setattr(mod, 'PandasetSeg', lambda c, training, logger=None: seen.append((c, training)) or seen[-1])
+    ops = {'INTENSITY': {'TABLE': A2_TABLE}}
+    t.build_stats_dataset(cfg)
+    t.build_stats_dataset(_with(cfg, EVAL_PERTURB=ops, STATS_PERTURBED=True))
+    (plain, tr0), (mapped, tr1) = seen
+    assert not tr0 and not tr1 and 'FACTOR_OPS' not in plain
+    assert mapped.pop('FACTOR_OPS') == ops and mapped == plain and plain['SEQUENCES'] == cfg.DATA.SPLITS.train
+    bad = [dict(EVAL_PERTURB=ops), dict(EVAL_PERTURB=ops, STATS_PERTURBED=False), dict(STATS_PERTURBED=True),
+           dict(EVAL_PERTURB={'CONE': {'FOV_DEG': 60}}, STATS_PERTURBED=True),
+           dict(EVAL_PERTURB=dict(ops, CONE={'FOV_DEG': 60}), STATS_PERTURBED=True),
+           dict(EVAL_PERTURB=ops, FACTOR_SWAP=ops, STATS_PERTURBED=True)]
+    for b in bad:
+        with pytest.raises(ValueError):
+            t.build_stats_dataset(_with(cfg, **b))
+    assert len(seen) == 2
+
+
+def test_mapped_stats_clouds_change_only_the_intensity(monkeypatch):
+    t, cfg = _load_cfg('spunet-pandasetgt', monkeypatch)
+    if not os.path.isdir(cfg.DATA.ROOT) or not os.path.isfile(A2_TABLE):
+        pytest.skip('no PandaSet on this machine')
+    raw = t.build_stats_dataset(cfg)
+    ds = t.build_stats_dataset(_with(cfg, EVAL_PERTURB={'INTENSITY': {'TABLE': A2_TABLE}}, STATS_PERTURBED=True))
+    assert len(ds) == len(raw) == 3600 and not ds.training and ds.aug is None
+    assert list(ds.sequences) == list(raw.sequences)
+    for i in range(0, 3600, 900):
+        a, b = raw[i], ds[i]
+        assert set(a) == set(b)
+        fa, fb = np.asarray(a['feat']), np.asarray(b['feat'])
+        assert fa.shape == fb.shape and np.array_equal(fa[:, :3], fb[:, :3]) and not np.array_equal(fa[:, 3], fb[:, 3])
+        assert np.median(fb[:, 3]) < np.median(fa[:, 3])                  # Pandar64's response is the darker one
+        for k in set(a) - {'feat'}:
+            x, y = a[k], b[k]
+            assert np.array_equal(np.asarray(x), np.asarray(y)) if not isinstance(x, str) else x == y
+
+
 # --- complementarity ----------------------------------------------------------------------------------------------------
 
 def test_box_counts_filter_and_bins():
