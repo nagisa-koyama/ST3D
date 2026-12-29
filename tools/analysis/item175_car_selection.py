@@ -258,8 +258,19 @@ def views(target, row, seed):
     return out
 
 
+def fine_parts(off, n_frames, frames_per_part=2):
+    """Make the official code compare boxes in parts of `frames_per_part` frames. It compares every pair inside a part, 100 parts by
+    default: 80 frames of Waymo a part, 40 times the pairs needed. The parts are summed, so AP does not depend on them. num_parts must
+    leave a small remainder, since get_split_parts puts the whole remainder into one last part."""
+    f = off.eval_class
+    names = f.__code__.co_varnames[:f.__code__.co_argcount][-len(f.__defaults__):]
+    assert names[-1] == 'num_parts', names
+    f.__defaults__ = f.__defaults__[:-1] + (max(1, n_frames // frames_per_part),)
+
+
 def ap_of(gts, dts):
     off = _G['official']
+    fine_parts(off, len(gts))
     n = int(sum(off.clean_data(g, d, 0, 1)[0] for g, d in zip(gts, dts)))
     if n == 0:
         return dict(n_gt=0)

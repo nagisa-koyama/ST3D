@@ -93,3 +93,25 @@ def test_registry_rows_find_the_save_line_of_their_own_value():
     log = block(70.1) + ['Result is save to /storage/wandb/run-a/epoch_19/val'] + block(71.5) + ['x', 'Result is save to /storage/wandb/run-a/epoch_20/val']
     assert k.match(log, 71.5) == ['/home/koyama/data/wandb/run-a/epoch_20/val'] and k.match(log, 60.0) == []
     assert sorted(['/a/epoch_152/val', '/a/epoch_9/val', '/a/epoch_151/val'], key=k.last_epoch)[-1] == '/a/epoch_152/val'
+
+
+def test_fine_parts_leave_the_ap_unchanged():
+    import kitti_eval_cpu
+    off = kitti_eval_cpu.load_official_eval()
+    rng = np.random.RandomState(0)
+
+    def anno(loc, det):
+        n = len(loc)
+        a = dict(name=np.array(['Car'] * n), truncated=np.zeros(n), occluded=np.zeros(n, int), alpha=np.zeros(n), bbox=np.tile([0., 0., 50., 50.], (n, 1)),
+                 dimensions=np.tile([4.5, 1.6, 1.9], (n, 1)), location=loc, rotation_y=np.zeros(n))
+        return dict(a, score=rng.rand(n)) if det else a
+    gts, dts = [], []
+    for _ in range(205):
+        loc = np.c_[np.arange(6) * 8.0, np.zeros(6), rng.rand(6) * 40]
+        gts.append(anno(loc, False))
+        dts.append(anno(np.r_[loc + rng.normal(0, 0.25, loc.shape), loc[:2] + 4], True))
+    before, _ = off.get_official_eval_result(gts, dts, ['Car'])
+    m.fine_parts(off, len(gts))
+    assert off.eval_class.__defaults__[-1] == 102
+    after, _ = off.get_official_eval_result(gts, dts, ['Car'])
+    assert before == after and 5 < m.parse(after)['bev07'] < 95
