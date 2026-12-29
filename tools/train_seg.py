@@ -78,6 +78,8 @@ def build_datasets(cfg, logger=None):
         # dataset raises on any other operator). Absent: the dataset configs are G0's, key for key.
         from pcseg.nuscenes_seg import NuScenesSeg
         common = {k: d[k] for k in ('ROOT', 'LIDARSEG_ROOT', 'INDEX', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
+        if d.get('AXES', None) is not None:                                     # scoring a PandaSet model (20261227_02)
+            common['AXES'] = d.AXES
         scenes = d.get('SCENES', None) or {}
         train_cfg = dict(common, SPLIT='train', SCENES=scenes.get('train', None), AUG=d.get('AUG', None))
         val_cfg = dict(common, SPLIT='val', SCENES=scenes.get('val', None))
@@ -117,12 +119,19 @@ def build_model(cfg, num_classes):
 
 def build_stats_dataset(cfg, logger=None):
     """The TRAIN split in the eval-mode view (no augmentation, frame-keyed voxel draw, no factor op): the clouds AdaBN
-    re-estimates the normalisation statistics on (experiments_md 20261210_01). PandaSet only so far."""
+    re-estimates the normalisation statistics on (experiments_md 20261210_01). PandaSet and nuScenes."""
     d = cfg.DATA
-    if d.NAME != 'PandasetSeg':
+    if d.NAME not in ('PandasetSeg', 'NuScenesSeg'):
         raise NotImplementedError('AdaBN statistics loader for %s' % d.NAME)
     if d.get('FACTOR_SWAP', None) is not None or d.get('EVAL_PERTURB', None) is not None:
         raise ValueError('AdaBN statistics are read on the sensor\'s own clouds: use the config without a factor block')
+    if d.NAME == 'NuScenesSeg':
+        from pcseg.nuscenes_seg import NuScenesSeg
+        common = {k: d[k] for k in ('ROOT', 'LIDARSEG_ROOT', 'INDEX', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
+        if d.get('AXES', None) is not None:
+            common['AXES'] = d.AXES
+        return NuScenesSeg(dict(common, SPLIT='train', SCENES=(d.get('SCENES', None) or {}).get('train', None)), False,
+                           logger)
     from pcseg.pandaset_seg import PandasetSeg
     common = {k: d[k] for k in ('ROOT', 'LIDAR_DEVICE', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
     return PandasetSeg(dict(common, SEQUENCES=d.SPLITS.train), False, logger)

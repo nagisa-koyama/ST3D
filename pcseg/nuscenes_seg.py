@@ -9,6 +9,9 @@ Pointcept's NuScenesDataset convention (pointcept/datasets/nuscenes.py, get_data
 - frames: the index written by tools/analysis/pcseg_nuscenes_index.py (sample.json order, the devkit's split).
 - FACTOR_OPS (optional, absent by default; pair P2, episodes/20261128_01): an INTENSITY block of pcseg/factor_ops.py
   for sensor 'nuscenes'. It transforms the intensity only, keyed by the sample token; points and labels are unchanged.
+- AXES (optional, absent by default; scoring a PandaSet model, episodes/20261227_02 §5.1): 'x_forward' turns the sensor
+  frame (x right, y forward) into PandasetSeg's axes (x forward, y left). The training augmentation turns a cloud with
+  probability 0.5 only, so a model has seen one heading more than the others.
 """
 import json
 import os
@@ -46,6 +49,15 @@ def read_frame(root, lidarseg_root, lidar_rel, label_rel):
     return points, raw
 
 
+def turn_axes(xyz, axes):
+    """LIDAR_TOP coordinates in the asked axes: None = as stored (x right, y forward); 'x_forward' = x forward, y left."""
+    if axes is None:
+        return xyz
+    if axes != 'x_forward':
+        raise ValueError('unknown AXES %r' % (axes,))
+    return np.stack([xyz[:, 1], -xyz[:, 0], xyz[:, 2]], axis=1)
+
+
 def load_index(path):
     with open(path) as f:
         return json.load(f)
@@ -63,7 +75,11 @@ class NuScenesSeg(torch.utils.data.Dataset):
         self.class_map = build_class_map(cfg['CLASS_MAP'])
         self.grid_size = float(cfg['GRID_SIZE'])
         self.aug = cfg.get('AUG', None) if training else None
+        self.axes = cfg.get('AXES', None)
+        turn_axes(np.zeros((0, 3), dtype=np.float32), self.axes)                # raises on an unknown value
         ops = cfg.get('FACTOR_OPS', None)
+        if ops and self.axes is not None:
+            raise ValueError('AXES with FACTOR_OPS: the operators read the stored axes')
         if ops:
             from .factor_ops import FactorOps
             self.factor_ops = FactorOps(dict(ops), SENSOR, self.shift)
@@ -83,6 +99,8 @@ class NuScenesSeg(torch.utils.data.Dataset):
             logger.info('NuScenesSeg (%s, split %s): %d scenes, %d frames, index %s'
                         % ('train' if training else 'eval', self.split, len(self.sequences), len(self.frames),
                            cfg['INDEX']))
+            if self.axes is not None:
+                logger.info('NuScenesSeg: axes %s, shift %s' % (self.axes, self.shift.tolist()))
             if self.factor_ops is not None:
                 logger.info('NuScenesSeg (%s): factor ops, a fixed frame-keyed counterfactual set: %s'
                             % ('train' if training else 'eval', self.factor_ops.describe()))
@@ -94,7 +112,7 @@ class NuScenesSeg(torch.utils.data.Dataset):
         """Points (shifted) and model-class labels of one frame, before augmentation and voxelization."""
         token, lidar_rel, label_rel, _ = self.frames[index]
         points, raw = read_frame(self.root, self.lidarseg_root, lidar_rel, label_rel)
-        coord = points[:, :3] + self.shift
+        coord = turn_axes(points[:, :3], self.axes) + self.shift
         if self.factor_ops is None:
             return coord, points[:, 3:4], self.class_map(raw), token
         idx, intensity = self.factor_ops(coord, points[:, 3], token)

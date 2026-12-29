@@ -1,0 +1,13 @@
+# nuScenes' clouds as a model trained on PandaSet's Pandar64 reads them (experiments_md episodes/20261227_02 §5.1), for
+# tools/score_cross.py --target_cfg. Not a training config: MODEL and OPTIMIZATION come from the base and are not read.
+# - AXES: the sensor frame (x right, y forward) turned into PandaSet's axes (x forward, y left).
+# - SHIFT_COOR z: rule G of the detection paper, g_src + 0.30 - g_tgt with the ground heights of TRAIN clouds only
+#   (Pandar64 -0.307 m, nuScenes -1.815 m; job 44999, /home/koyama/data/pcseg/nuslat/ground_height.json). Computed once,
+#   no other value is tried.
+# - CLASS_MAP: the raw lidarseg index, so that the score is stored per raw label and merged afterwards.
+_BASE_CONFIG_: cfgs/pcseg/spunet-nuscenes.yaml
+
+DATA:
+  AXES: x_forward
+  SHIFT_COOR: [0.0, 0.0, 1.807]
+  CLASS_MAP: nuscenes_raw32

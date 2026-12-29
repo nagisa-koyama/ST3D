@@ -1,0 +1,6 @@
+# Pandar64's own val with the raw labels, for tools/score_cross.py --target_cfg: the check that the cross scoring gives
+# tools/test_seg.py's matrix after the merge (experiments_md episodes/20261227_02 §6). Not a training config.
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64-xyz.yaml
+
+DATA:
+  CLASS_MAP: pandaset_raw43

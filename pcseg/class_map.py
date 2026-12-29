@@ -190,10 +190,48 @@ SEMANTICKITTI_CL10_RAW_TO_NAME = {
     259: 'other_vehicle',                                     # moving-other-vehicle
 }
 
+# --- Scoring a PandaSet model on nuScenes (experiments_md episodes/20261227_02 §5.1) ----------------------------------
+# The raw vocabularies as class maps of their own, so that a score can be stored at the finest unit and merged afterwards
+# (pcseg/cross_score.py). nuScenes: the lidarseg `index` -> name table of v1.0-trainval/category.json; PandaSet: 0..42.
+NUSCENES_RAW32_NAMES = [
+    'noise', 'animal', 'human.pedestrian.adult', 'human.pedestrian.child', 'human.pedestrian.construction_worker',
+    'human.pedestrian.personal_mobility', 'human.pedestrian.police_officer', 'human.pedestrian.stroller',
+    'human.pedestrian.wheelchair', 'movable_object.barrier', 'movable_object.debris', 'movable_object.pushable_pullable',
+    'movable_object.trafficcone', 'static_object.bicycle_rack', 'vehicle.bicycle', 'vehicle.bus.bendy',
+    'vehicle.bus.rigid', 'vehicle.car', 'vehicle.construction', 'vehicle.emergency.ambulance', 'vehicle.emergency.police',
+    'vehicle.motorcycle', 'vehicle.trailer', 'vehicle.truck', 'flat.driveable_surface', 'flat.other', 'flat.sidewalk',
+    'flat.terrain', 'static.manmade', 'static.other', 'static.vegetation', 'vehicle.ego',
+]
+PANDASET_RAW43_NAMES = ['raw_%02d' % i for i in range(43)]
+# The nuScenes side of 3DLabelProp's PandaSet pair: mapping/ns.py "pandaset" source_to_common (the file quoted above, read
+# again at 202127f), whose keys are the 16 lidarseg classes in NUSCENES_LIDARSEG16_NAMES' order.
+NUSCENES16_TO_3DLP8 = {
+    'barrier': 'manmade', 'bicycle': 'two_wheeled', 'bus': 'four_wheeled', 'car': 'four_wheeled',
+    'construction_vehicle': 'four_wheeled', 'motorcycle': 'two_wheeled', 'pedestrian': 'pedestrian',
+    'traffic_cone': 'manmade', 'trailer': 'four_wheeled', 'truck': 'four_wheeled',
+    'driveable_surface': 'driveable_ground', 'other_flat': 'other_ground', 'sidewalk': 'sidewalk',
+    'terrain': 'other_ground', 'manmade': 'manmade', 'vegetation': 'vegetation',
+}
+NUSCENES_3DLP8_RAW_TO_NAME = {r: None if n is None else NUSCENES16_TO_3DLP8[n]
+                              for r, n in NUSCENES_LIDARSEG16_RAW_TO_NAME.items()}
+# The output side: where the published PandaSet table (PANDASET_3DLP8_RAW_TO_NAME) sends the raw classes of each ScaLR
+# class. Not separable in the output: other_vehicle also holds the pedicab (two_wheeled there) and the rail vehicles
+# (ignored there); it goes with the vehicles that make up most of it (fixed 2026-12-30, before any nuScenes value).
+SCALR17_TO_3DLP8 = {
+    'road': 'driveable_ground', 'road_marking': 'driveable_ground', 'driveway': 'driveable_ground',
+    'sidewalk': 'sidewalk', 'ground': 'other_ground', 'vegetation': 'vegetation',
+    'manmade': 'manmade', 'traffic_sign': 'manmade', 'barrier': 'manmade', 'traffic_cone': 'manmade',
+    'car': 'four_wheeled', 'truck': 'four_wheeled', 'bus': 'four_wheeled', 'other_vehicle': 'four_wheeled',
+    'bicycle': 'two_wheeled', 'motorcycle': 'two_wheeled', 'pedestrian': 'pedestrian',
+}
+
 MAPS = {
     'pandaset_scalr17': lambda: ClassMap(PANDASET_SCALR17_NAMES, PANDASET_SCALR17_RAW_TO_NAME),
     'pandaset_3dlp8': lambda: ClassMap(PANDASET_3DLP8_NAMES, PANDASET_3DLP8_RAW_TO_NAME),
     'nuscenes_lidarseg16': lambda: ClassMap(NUSCENES_LIDARSEG16_NAMES, NUSCENES_LIDARSEG16_RAW_TO_NAME),
+    'nuscenes_raw32': lambda: ClassMap(NUSCENES_RAW32_NAMES, dict(enumerate(NUSCENES_RAW32_NAMES))),
+    'nuscenes_3dlp8': lambda: ClassMap(PANDASET_3DLP8_NAMES, NUSCENES_3DLP8_RAW_TO_NAME),
+    'pandaset_raw43': lambda: ClassMap(PANDASET_RAW43_NAMES, dict(enumerate(PANDASET_RAW43_NAMES))),
     'nuscenes_cl10': lambda: ClassMap(CL10_NAMES, NUSCENES_CL10_RAW_TO_NAME),
     'semantickitti_cl10': lambda: ClassMap(CL10_NAMES, SEMANTICKITTI_CL10_RAW_TO_NAME),
 }
