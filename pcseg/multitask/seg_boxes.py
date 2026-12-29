@@ -110,6 +110,7 @@ class PandasetSegBoxes(PandasetSeg):
 
     def load(self, index):
         seq, frame = self.frames[index]
+        self._coord = None
         if seq in self.labelled:
             out = super().load(index)
         else:
@@ -117,8 +118,13 @@ class PandasetSegBoxes(PandasetSeg):
             points = self.boxes._get_lidar_points(info, self.boxes._get_pose(info))
             out = (points[:, :3] + self.shift, points[:, 3:4], np.full(len(points), IGNORE, dtype=np.int64),
                    frame_key(seq, frame))
-        self._coord = out[0]                 # the cloud before augmentation, for the zero-point filter
+        if self._coord is None:
+            self._coord = out[0]             # the cloud before augmentation, for the zero-point filter
         return out
+
+    def place(self, coord, key):
+        self._coord = coord                  # pitched rows count the points of the boxes before the pitch, as detection's
+        return super().place(coord, key)
 
     def frame_boxes(self, index, coord):
         """[M, 8] x, y, z, dx, dy, dz, heading, class (1-based) of one frame, before augmentation: prepare_data's steps up
@@ -134,7 +140,10 @@ class PandasetSegBoxes(PandasetSeg):
                                 torch.from_numpy(boxes[:, :7])).numpy().sum(axis=1)
         label = np.array([ds.class_names.index(x) + 1 if x in ds.class_names else 0 for x in names], dtype=np.float32)
         keep = (n >= ds.dataset_cfg.get('MIN_POINTS_OF_GT', 1)) & (label > 0)
-        return np.concatenate([boxes, label[:, None]], axis=1)[keep]
+        boxes = np.concatenate([boxes, label[:, None]], axis=1)[keep]
+        if self.factor_ops is not None and self.factor_ops.moves:
+            boxes = self.factor_ops.move_boxes(boxes, frame_key(*self.frames[index]))
+        return boxes
 
     def __getitem__(self, index):
         if self.training:                    # look at the seed the points are about to draw, and put it back

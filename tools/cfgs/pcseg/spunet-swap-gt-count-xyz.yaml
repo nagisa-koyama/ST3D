@@ -1,0 +1,18 @@
+# Factor swap on PandaSet-GT, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# the same-density control of spunet-swap-gt-pattern-xyz.yaml: that row's points per frame and range bin, drawn at random.
+# Block of item73/centerpoint-item73-l-latcount.yaml.
+#   mIoU(spunet-pandasetgt-xyz) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-GT val.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandasetgt-xyz.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DETECTION:
+      LATTICE_COUNT:
+        ORIGIN: [1.2202, -0.0013, 1.8727]
+        EL0: -30.67
+        EL_STEP: 1.33
+        N_LINES: 32
+        AZ_RES: 0.332
+        TOL: 0.15
+        EDGES: [0, 10, 20, 30, 40, 50, 60, 70, 1000]

@@ -1,0 +1,11 @@
+# Factor swap on PandaSet-GT, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# intensity values: mapped onto nuScenes' distribution per range ring, on the network that reads intensity. Block of
+# item73/centerpoint-item73-imap.yaml.
+#   mIoU(spunet-pandasetgt) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-GT val.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandasetgt.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DETECTION:
+      INTENSITY_MAP: {TABLES: /home/koyama/data/intensity_tables/nuscenes2pandagt_rings.npz}

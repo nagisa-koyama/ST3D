@@ -30,6 +30,12 @@ Operators, applied in this fixed order whatever the order of the keys:
   INTENSITY  {TABLE: <npz>}: transform of the intensity. Per range ring, x -> F_to^-1(F_from(x)), detection's
              `DataProcessor.map_intensity_to_reference` with its tables' format; integer intensities are dequantised
              over one step first. Arms a2 / a4.
+  DETECTION  {<one arm of detection's TRAIN_FACTOR_SWAP>}: detection's own function on the same cloud, with the config
+             block and the frame key of detection's PandaSet rows, so the kept points are those rows'. RANGE_KEEP,
+             LATTICE_THIN, LATTICE_COUNT (lattice_swap.py) and REFLECTION_DROP (reflection_drop.py) keep a subset,
+             INTENSITY_MAP (intensity_swap.py) maps the intensity, PITCH_DEG (waymo_factor_swap.py) moves the points
+             (`move`, and `move_boxes` for a loader with boxes). Alone, or RANGE_KEEP after RING fov_cut (detection's
+             density row on Pandar64). Rows of nuScenes' values, episodes/20261230_01.
 
 Draws (RING's two phases, DENSITY's keep draw, INTENSITY's dequantisation) come from `key_seed(frame_key, salt)` and are taken over the
 frame's FULL point count, then indexed by the points still kept, so a frame gets the same cloud in every epoch and
@@ -49,7 +55,7 @@ import numpy as np
 
 from .engine import cone_mask
 
-ORDER = ('RING', 'CONE', 'DENSITY', 'INTENSITY')
+ORDER = ('RING', 'CONE', 'DENSITY', 'INTENSITY', 'DETECTION')
 SALTS = {'RING': 'factor_ops/ring', 'DENSITY': 'factor_ops/density', 'INTENSITY': 'factor_ops/intensity'}
 DEVICE_NAMES = {0: 'Pandar64', 1: 'PandarGT'}
 
@@ -295,7 +301,86 @@ class _Intensity:
             self.tables['from_step'])
 
 
-_BUILD = {'RING': _Ring, 'CONE': _Cone, 'DENSITY': _Density, 'INTENSITY': _Intensity}
+class _DetectionKeep:
+    """RANGE_KEEP, LATTICE_THIN, LATTICE_COUNT, REFLECTION_DROP."""
+
+    def __init__(self, arm, spec, device, shift):
+        self.arm, self.spec, self.shift = arm, spec, shift
+        if arm == 'REFLECTION_DROP':
+            from pcdet.datasets.pandaset.pandargt_sweeps import ORIGIN_GT
+            from pcdet.datasets.reflection_drop import check_cfg
+            check_cfg(spec[arm])
+            self.origin = {0: rings_module().ORIGIN, 1: ORIGIN_GT}[device]          # each sensor's own, ego axes
+        else:
+            from pcdet.datasets import lattice_swap
+            lattice_swap.check_cfg(arm, spec[arm])
+            if arm != 'RANGE_KEEP' and device != 1:
+                raise ValueError('%s thins about PandarGT\'s origin; Pandar64 is thinned by RING' % arm)
+
+    def keep(self, coord, intensity, key, n0, idx):
+        if self.arm == 'REFLECTION_DROP':
+            from pcdet.datasets.reflection_drop import keep_mask
+            if len(idx) != n0:
+                raise ValueError('%s: REFLECTION_DROP fits its ground plane on the whole frame' % key)
+            level = np.rint(np.asarray(intensity, dtype=np.float64) * 255)          # float32 back to detection's x / 255:
+            if np.abs(level / 255 - intensity).max(initial=0) > 1e-6:               # T is compared for equality
+                raise ValueError('%s: the intensities are not multiples of 1 / 255' % key)
+            return keep_mask(pandaset_ego(coord, self.shift) - self.origin, level / 255, self.spec[self.arm], key)[0]
+        from pcdet.datasets import lattice_swap
+        rows = np.concatenate([coord, np.arange(len(coord), dtype=np.float32)[:, None]], axis=1)   # exact to 2^24 rows
+        out = np.zeros(len(coord), dtype=bool)
+        out[lattice_swap.apply_points(rows, self.arm, self.spec, key)[:, 3].astype(np.int64)] = True
+        return out
+
+
+class _DetectionIntensity:
+    def __init__(self, arm, spec, device, shift):
+        from pcdet.datasets import intensity_swap
+        intensity_swap.check_cfg(spec[arm])
+        path = str(spec[arm]['TABLES'])
+        sensor = {0: 'pandaspin', 1: 'pandagt'}[device]
+        if os.path.basename(path) != 'nuscenes2%s_rings.npz' % sensor:              # the file itself names no sensor
+            raise ValueError('%s does not map %s onto nuScenes' % (path, DEVICE_NAMES[device]))
+        intensity_swap.load_tables(path)
+        self.arm, self.spec, self.sha = arm, spec, sha256_file(path)
+
+    def transform(self, coord, intensity, key, n0, idx):
+        from pcdet.datasets import intensity_swap
+        points = np.concatenate([coord, np.asarray(intensity)[:, None]], axis=1).astype(np.float32)
+        return intensity_swap.apply_points(points, self.spec, key)[:, 3].astype(intensity.dtype)
+
+
+class _DetectionPitch:
+    def __init__(self, arm, spec, device, shift):
+        self.arm, self.spec = arm, spec
+
+    def move(self, coord, key):
+        from pcdet.datasets.waymo import waymo_factor_swap
+        return waymo_factor_swap.apply_points(coord, self.spec, key)
+
+    def move_boxes(self, boxes, key):
+        from pcdet.datasets.waymo import waymo_factor_swap
+        return waymo_factor_swap.apply_boxes(boxes, None, self.spec, key)
+
+
+_DETECTION = {'RANGE_KEEP': _DetectionKeep, 'LATTICE_THIN': _DetectionKeep, 'LATTICE_COUNT': _DetectionKeep,
+              'REFLECTION_DROP': _DetectionKeep, 'INTENSITY_MAP': _DetectionIntensity, 'PITCH_DEG': _DetectionPitch}
+
+
+def _detection(spec, device, shift):
+    """The operator of one TRAIN_FACTOR_SWAP block, checked by detection's own arm_of."""
+    from pcdet.datasets.loader_factor_swap import arm_of
+    arm = arm_of(spec, 'pandaset')
+    if arm not in _DETECTION:
+        raise ValueError('DETECTION: %s acts on boxes; point labels take %s' % (arm, sorted(_DETECTION)))
+    op = _DETECTION[arm](arm, spec, device, shift)
+    text = json.dumps(spec, sort_keys=True, default=list)
+    op.describe = lambda: 'DETECTION %s%s' % (text if len(text) < 600 else text[:600] + ' ..',
+                                             ' (table sha256 %s)' % op.sha[:12] if hasattr(op, 'sha') else '')
+    return op
+
+
+_BUILD = {'RING': _Ring, 'CONE': _Cone, 'DENSITY': _Density, 'INTENSITY': _Intensity, 'DETECTION': _detection}
 
 
 class FactorOps:
@@ -317,9 +402,27 @@ class FactorOps:
         self.ops = [(k, _BUILD[k](spec[k], self.device, self.shift)) for k in ORDER if spec.get(k) is not None]
         if not self.ops:
             raise ValueError('factor ops: every operator is null')
+        names = [k for k, _ in self.ops]
+        if 'DETECTION' in names and len(names) > 1 and not (
+                names == ['RING', 'DETECTION'] and self.ops[0][1].mode == 'fov_cut' and
+                self.ops[1][1].arm == 'RANGE_KEEP'):
+            raise ValueError('factor ops: DETECTION stands alone or is RANGE_KEEP after RING fov_cut, got %s' % names)
+        self.moves = any(hasattr(op, 'move') for _, op in self.ops)      # __call__ leaves the coordinates: see move()
 
     def describe(self):
         return '; '.join(op.describe() for _, op in self.ops)
+
+    def move(self, coord, key):
+        """The kept points' coordinates after the operators that move points; the input itself when there is none."""
+        for _, op in self.ops:
+            coord = op.move(coord, key) if hasattr(op, 'move') else coord
+        return coord
+
+    def move_boxes(self, boxes, key):
+        """[M, >= 7] boxes in the same frame, moved with their points."""
+        for _, op in self.ops:
+            boxes = op.move_boxes(boxes, key) if hasattr(op, 'move_boxes') else boxes
+        return boxes
 
     def __call__(self, coord, intensity, key):
         """coord [N, 3] (shifted, as load() holds it), intensity [N] -> (idx [M] int64 indices into the input points,
@@ -334,7 +437,7 @@ class FactorOps:
             if hasattr(op, 'keep'):
                 k = op.keep(coord[idx], inten[idx], key, n0, idx)
                 idx = idx[k]
-            else:
+            elif hasattr(op, 'transform'):
                 inten[idx] = op.transform(coord[idx], inten[idx], key, n0, idx)
         if len(idx) == 0:
             raise ValueError('%s: the factor ops kept no point (%s)' % (key, self.describe()))

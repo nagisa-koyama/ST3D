@@ -1,0 +1,17 @@
+# Factor swap on PandaSet-GT, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# scan pattern: thinned to nuScenes' 1.33 deg lines and 0.332 deg azimuth steps about PandarGT's origin. Block of
+# item73/centerpoint-item73-p-lattice.yaml. Its cost is taken against spunet-swap-gt-count-xyz.yaml.
+#   mIoU(spunet-swap-gt-count-xyz) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-GT val.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandasetgt-xyz.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DETECTION:
+      LATTICE_THIN:
+        ORIGIN: [1.2202, -0.0013, 1.8727]
+        EL0: -30.67
+        EL_STEP: 1.33
+        N_LINES: 32
+        AZ_RES: 0.332
+        TOL: 0.15

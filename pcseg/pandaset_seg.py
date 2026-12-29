@@ -160,7 +160,11 @@ class PandasetSeg(torch.utils.data.Dataset):
         # Factor ops (20261116_01 §8.9): a keep index and the transformed intensity of the kept points; the labels
         # follow by the SAME index, here, before augmentation and voxelization. The ops never see a label.
         idx, intensity = self.factor_ops(coord, points[:, 3], key)
-        return coord[idx], intensity[:, None], self.class_map(raw[idx]), key
+        return self.place(coord[idx], key), intensity[:, None], self.class_map(raw[idx]), key
+
+    def place(self, coord, key):
+        """The kept points where the factor ops put them (DETECTION PITCH_DEG); the same array for every other row."""
+        return self.factor_ops.move(coord, key) if self.factor_ops.moves else coord
 
     def __getitem__(self, index):
         coord, strength, segment, key = self.load(index)
