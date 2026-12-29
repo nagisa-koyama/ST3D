@@ -110,3 +110,22 @@ def test_label_counts():
 def test_rows_and_order():
     assert set(m.GAIN_ORDER) == set(m.PAIRS) and all(set(p['rows']) == set(m.ROWS) for p in m.PAIRS.values())
     assert all(Path(r[1]).name == 'result.pkl' for p in m.PAIRS.values() for r in p['rows'].values())
+
+
+def test_the_nuscenes_conversion_runs_on_a_node_without_cuda():
+    """45002-45005 died in the import of the evaluator's CUDA kernel. A fresh process, since another test may have replaced the kernel already."""
+    import subprocess
+    code = """
+import sys; sys.path[:0] = [%r, %r]
+import _init_path, numpy as np, item176_pl_errors as m
+class Ds:
+    infos = [dict(gt_names=np.array(['car']))]
+    def kitti_eval(self, det, gt, names):
+        from pcdet.datasets.kitti.kitti_object_eval_python import eval as e
+        return e.get_official_eval_result(gt_annos=gt, dt_annos=det, current_classes=names)
+g, d = m.to_kitti('L2N', dict(ds=Ds(), classes=['Car']), [dict(name=np.array(['Car']))])
+assert list(g[0]['gt_names']) == ['car'] and list(d[0]['name']) == ['Car']
+print('converted')
+""" % (str(ROOT / 'tools'), str(ROOT / 'tools' / 'analysis'))
+    r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
+    assert r.returncode == 0 and 'converted' in r.stdout, r.stderr[-800:]

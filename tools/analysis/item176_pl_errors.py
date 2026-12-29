@@ -216,6 +216,8 @@ def to_kitti(pair, ctx, dets):
         d, g, _, _ = m50.kitti_view(dets, ctx['annos'])
         return g, d
     import item55_nusc_rings as m55
+    import kitti_eval_cpu
+    kitti_eval_cpu.load_official_eval()                        # the evaluator's module needs CUDA to be imported unless its kernel is replaced first
     if 'ds' not in ctx:
         ctx['ds'], ctx['classes'] = build_dataset(PAIRS[pair]['cfg'])
     return m55.capture(ctx['ds'], dets, ctx['classes'])
