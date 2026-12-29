@@ -113,7 +113,7 @@ def test_rows_and_order():
 
 
 def test_the_nuscenes_conversion_runs_on_a_node_without_cuda():
-    """45002-45005 died in the import of the evaluator's CUDA kernel. A fresh process, since another test may have replaced the kernel already."""
+    """45002-45004 died in the import of the evaluator's CUDA kernel. A fresh process, since another test may have replaced the kernel already."""
     import subprocess
     code = """
 import sys; sys.path[:0] = [%r, %r]
