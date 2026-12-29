@@ -1,0 +1,7 @@
+# SMOKE ONLY, never a result: row D of item 159 started from the source-only detector 31624 with ITS cuts (job 43271), to run the
+# W->N DTS path with our three classes, a Pedestrian ignore band and x y z before D0_W exists. scripts/_item159_smoke.sh.
+_BASE_CONFIG_: cfgs/da-ieee-access/item159/centerpoint-dts-waymo2nuscenes.yaml
+
+SELF_TRAIN:
+    SCORE_THRESH: [0.147, 0.24, 0.197]
+    NEG_THRESH: [0.147, 0.148, 0.197]

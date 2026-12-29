@@ -158,6 +158,117 @@ def resolve_per_object_param(param, gt_names, num_values):
 
 def scale_pre_object(gt_boxes, points, gt_boxes_mask, scale_perturb, num_try=50,
                      gt_names=None):
+    """Uniform per-object scaling (below). At or above loader_fast.SORTED_SCALE_MIN_POINTS points it runs
+    _scale_pre_object_sorted, which returns the same arrays bit for bit with the same random draws (experiments_md
+    20261205_02 §5c: 1.2-1.7x per sample on Waymo / LD / PandaSet / Lyft); ST3D_LOADER_FAST=0 keeps the full scan."""
+    from .. import loader_fast
+    if loader_fast.enabled() and len(points) >= loader_fast.SORTED_SCALE_MIN_POINTS:
+        return _scale_pre_object_sorted(gt_boxes, points, gt_boxes_mask, scale_perturb, num_try, gt_names)
+    return _scale_pre_object_full_scan(gt_boxes, points, gt_boxes_mask, scale_perturb, num_try, gt_names)
+
+
+def _near_box(points, order, xs, extra, removed, box):
+    """Ascending indices of the live points that roiaware's points_in_boxes_cpu could count inside `box`: an x-range of
+    the sort taken before any point moved, plus every point moved since (`extra`), then x / y / z bounds written as
+    NOT(> bound), so a NaN coordinate keeps a point a candidate wherever the kernel's own comparisons could still count
+    it. The bounds are the box's half diagonal plus the kernel's 1 cm xy margin plus 5 cm, and dz / 2 + 5 cm."""
+    finite_xy = np.isfinite(box[3]) and np.isfinite(box[4])
+    r = 0.5 * np.hypot(box[3], box[4]) + 0.0142 + 0.05 if finite_xy else np.inf
+    if np.isfinite(box[0]) and np.isfinite(r):
+        idx = order[np.searchsorted(xs, box[0] - r, 'left'):np.searchsorted(xs, box[0] + r, 'right')]
+    else:
+        idx = order
+    if len(extra):
+        idx = np.concatenate([idx, extra])
+    idx = np.unique(idx)
+    idx = idx[~removed[idx]]
+    sub = points[idx]
+    with np.errstate(invalid='ignore'):
+        ok = ~(np.abs(sub[:, 0] - box[0]) > r) & ~(np.abs(sub[:, 1] - box[1]) > r) & \
+            ~(np.abs(sub[:, 2] - box[2]) > 0.5 * box[5] + 0.05)
+    return idx[ok]
+
+
+def _in_box(points, cand, box):
+    """Indices among `cand` that points_in_boxes_cpu counts inside `box` (the kernel itself, on the candidates only)."""
+    if not len(cand):
+        return cand
+    m = roiaware_pool3d_utils.points_in_boxes_cpu(points[cand, 0:3], np.expand_dims(box, axis=0)).squeeze(0)
+    return cand[m > 0]
+
+
+def _scale_pre_object_sorted(gt_boxes, points, gt_boxes_mask, scale_perturb, num_try=50, gt_names=None):
+    """_scale_pre_object_full_scan with the same random draws, box order and arithmetic. Each box's point-in-box tests
+    run on the points near it (an x-sort taken once), and the points to drop are flagged and removed once at the end
+    instead of copying the whole cloud after each enlarged box. The caller's array is written in place up to the first
+    enlarged box and returned as the same object when no box is enlarged, as the full scan does."""
+    num_boxes = gt_boxes.shape[0]
+    if not isinstance(scale_perturb, (list, tuple, np.ndarray, dict)):
+        scale_perturb = [-scale_perturb, scale_perturb]
+    bounds = resolve_per_object_param(scale_perturb, gt_names, 2)
+    if bounds.shape[0] != num_boxes:
+        bounds = np.tile(bounds.reshape(1, 2), (num_boxes, 1))
+    scale_noises = np.empty((num_boxes, num_try))
+    for k in range(num_boxes):
+        lo, hi = bounds[k]
+        scale_noises[k] = 1.0 if np.isnan(lo) else np.random.uniform(lo, hi, size=num_try)
+
+    removed = np.zeros(len(points), dtype=bool)
+    copied = False
+    order = np.argsort(points[:, 0], kind='stable')
+    xs = points[order, 0]
+    moved = []
+    for k in range(num_boxes):
+        if gt_boxes_mask[k] == 0 or np.isnan(bounds[k, 0]):
+            continue
+        scl_box = copy.deepcopy(gt_boxes[k])
+        scl_box = scl_box.reshape(1, -1).repeat([num_try], axis=0)
+        scl_box[:, 3:6] = scl_box[:, 3:6] * scale_noises[k].reshape(-1, 1).repeat([3], axis=1)
+        if num_boxes > 1:
+            self_mask = np.ones(num_boxes, dtype=np.bool_)
+            self_mask[k] = False
+            iou_matrix = iou3d_nms_utils.boxes_bev_iou_cpu(scl_box, gt_boxes[self_mask])
+            ious = np.max(iou_matrix, axis=1)
+            no_conflict_mask = (ious == 0)
+            if no_conflict_mask.sum() == 0:
+                continue
+            try_idx = no_conflict_mask.nonzero()[0][0]
+        else:
+            try_idx = 0
+
+        extra = np.concatenate(moved) if moved else np.zeros(0, dtype=np.int64)
+        inside = _in_box(points, _near_box(points, order, xs, extra, removed, gt_boxes[k]), gt_boxes[k])
+
+        obj_points = points[inside]
+        obj_center, lwh, ry = gt_boxes[k, 0:3], gt_boxes[k, 3:6], gt_boxes[k, 6]
+        obj_points[:, 0:3] -= obj_center
+        obj_points = common_utils.rotate_points_along_z(np.expand_dims(obj_points, axis=0), -ry).squeeze(0)
+        new_lwh = lwh * scale_noises[k][try_idx]
+        obj_points[:, 0:3] = obj_points[:, 0:3] * scale_noises[k][try_idx]
+        obj_points = common_utils.rotate_points_along_z(np.expand_dims(obj_points, axis=0), ry).squeeze(0)
+        obj_center[2] += (new_lwh[2] - lwh[2]) / 2
+        obj_points[:, 0:3] += obj_center
+        points[inside] = obj_points
+        gt_boxes[k, 3:6] = new_lwh
+        if len(inside):
+            moved.append(inside)
+
+        if scale_noises[k][try_idx] > 1:
+            # the full scan: keep = NOT xor(inside before, inside after), then `points = points[keep]` (always a copy)
+            extra = np.concatenate(moved) if moved else np.zeros(0, dtype=np.int64)
+            dst = _in_box(points, _near_box(points, order, xs, extra, removed, gt_boxes[k]), gt_boxes[k])
+            gone = np.setxor1d(inside, dst, assume_unique=True)
+            if not copied:
+                points = points.copy()
+                copied = True
+            removed[gone] = True
+    if not copied:
+        return points, gt_boxes
+    return points[~removed], gt_boxes
+
+
+def _scale_pre_object_full_scan(gt_boxes, points, gt_boxes_mask, scale_perturb, num_try=50,
+                                gt_names=None):
     """
     uniform sacle object with given range
     Args:

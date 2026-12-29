@@ -1,0 +1,47 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# Pandar64 COUNT-MATCHED row L under the grid's one network. ANALYSIS row (Pandar64 val labels score it). Submitted only
+# once the Pandar64 oracle 38487 passes its gate (rule A on Pandar64 val over 360 deg >= 76.67 / 64.26; this session's
+# user, 2026-12-06 ~11:50 JST).
+# = item98/iassd-x4-global-fovcut-recount-pb-pandaset2nuscenes.yaml (the x4 Pandar64 C1) with exactly CenterPoint's L change
+# (31539, centerpoint-global-fovcut-recount-latcount-pandaset2nuscenes.yaml, against its C1 28041), as Lyft-40's L (38546)
+# and Waymo's L (38486) were built:
+#   - DATA_CONFIG.HIST_DIST_REFERENCE_CFG: the calibration's reference is the lattice row's training view instead of
+#     nuScenes; CenterPoint's names its lattice row 28034, this one names IA-SSD's (rule PB's x1 P,
+#     cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-pandaset2nuscenes.yaml, the data of the x4 P; its budget is removed
+#     while measuring, HIST_DIST_BEFORE_POINT_BUDGET);
+#   - DATA_CONFIG.HIST_DIST_IN_GRID: both histograms are counted inside the voxel grid (CenterPoint's key, value for value);
+#   - the training budget: rule PB's value for this block, 24,576 (census CPU job 38580 on this file with the calibration
+#     installed as train.py does, reference and grid as above, rate 0.079..0.422; 1,000 strided Pandar64 TRAIN frames in
+#     training mode: P99 23,182 points entering the step, median 14,964, max 24,232). The median frame is padded with 1.64
+#     copies per distinct point (p10 1.18, p90 2.04); 128 of 1,000 frames are below half the budget. SA layer 1's D-FPS
+#     (16,384) selects among the rows; padding check (38580, 100 frames): duplicate centres on 61 frames, 1,689 per frame
+#     on average.
+# So L thins the C1 view at random to P's per-bin count: L - P is the arrangement at equal count. MODEL and OPTIMIZATION are
+# the x4 Pandar64 oracle's (38487). DATA_CONFIG_TAR stays nuScenes (the C1 parent's; not read). The cell is scored on
+# Pandar64 val over 360 deg by scripts/_item98_pandar64_scorings_20261207.sh with item98/iassd-x4-pb-evalonly-on-pandar64.yaml,
+# rule A, as CenterPoint's L 31539 was scored (37a 32267, centerpoint-factorswap-pandaset-evalonly-l-on-spin.yaml, rule A);
+# reader analysis/item98_pandaset_row_read.py P64 L <job> 38487.
+# Rule PB item 5 (voxel fallback) is NOT applied. Legal as an analysis row: Pandar64 clouds and labels train it; the
+# reference is the lattice rule's view of Pandar64 TRAIN clouds.
+# Every PandaSet job needs `--bind /home/koyama/code/ST3D:/root/ST3D` (the launcher binds the snapshot there).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-global-fovcut-recount-pb-pandaset2nuscenes.yaml
+DATA_CONFIG:
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-pandaset2nuscenes.yaml
+    HIST_DIST_IN_GRID: True
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.01
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 24576,
+            'test': 24576
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT, the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }

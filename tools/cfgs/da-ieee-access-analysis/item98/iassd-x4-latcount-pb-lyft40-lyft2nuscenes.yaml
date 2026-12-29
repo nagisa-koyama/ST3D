@@ -1,0 +1,62 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# Lyft-40 COUNT-MATCHED row L (h^eq) under the grid's one network. ANALYSIS row (scored on Lyft-40 val labels). Submitted
+# without asking again once the Lyft-40 oracle 38489 passes its gate (this session's user, 2026-12-06 ~11:50 JST).
+# = iassd-global-recount-pb-lyft40-lyft2nuscenes.yaml (rule PB's Lyft-40 C1-analog 30435; item 98's x4 C1 is its child
+# item98/iassd-x4-global-recount-pb-lyft40-lyft2nuscenes.yaml) with exactly CenterPoint's L change (32273,
+# centerpoint-global-recount-latcount-lyft40-lyft2nuscenes.yaml, against its C1 30313) and what follows from it, as item
+# 98's Waymo L (item98/iassd-x4-latcount-pb-waymo2nuscenes.yaml, 38486):
+#   - HIST_DIST_REFERENCE_CFG: the per-bin thinning is matched to IA-SSD's LATTICE row in training mode,
+#     iassd-ringpattern-pb-lyft40-lyft2nuscenes.yaml (rule PB's Lyft-40 P 30433, the data of item 98's x4 Lyft-40 P), instead
+#     of nuScenes TRAIN; CenterPoint's L names CenterPoint's P (30312), whose block is the same but for the processor.
+#     HIST_DIST_IN_GRID: both histograms count only points inside POINT_CLOUD_RANGE. The budget step is removed on both
+#     sides while measuring (HIST_DIST_BEFORE_POINT_BUDGET, inherited).
+#   - the TRAINING block's budget: rule PB's value for this block, 20,480 (census CPU job 38512 on this file, 1,000 strided
+#     Lyft-40 TRAIN frames in training mode, calibration installed as train.py against the reference in grid, rate
+#     0.155..1.000 (CenterPoint L 32273 logged 0.15..1.00): P99 17,454 points entering the step, median 15,065; 1.36 copies
+#     per distinct point at the median). C1's 36,864 would pad every frame ~2.4x. The eval block (nuScenes val, 28,672) is
+#     C1's, unchanged.
+#   - MODEL: the Lyft-40 oracle's (item98/iassd-x4-oracle-pb-lyft40.yaml, 38489): the x4 NPOINT_LIST of the Waymo oracle
+#     38380 and the Lyft-40 training block's own label means.
+# Rule PB item 5 (voxel fallback) is NOT applied. The in-run eval is nuScenes val (beside, not read); the cell is Lyft-40 val,
+# epoch 30, scored twice with item98/iassd-x4-pb-evalonly-on-lyft40.yaml (scripts/_item98_lyft40_scorings_20261207.sh), the
+# mean read by analysis/item98_lyft_row_read.py L40 L <job> 38489. CenterPoint's L 32273 was scored on Lyft-40 val the same
+# way (eval twin 32275).
+# Legal as an analysis row: Lyft (source) clouds and labels (recount); the lattice rule's inputs are nuScenes' published spec
+# and its TRAIN azimuth step. No target cloud in the calibration.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-global-recount-pb-lyft40-lyft2nuscenes.yaml
+DATA_CONFIGS:
+    LYFT_40BEAM:
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-lyft40-lyft2nuscenes.yaml
+        HIST_DIST_IN_GRID: True
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+            - NAME: sample_points_hist_based
+              MIN_HIST_BIN_FRACTION: 0.01
+            - NAME: sample_points
+              NUM_POINTS: {
+                'train': 20480,
+                'test': 20480
+              }
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286
+    POINT_HEAD:
+        TARGET_CONFIG:
+            BOX_CODER_CONFIG: {
+                'angle_bin_num': 12,
+                'use_mean_size': True,
+                'mean_size': [
+                    [4.75, 1.92, 1.71],
+                    [0.78, 0.75, 1.75],
+                    [1.77, 0.61, 1.42]
+                ]
+            }

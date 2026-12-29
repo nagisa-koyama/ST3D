@@ -1,0 +1,70 @@
+# experiments_md 20261003_05 §5 item 165: IA-SSD's single-sweep-density control for accumulation on N->K. ANALYSIS (a control, rule
+# M7), not a method row. Asked by the paper session, 2026-12-27.
+# Trained at seeds 666 / 667, 1 GPU x 6, 20 epochs, as R1 / R2 and A1.
+#
+# The accumulation run's training config (iassd-accum-procdepth-recount-pb-nuscenes2kitti.yaml) with other point steps. The
+# accumulated cloud is downsampled at random, per platform and per 1.5-m bin of horizontal range, to the single sweep's points
+# (keep probability min(ref / src, 1), both measured over 1,000 strided TRAIN frames in training mode inside
+# POINT_CLOUD_RANGE, z included), as CenterPoint's control of this pair (item 143, 41648 / 41649) is built. Then A1's own steps:
+#   - budget 28,672, the single-sweep run's, so the control and A1 differ in the accumulation and not in the budget;
+#   - no voxel step. R's step (one point per occupied 0.1 x 0.1 x 0.15 m voxel) is a cost fallback for clouds of about 100,000
+#     occupied voxels, and A1 has none;
+#   - drop_empty_gt_boxes (MIN_POINTS 1) after the budget, as R and A1: it also drops the boxes that the thinning empties.
+# MIN_HIST_BIN_FRACTION 0.0 as item 143's fix (every bin that both sides populate is thinned).
+# HIST_DIST_BEFORE_POINT_BUDGET: both histograms are measured with the budget removed (train.py refuses otherwise).
+# Everything else is R's (tests/test_item165_configs.py). Legal: nuScenes (source) clouds and labels only.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-accum-procdepth-recount-pb-nuscenes2kitti.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        HIST_DIST_ON_THE_FLY: True
+        HIST_DIST_BEFORE_POINT_BUDGET: True
+        HIST_DIST_IN_GRID: True
+        HIST_DIST_FRAMES: 1000
+        HIST_DIST_BINS: 50
+        HIST_DIST_MAX_DIST: 75.0
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/item165/iassd-item165-1sweep-reference.yaml
+        HIST_DIST_REFERENCE_BLOCK: NUSCENES_N008
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+            - NAME: sample_points_hist_based
+              MIN_HIST_BIN_FRACTION: 0.0
+            - NAME: sample_points
+              NUM_POINTS: {
+                'train': 28672,
+                'test': 28672
+              }
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+    NUSCENES_N015:
+        HIST_DIST_ON_THE_FLY: True
+        HIST_DIST_BEFORE_POINT_BUDGET: True
+        HIST_DIST_IN_GRID: True
+        HIST_DIST_FRAMES: 1000
+        HIST_DIST_BINS: 50
+        HIST_DIST_MAX_DIST: 75.0
+        HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/item165/iassd-item165-1sweep-reference.yaml
+        HIST_DIST_REFERENCE_BLOCK: NUSCENES_N015
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+            - NAME: sample_points_hist_based
+              MIN_HIST_BIN_FRACTION: 0.0
+            - NAME: sample_points
+              NUM_POINTS: {
+                'train': 28672,
+                'test': 28672
+              }
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }

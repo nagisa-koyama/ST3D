@@ -66,8 +66,11 @@ def test_arms_per_loader():
         with pytest.raises(AssertionError):                    # two arms
             lfs.arm_of(EasyDict({'GT_DIM_SCALE': {'Car': 1.1}, 'REGION_THIN': {'SIDE': 'background', 'KEEP': 0.5},
                                  'BOX_MARGIN': 0.25}), loader)
-        with pytest.raises(AssertionError):                    # KITTI-only arm
-            lfs.arm_of(EasyDict({'RANGE_KEEP': {'EDGES': [0, 1], 'RATE': [1]}}), loader)
+        if loader == 'lyft':                                   # KITTI's arm; PandaSet has it since item 73 (PandarGT C1)
+            with pytest.raises(AssertionError):
+                lfs.arm_of(EasyDict({'RANGE_KEEP': {'EDGES': [0, 1], 'RATE': [1]}}), loader)
+        else:
+            assert lfs.arm_of(EasyDict({'RANGE_KEEP': {'EDGES': [0, 1], 'RATE': [1]}}), loader) == 'RANGE_KEEP'
         with pytest.raises(AssertionError):                    # REGION_THIN needs its margin
             lfs.arm_of(EasyDict({'REGION_THIN': {'SIDE': 'background', 'KEEP': 0.5}}), loader)
 
@@ -332,6 +335,7 @@ def _lyft(dataset_cfg, training=True):
     ds.map_ontology_dataset_to_model = L2K
     ds._merge_all_iters_to_one_epoch = False
     ds.ring_pattern_cfg = None
+    ds.ring_fov_cut_cfg = None   # set by __init__ since item 121 (8eb190c); the stub lacked it, so this test failed from 12-13
     ds.infos = [{'lidar_path': 'lidar/host-a004_lidar1_1234.bin', 'token': 't',
                  'gt_boxes': boxes.astype(np.float64), 'gt_names': names}]
     ds.get_lidar_with_sweeps = lambda index, max_sweeps=1: points.copy()

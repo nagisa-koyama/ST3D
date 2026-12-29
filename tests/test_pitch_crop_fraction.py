@@ -180,3 +180,24 @@ def test_kitti_twin_loader_end_to_end():
     twins = [t for t in P.twin_osens2_cfgs('kitti') if t[0] in ('pitchm2', 'pitchp2')]
     res = P.check_twin_end_to_end('kitti', twins, ds, [100])
     assert all(r['equal'] for r in res) and all(r['n_twin'] > 0 for r in res)
+
+
+def test_kitti_cropped_reads_item133s_configs():
+    """`kitti_cropped` (T05 item 133 FRP): F's cropped O config and its four pitch twins, whose blocks are KITTI's exactly."""
+    import make_item133_configs as m133
+    assert P.base_config_path('kitti_cropped') == Path(m133.f_cfg_path('O'))
+    assert [P.twin_cfg_path('kitti_cropped', t) for t, _ in P.PITCH_TAGS] == [Path(m133.frpitch_twin_path(p))
+                                                                             for p in ('m2', 'm1', 'p1', 'p2')]
+    assert P.twin_cfg_path('kitti', 'pitchm2') == P.twin_path('kitti', 'pitchm2')   # the default oracles are unchanged
+    cropped, full = P.twin_osens2_cfgs('kitti_cropped'), P.twin_osens2_cfgs('kitti')
+    assert [(t, d, dict(b)) for t, d, b in cropped] == [(t, d, dict(b)) for t, d, b in full]
+    assert P.cfg_of(P.base_config_path('kitti_cropped')).DATA_CONFIG_TAR.FOV_POINTS_ONLY is True
+
+
+@pytest.mark.skipif(not (TOOLS.parent / 'data/kitti/kitti_infos_val.pkl').exists(), reason='KITTI infos not on disk')
+def test_kitti_cropped_twin_loader_end_to_end():
+    base = P.cfg_of(P.base_config_path('kitti_cropped'))
+    ds = P.dataset_of(base)
+    twins = [t for t in P.twin_osens2_cfgs('kitti_cropped') if t[0] in ('pitchm2', 'pitchp2')]
+    res = P.check_twin_end_to_end('kitti_cropped', twins, ds, [100])
+    assert all(r['equal'] for r in res) and all(r['n_twin'] > 0 for r in res)

@@ -1,0 +1,6 @@
+# Item 74d (experiments_md 20261003_05 §5 item 74d; the user 2026-12-02 「2 and 3」: LN / GN on the remaining pairs; design
+# fixed before any number), UDA-LEGAL source-only, one seed (666), item 68's arms:
+# TRAINING row: Waymo -> nuScenes control (centerpoint-sourceonly-waymo.yaml, as 26398: 7 epochs, 1 GPU x 6) with every BN replaced by per-element LayerNorm.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}

@@ -1,0 +1,13 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 1: the Waymo
+# ORACLE O under the grid's one network. ANALYSIS row. This session's user approved phase 1 on 2026-12-05.
+# = iassd-sourceonly-pb-waymo2nuscenes.yaml (rule PB's W->N control 30417: Waymo, all five lidars, TRAIN budget 180,224 =
+# P99 of the block's in-range count, nuScenes eval block 28,672; 7 epochs, global batch 6; x,y,z) with ONE change: the
+# authors' Waymo NPOINT_LIST (x4 per layer; channel widths unchanged), the backbone of W2 (28286). Trained on 2 GPUs x 3 with
+# --sync_bn (this session's user, 2026-12-04: BN over the global batch of 6). Rule PB item 5 (the voxel fallback) is NOT
+# applied (T05 item 98). The in-run eval is nuScenes val (the W->N control of tab:iassd); the gate is the Waymo-val scoring
+# with item98/iassd-x4-pb-evalonly-on-waymo.yaml after training (1 GPU, twice), against 60.92 / 46.77 (20261011_07 §3).
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-sourceonly-pb-waymo2nuscenes.yaml
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286

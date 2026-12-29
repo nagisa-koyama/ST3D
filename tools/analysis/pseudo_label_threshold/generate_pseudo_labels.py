@@ -99,7 +99,12 @@ def main():
         logger.info('installed on the generated set: sample rate %.2f..%.2f, below 1 in %d of %d bins'
                     % (rate.min(), rate.max(), int((rate < 1).sum()), len(rate)))
         del meas_set, calib_tgt
-    teacher_cfg = cfg.SELF_TRAIN.MODEL_TEACHER
+    # A student that labels for itself (TEACHER_IS_STUDENT) with no MODEL_TEACHER block: its labeller is cfg.MODEL
+    # (experiments_md T05 item 126). Configs with a MODEL_TEACHER block are unchanged.
+    self_labelling = bool(cfg.SELF_TRAIN.get('TEACHER_IS_STUDENT', False)) and not cfg.SELF_TRAIN.get('MODEL_TEACHER', None)
+    teacher_cfg = cfg.MODEL if self_labelling else cfg.SELF_TRAIN.MODEL_TEACHER
+    if self_labelling:
+        logger.info('TEACHER_IS_STUDENT without MODEL_TEACHER: the labeller is the config\'s MODEL')
     if args.max_obj is not None:
         teacher_cfg.DENSE_HEAD.POST_PROCESSING.MAX_OBJ_PER_SAMPLE = args.max_obj
         teacher_cfg.DENSE_HEAD.POST_PROCESSING.NMS_CONFIG.NMS_PRE_MAXSIZE = max(4096, args.max_obj)
@@ -115,11 +120,15 @@ def main():
         cfg.SELF_TRAIN.TEACHER_ADABN = {'FRAMES': args.adabn_frames, 'MIX': args.teacher_adabn}
         if args.adabn_layers:
             cfg.SELF_TRAIN.TEACHER_ADABN['LAYERS'] = args.adabn_layers
-    if cfg.SELF_TRAIN.get('TEACHER_ADABN', None):
+    adabn_key = 'TEACHER_ADABN' if cfg.SELF_TRAIN.get('TEACHER_ADABN', None) else \
+        ('MODEL_ADABN' if self_labelling and cfg.SELF_TRAIN.get('MODEL_ADABN', None) else None)
+    if adabn_key:
         # The same BN-adapted teacher train.py would use (experiments_md/20261004_01), so cuts derived
-        # from these labels belong to the teacher that will actually generate them.
+        # from these labels belong to the teacher that will actually generate them. MODEL_ADABN: the self-labelling
+        # student's start under AdaBN (its DSNorm TARGET set; here one plain set, the same statistics; T05 item 126).
         from pcdet.utils.adabn_utils import adapt_teacher
-        adapt_teacher(model, cfg, cfg.CLASS_NAMES, cfg.get('ONTOLOGY', None), logger, workers=args.workers)
+        adapt_teacher(model, cfg, cfg.CLASS_NAMES, cfg.get('ONTOLOGY', None), logger, workers=args.workers,
+                      key=adabn_key)
         model.eval()
 
     # Same order as train_st_utils: dataset into eval mode BEFORE the inference loader's workers

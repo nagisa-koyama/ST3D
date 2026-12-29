@@ -232,7 +232,10 @@ def test_only_the_plgt_config_carries_the_key_raw_text():
     """No other config in the repo names the key (raw text, every family)."""
     hits = sorted(p.relative_to(TOOLS / 'cfgs').as_posix() for p in (TOOLS / 'cfgs').rglob('*.yaml')
                   if common_utils.ANALYSIS_TARGET_GT_KEY in p.read_text(encoding='utf-8', errors='ignore'))
-    assert hits == ['da-ieee-access/' + PLGT.name], hits
+    # item 106's X (PL-GT) analysis leaf on the A4 run (experiments_md 20261003_05 §5 item 106; tests/test_item106_prep.py);
+    # the seed-667 leaf joins this list when it is written
+    item106 = ['da-ieee-access-analysis/item106/centerpoint-item106-plgt-s%d.yaml' % s for s in (666,)]
+    assert hits == sorted(['da-ieee-access/' + PLGT.name] + item106), hits
 
 
 @pytest.mark.parametrize('path', _self_training_configs(), ids=lambda p: p.stem)

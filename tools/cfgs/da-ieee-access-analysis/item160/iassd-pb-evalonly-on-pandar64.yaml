@@ -1,0 +1,11 @@
+# EVAL-ONLY (ANALYSIS), item 160a (experiments_md 20261003_05 §5): scores the x1 IA-SSD rows of P_s->N (item 156's scan-pattern
+# runs 42813 / 42814, the earlier ones 30445 / 40094, the random-downsampling control 38635 / 40098) on Pandar64 val over 360
+# deg, rule A afterwards. = item98/iassd-x4-pb-evalonly-on-pandar64.yaml (which scored Table 3's x4 rows: Pandar64 val,
+# EVAL_FOV_FILTER off, rule PB's 114,688 points) with ONE change, the narrower network's NPOINT_LIST, so that MODEL is the
+# rows' own (tests/test_item160_configs.py). Never trained on. ONE GPU.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-pb-evalonly-on-pandar64.yaml
+
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[4096], [1024], [512], [256], [-1], [256]]

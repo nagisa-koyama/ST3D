@@ -1,0 +1,22 @@
+# L->N method row 27594 / 28304 retrained with the paper's label-free cuts (experiments_md 20261003_05 §5 item 94).
+# Everything as centerpoint-st3d-dsbn-adabnteacher-lyft2nuscenes (same full-AdaBN teacher ldb35c2o epoch 30, DSNorm
+# student, 30 epochs, 2 GPUs x 3, per-GPU BN) except the two cut lists below.
+#
+# SCORE_THRESH, rule B (pre-declared, decision B): the lowest cut at which the teacher's precision on the labelled
+#   SOURCE val (Lyft val, 3,780 frames) stays >= 0.50 per class. Measured on the teacher AS TRAINED (source BN
+#   statistics), the way N->K and N->W measure theirs: this session's user, 2026-12-03 (「論文中の擬似ラベルの結果の規則と
+#   合わせたい。一貫性を重視する」, option B). The designed measurement, the teacher adapted to nuScenes statistics on Lyft
+#   val, labels neither domain (216.8 boxes / frame, Pedestrian precision <= 0.08) and gave 0.64 / 1.01 / 0.68; it is
+#   recorded, not used. As-trained rule B: Car 0.13, Pedestrian 0.33, Cyclist 0.35.
+# NEG_THRESH, rule A (pre-declared): the upper half-maximum of the background plateau of the ADAPTED teacher's scores on
+#   nuScenes TRAIN (floor 0.0001; the pass the row itself makes): 0.226 / 0.248 / 0.232.
+# Step 6: a SCORE_THRESH below its NEG_THRESH is raised to it, so Car's 0.13 becomes 0.226 (no Car ignore band).
+# No target label influences either list. Cut job 38254 (passes), checks 38255; record in item 94.
+# Predicted first pass per frame (the row-start gate, 3 % relative / 0.02 absolute under 0.1):
+#   pos_ps_box=(28.424, 7.821, 1.000)  ign_ps_box=(0.000, 4.495, 1.541)
+# Launch: scripts/_item94_launch_20261203.sh row 666 | 667 (read against 27594 / 28304 at the same seed).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-st3d-dsbn-adabnteacher-lyft2nuscenes.yaml
+
+SELF_TRAIN:
+    SCORE_THRESH: [0.226, 0.33, 0.35]
+    NEG_THRESH: [0.226, 0.248, 0.232]

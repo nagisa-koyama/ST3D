@@ -1,0 +1,58 @@
+# ANALYSIS training row L_L64, the COUNT-MATCHED control of the Lyft-64 lattice row P_L64 (experiments_md 20261003_05 §5
+# item 121), as the Lyft-40 L (centerpoint-global-recount-latcount-lyft40-lyft2nuscenes.yaml, item 37b): O_L64 on the same
+# kept frames as P_L64, thinned per 1.5-m range bin at random to P_L64's own in-grid point count instead of to a lattice.
+# What changes against O_L64 (and nothing else; checked by tests/test_item121_configs.py on the resolved configs):
+#   - KEEP_FRAMES: P_L64's list (the frames with exactly 64 recovered rings: all 3,402);
+#   - RING_FOV_CUT (LyftDataset, training only, PLATFORM '64', the same cache): drops the rings more than half a lattice
+#     spacing outside HDL-32E's -30.67 .. +10.67 deg (Lyft-64's +15.0 deg ring), the rings P_L64's lattice cannot keep, so
+#     the two rows differ in arrangement and not in field of view (PandaSet's C1-analog / L, RING_FOV_CUT);
+#   - sample_points_hist_based (MIN_HIST_BIN_FRACTION 0.01) and drop_empty_gt_boxes (MIN_POINTS 1) after shuffle_points:
+#     the Lyft-40 C1-analog's operators (and Lyft-64 D's), the processor-stage recount right after the thinning;
+#   - the histograms measured at startup (HIST_DIST_ON_THE_FLY, 1,000 frames, 50 bins to 75 m) on THIS source and on the
+#     SOURCE of P_L64 in training mode (HIST_DIST_REFERENCE_CFG), both counted inside the voxel grid (HIST_DIST_IN_GRID).
+# Lattice term = AP(L_L64) - AP(P_L64), paired by seed. Target TRAIN labels train this row: labelled analysis, never a method.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/factorswap-lyft64/centerpoint-factorswap-lyft64-oracle.yaml
+
+DATA_CONFIG:
+    KEEP_FRAMES:
+        LIST: /home/koyama/data/lyft_rings/v2_64beam/kept_frames_v2_64beam.txt
+        SHA256: e10f0fa2fb65e71cf70917e1fe1cc55db5e42b0b66973d80d961a32bde25da31
+
+    RING_FOV_CUT:
+        PLATFORM: '64'
+        RING_CACHE: /home/koyama/data/lyft_rings/v2_64beam/rings_v2_64beam.pkl   # CPU job 39930
+        SHA256: 6a78d4a90039d7b5290c0a9fe7d8fa7dfb0ec57d78877c16ef9692f7472fe9d0
+        N_RINGS: 64
+        SPACING_DEG: 1.33                 # P_L64's lattice spacing: the cut keeps rings within half of it of the view
+        TARGET_FOV_DEG: [-30.67, 10.67]   # HDL-32E published vertical field of view
+
+    HIST_DIST_ON_THE_FLY: True
+    HIST_DIST_FRAMES: 1000
+    HIST_DIST_BINS: 50          # resolution is MAX_DIST / BINS = 1.5 m
+    HIST_DIST_MAX_DIST: 75.0    # must cover POINT_CLOUD_RANGE
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/factorswap-lyft64/centerpoint-factorswap-lyft64-p-ringpattern.yaml
+    HIST_DIST_IN_GRID: True
+
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.01
+
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 10
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 150000,
+            'test': 150000
+          }

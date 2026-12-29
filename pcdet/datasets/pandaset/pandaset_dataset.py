@@ -66,6 +66,23 @@ def fov_mask(boxes, fov_degree, heading_degree):
                                           fov_degree, heading_degree)
 
 
+def cone_point_mask(points, fov_degree, heading_degree=0.0):
+    """Which points fall inside the forward cone of `fov_degree` about `heading_degree`, by the same test as
+    DatasetTemplate.extract_fov_gt (the cone every PandarGT-cone evaluation scores in): rotate by -heading, keep
+    |atan2(y, x)| < fov / 2 and x > 0. A cone of 360 degrees or more keeps every point (the identity setting)."""
+    points = np.asarray(points)
+    if fov_degree >= 360.0:
+        return np.ones(len(points), dtype=bool)
+    if len(points) == 0:
+        return np.zeros(0, dtype=bool)
+    a = -heading_degree / 180.0 * np.pi
+    x, y = points[:, 0].astype(np.float64), points[:, 1].astype(np.float64)
+    # common_utils.rotate_points_along_z by angle a: x' = x cos a - y sin a, y' = x sin a + y cos a
+    xr = x * np.cos(a) - y * np.sin(a)
+    yr = x * np.sin(a) + y * np.cos(a)
+    return (np.abs(np.arctan2(yr, xr)) < fov_degree / 180.0 * np.pi / 2) & (xr > 0)
+
+
 def filter_annos_to_fov(annos, box_key, keys, fov_degree, heading_degree):
     """Restrict each anno's per-box arrays to the cone. Returns (kept, total)."""
     kept = total = 0
@@ -139,6 +156,12 @@ class PandasetDataset(DatasetTemplate):
             assert (self.dataset_cfg.get('MAX_SWEEPS', 1) or 1) <= 1, \
                 'channel labels index one frame in its own pose; accumulated sweeps have no single stored order'
             assert os.path.isdir(ring_cfg['LABEL_CACHE']), 'no ring label cache at %s' % ring_cfg['LABEL_CACHE']
+        # RING_FOV_CUT.APPLY_AT_EVAL (ANALYSIS, off by default; experiments_md 20261003_05 §5 item 133 M): cut the EVALUATION
+        # cloud to the same channels too, as Waymo's RING_PATTERN.APPLY_AT_EVAL, to score on val cut the way h^eq trained.
+        self.ring_fov_cut_at_eval = bool(self.ring_fov_cut_cfg is not None and self.ring_fov_cut_cfg.get('APPLY_AT_EVAL', False))
+        if self.ring_fov_cut_at_eval:
+            assert self.dataset_cfg.get('EVAL_RING_THIN', None) is None, \
+                'RING_FOV_CUT.APPLY_AT_EVAL and EVAL_RING_THIN both index the stored order of one evaluation scan'
         # EVAL_RING_THIN (ANALYSIS, evaluation only; absent = unchanged): cut the EVALUATION scan's pattern by its laser
         # channels (pandaset_rings.eval_thin_mask: lines / columns / azimuth bins, their count-matched random controls,
         # the HDL-32E render, channel-elevation cuts); experiments_md 20261011_03, the PandaSet oracle-degradation table.
@@ -196,6 +219,19 @@ class PandasetDataset(DatasetTemplate):
         points = self._get_points_with_sweeps(info, pose)
         if self.dataset_cfg.get('SHIFT_COOR', None):
             points[:, 0:3] += np.array(self.dataset_cfg.SHIFT_COOR, dtype=np.float32)
+        # EVAL_FACTOR_SWAP (ANALYSIS, evaluation only; absent = unchanged; experiments_md 20261003_05 §5 item 133 M):
+        # RANGE_KEEP on the EVALUATION cloud (lattice_swap.eval_range_keep), in the shifted loader frame where the
+        # training rows' sample_points_hist_based binned (SHIFT_COOR is z only); keyed by (sequence, frame).
+        eval_swap = self.dataset_cfg.get('EVAL_FACTOR_SWAP', None)
+        if eval_swap is not None and not self.training:
+            from ..lattice_swap import eval_range_keep
+            points = eval_range_keep(points, eval_swap, '%s/%02d' % (seq_idx, int(info['frame_idx'])))
+        # POINT_CONE_CROP (ANALYSIS, opt-in, absent = unchanged; experiments_md 20261003_05 §5 item 79): keep only the
+        # points inside the cone {DEGREE, HEADING}, by the test the cone evaluations use, about the shifted origin as the
+        # boxes' cone test is. Set by analysis/adabn_eval.py --stats_point_crop on its statistics loader only.
+        crop = self.dataset_cfg.get('POINT_CONE_CROP', None)
+        if crop is not None:
+            points = points[cone_point_mask(points, float(crop['DEGREE']), float(crop.get('HEADING', 0.0)))]
 
         boxes, labels, zrot_world_to_ego = self._get_annotations(info, pose)
         if self.dataset_cfg.get('SHIFT_COOR', None):
@@ -318,7 +354,8 @@ class PandasetDataset(DatasetTemplate):
         points_int = points_int / 255
 
         ego_points = ps.geometry.lidar_points_to_ego(points_loc, pose)
-        if self.training and (self.ring_pattern_cfg is not None or self.ring_fov_cut_cfg is not None):
+        if (self.training or getattr(self, 'ring_fov_cut_at_eval', False)) and \
+                (self.ring_pattern_cfg is not None or self.ring_fov_cut_cfg is not None):
             # In PandaSet ego axes, before the axis swap, SHIFT_COOR and any augmentation; keyed by the frame's
             # (sequence, frame_idx), never by dataset index.
             keep = self._ring_keep_mask(info, ego_points)
@@ -331,9 +368,13 @@ class PandasetDataset(DatasetTemplate):
             # TRAIN_FACTOR_SWAP.REFLECTION_DROP (R11 / R11r, experiments_md 20261003_05 §5 item 35g; absent = unchanged):
             # in PandaSet ego axes about the fitted sensor origin (M1's frame), before the axis swap, SHIFT_COOR and any
             # augmentation; keyed by (sequence, frame). The boxes it empties fall to prepare_data's recount.
+            # The origin is the device's own: Pandar64's, or PandarGT's for LIDAR_DEVICE 1 (item 172).
             from .pandaset_rings import ORIGIN
+            from .pandargt_sweeps import ORIGIN_GT
             from ..reflection_drop import keep_mask
-            keep = keep_mask(np.asarray(ego_points, dtype=np.float64) - ORIGIN, points_int, swap['REFLECTION_DROP'],
+            assert device in (0, 1), 'REFLECTION_DROP needs one device (LIDAR_DEVICE 0 or 1), got %s' % device
+            origin = ORIGIN_GT if device == 1 else ORIGIN
+            keep = keep_mask(np.asarray(ego_points, dtype=np.float64) - origin, points_int, swap['REFLECTION_DROP'],
                              '%s/%02d' % (info['sequence'], int(info['frame_idx'])))[0]
             ego_points, points_int = ego_points[keep], points_int[keep]
         # Pandaset ego coordinates are:

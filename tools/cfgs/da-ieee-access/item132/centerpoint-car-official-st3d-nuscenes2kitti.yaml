@@ -1,0 +1,95 @@
+# experiments_md 20261003_05 §5 item 132 A1: ST3D on N->K at its RELEASED settings, every value but the model as released.
+# ANALYSIS ONLY, never a method row (the start was chosen on KITTI val; ROS [0.75, 1.0] in that start; the release's
+# SHIFT_COOR). Starts from item 131 (O)'s start, the best epoch (38) of job 40173 (--pretrained_model
+# /storage/item131/O/start/start_best.pth): the release's ST3D and ST3D++ N->K rows both start from
+# secondiou_old_anchor_ros.yaml, which that start reproduces.
+#
+# Source of every value: CVMI-Lab/ST3D @ 8100ff4, tools/cfgs/da-nuscenes-kitti_models/secondiou_st3d/
+# secondiou_st3d_car.yaml (copy: /home/koyama/data/released_repos/ST3D). Data, voxels, classes and SHIFT_COOR come from the
+# (O) start config below. The model stays CenterPoint, so the score is CenterHead's class score where the release scores
+# with its IoU head (raw_roi_iou); the cuts 0.5 / 0.2 are the same numbers on that score.
+#   - target only: SRC.USE_DATA False (the source is not loaded during self-training), no DSNorm;
+#   - pseudo-labels at epoch 0 and every 2 epochs from the current model; memory ensemble consistency, voting 2 / 3;
+#   - post-processing SCORE_THRESH 0.2 at both CenterPoint blocks, NMS 0.01;
+#   - 30 epochs, LR 0.0015; global batch 32 = 4 GPUs x 8 (BATCH=32 at the launcher); every epoch scored in-run.
+# Test: tests/test_item132_official_settings.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item131/centerpoint-car-official-start-nuscenes2kitti.yaml
+
+DATA_CONFIG_TAR:
+    USE_PSEUDO_LABEL: True
+
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['placeholder']
+        AUG_CONFIG_LIST:
+            - NAME: random_object_scaling
+              SCALE_UNIFORM_NOISE: [0.95, 1.05]
+
+            - NAME: random_object_rotation
+              ROT_PROB: 0.8
+              ROT_UNIFORM_NOISE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+MODEL:
+    DENSE_HEAD:
+        POST_PROCESSING:
+            SCORE_THRESH: 0.2
+
+    POST_PROCESSING:
+        SCORE_THRESH: 0.2
+
+OPTIMIZATION:
+    NUM_EPOCHS: 30
+    LR: 0.0015
+    NUM_EPOCHS_TO_EVAL: 30
+
+SELF_TRAIN:
+    TEACHER_IS_STUDENT: True
+    FROZEN_TEACHER_SINGLE_PASS: False
+    EPOCH_FOLLOWS: target
+
+    SCORE_THRESH: [0.5]
+    NEG_THRESH: [0.2]
+    UPDATE_PSEUDO_LABEL: [0]
+    UPDATE_PSEUDO_LABEL_INTERVAL: 2
+    INIT_PS: None
+
+    SRC:
+        USE_DATA: False
+        USE_GRAD: False
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    TAR:
+        USE_DATA: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    PROG_AUG:
+        ENABLED: False
+        UPDATE_AUG: [5, 10, 20, 25]
+        SCALE: 1.1
+
+    MEMORY_ENSEMBLE:
+        ENABLED: True
+        NAME: consistency_ensemble
+        IOU_THRESH: 0.1
+
+        NMS_CONFIG:
+            NMS_TYPE: nms_gpu
+            MULTI_CLASSES_NMS: False
+            NMS_PRE_MAXSIZE: 512
+            NMS_POST_MAXSIZE: 100
+            NMS_THRESH: 0.1
+
+        MEMORY_VOTING:
+            ENABLED: True
+            IGNORE_THRESH: 2
+            RM_THRESH: 3

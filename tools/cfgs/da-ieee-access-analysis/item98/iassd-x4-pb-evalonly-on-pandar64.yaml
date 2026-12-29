@@ -1,0 +1,11 @@
+# EVAL-ONLY (ANALYSIS), item 98 phase 3 (experiments_md 20261003_05 §5 item 98): scores the x4 Pandar64 rows P / L / C1,
+# whose training configs evaluate on nuScenes in-run (their DATA_CONFIG_TAR stays nuScenes, where C1 / L measure their
+# density target), on Pandar64 val over 360 deg exactly as their oracle O is scored. It IS the x4 Pandar64 oracle's config
+# (item98/iassd-x4-oracle-pb-pandar64.yaml, 38487), unchanged: its eval block (Pandar64 val, LIDAR_DEVICE 0, EVAL_FOV_FILTER
+# off, rule PB's 114,688 from Pandar64 TRAIN, census 38485) and its MODEL, which each row's MODEL equals
+# (analysis/item98_pandar64_rows_checks.py). A separate file only so that the rows' scorings write under their own output
+# name. Never trained on. Evaluate on ONE GPU (analysis/eval_checkpoint.sh), then rule A of the scoring's result.pkl
+# (analysis/pandaset_eval_protocols.py, device 0, cone false): scripts/_item98_pandar64_scorings_20261207.sh. CenterPoint's
+# P / C1 / L 28034 / 28041 / 31539 were scored on Pandar64 val the same way, by eval twins carrying the oracle's eval block
+# (E1 31983, 37a 32267), rule A.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-oracle-pb-pandar64.yaml

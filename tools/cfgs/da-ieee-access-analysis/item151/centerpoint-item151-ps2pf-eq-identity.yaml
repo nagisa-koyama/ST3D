@@ -1,0 +1,7 @@
+# experiments_md 20261003_05 §5 item 151: EQ at its identity setting, NEVER TRAINED. The count reference is the accumulation
+# row's own config, so the two histograms are equal, the keep probability is 1 in every bin and every training sample must
+# equal the accumulation row's (analysis/item143_eq_checks.py identity; bug-prevention rule 8).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item151/centerpoint-item151-ps2pf-eq.yaml
+
+DATA_CONFIG:
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-b1/centerpoint-accum-pandaset-spin2flash-115ep-rule150k.yaml

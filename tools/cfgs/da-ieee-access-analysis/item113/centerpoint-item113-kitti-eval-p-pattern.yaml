@@ -1,0 +1,11 @@
+# EVAL-ONLY twin of the KITTI oracle base for experiments_md 20261003_05 §5 item 113 part T (referee D's request: score
+# KITTI's lattice detector on KITTI val thinned the way its training clouds were, as items 33d / 33e / 42a' scored R1, R3
+# and L_K). KITTI val cut by P_K's own RING_THIN pattern key (centerpoint-factorswap-s2-p-pattern.yaml, copied exactly: the
+# KITTI rings nearest nuScenes' 1.33 deg lattice within KITTI's field of view, one point per kept ring per 0.332 deg
+# azimuth bin, frame-seeded phases), applied to the val scan by EVAL_FACTOR_SWAP (evaluation only). It is item 39 B2's
+# p-pattern cut (item39/centerpoint-control-eval-p-pattern.yaml) on P_K's own model block. Scores P_K 32283 / 32284 / 38100
+# at epoch 152 WITHOUT AdaBN. Checked by tests/test_item113.py. ANALYSIS (KITTI val labels score only).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-kitti2kitti-noros-zshift.yaml
+DATA_CONFIG_TAR:
+    EVAL_FACTOR_SWAP:
+        RING_THIN: {MODE: pattern, SPACING_DEG: 1.33, AZ_RES_DEG: 0.332}

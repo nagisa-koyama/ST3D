@@ -1,0 +1,40 @@
+# experiments_md 20261003_05 §5 item 165: IA-SSD's single-sweep-density control for accumulation on N->K. ANALYSIS (a control, rule
+# M7), not a method row. Asked by the paper session, 2026-12-27.
+# NEVER TRAINED. The accumulation run R1 / R2 of item 123 (40374 / 40375: Boston 22 / Singapore 17 sweeps, per-object motion
+# compensation) with the point steps of the single-sweep source-only run A1 (30422 / 30491): no voxel step, budget 28,672. It is
+# the control without its thinning: the base of the count reference and the comparand of the identity check.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-accum-procdepth-recount-pb-nuscenes2kitti.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+            - NAME: sample_points
+              NUM_POINTS: {
+                'train': 28672,
+                'test': 28672
+              }
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+    NUSCENES_N015:
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+            - NAME: sample_points
+              NUM_POINTS: {
+                'train': 28672,
+                'test': 28672
+              }
+            - NAME: drop_empty_gt_boxes
+              MIN_POINTS: 1
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }

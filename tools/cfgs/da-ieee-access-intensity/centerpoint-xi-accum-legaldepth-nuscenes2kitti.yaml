@@ -1,0 +1,36 @@
+# Item 87 (experiments_md 20261003_05 §5 item 87; this session's user 2026-12-02 「進めましょう」 and 「対照に合わせる」):
+# the UDA-legal accumulation teacher 27468 / 27804 (centerpoint-accum-legaldepth-nuscenes2kitti: Boston 15 / Singapore 10
+# sweeps, box motion compensation, family default Car interval) WITH INTENSITY. ONE VARIABLE from 27468: intensity is
+# added to the point features of both nuScenes platforms and of the KITTI target, exactly as
+# centerpoint-xi-accum-rosext-nuscenes2kitti did for 26814 (27316; analysis only by decision C).
+#
+# INTENSITY_SCALE 255 puts nuScenes' raw 0-255 returns on KITTI's [0, 1] scale, applied in __getitem__ after the sweeps
+# are concatenated; box motion compensation moves x, y, z only.
+#
+# Scored three ways on one checkpoint: raw (this config) and, eval-only, with the label-free test-time map of KITTI TRAIN
+# intensity onto this source's distribution per range ring (-calrings: the pre-declared METHOD) and pooled (-calglobal:
+# analysis). Launch as 27468 / 27804: 2 GPUs x 3, 150G, per-GPU BN, no --ddp_sampler_seed (approved exception).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-legaldepth-nuscenes2kitti.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        INTENSITY_SCALE: 255.0
+        POINT_FEATURE_ENCODING: {
+            encoding_type: absolute_coordinates_encoding,
+            used_feature_list: ['x', 'y', 'z', 'intensity'],
+            src_feature_list: ['x', 'y', 'z', 'intensity', 'timestamp'],
+        }
+    NUSCENES_N015:
+        INTENSITY_SCALE: 255.0
+        POINT_FEATURE_ENCODING: {
+            encoding_type: absolute_coordinates_encoding,
+            used_feature_list: ['x', 'y', 'z', 'intensity'],
+            src_feature_list: ['x', 'y', 'z', 'intensity', 'timestamp'],
+        }
+
+DATA_CONFIG_TAR:
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity'],
+    }

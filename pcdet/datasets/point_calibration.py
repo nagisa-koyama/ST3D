@@ -140,10 +140,15 @@ def calibration_target_config(target_cfg, split=None):
     return cfg, split
 
 
-def source_data_config(cfg):
+def source_data_config(cfg, block=None):
     """The one source block of a resolved config: DATA_CONFIG, or the only entry of DATA_CONFIGS (the multi-source form the
     Lyft-40 rows use, e.g. DATA_CONFIGS.LYFT_40BEAM). A config with several sources has no single source view, so that
-    asserts (experiments_md 20261003_05 §5 item 37b)."""
+    asserts (experiments_md 20261003_05 §5 item 37b), unless `block` names the DATA_CONFIGS entry to take (item 127: a
+    two-platform Lyft row matched platform by platform)."""
+    if block is not None:
+        blocks = cfg.get('DATA_CONFIGS', None) or {}
+        assert block in blocks, 'block %s is not a DATA_CONFIGS entry (entries: %s)' % (block, list(blocks))
+        return blocks[block]
     if 'DATA_CONFIG' in cfg:
         return cfg.DATA_CONFIG
     blocks = list((cfg.get('DATA_CONFIGS', None) or {}).values())
@@ -151,9 +156,9 @@ def source_data_config(cfg):
     return blocks[0]
 
 
-def build_reference_source(cfg_file, logger=None):
+def build_reference_source(cfg_file, logger=None, block=None):
     """The SOURCE dataset of `cfg_file` (its source block, see source_data_config; CLASS_NAMES and ONTOLOGY), in training
-    mode, as that row trains.
+    mode, as that row trains. `block` names the DATA_CONFIGS entry of a multi-source config.
 
     Only `dataset[i]` is read, so no loader is iterated. Run from tools/, where config paths resolve.
     """
@@ -163,7 +168,7 @@ def build_reference_source(cfg_file, logger=None):
     from . import build_dataloader
     ref = EasyDict()
     cfg_from_yaml_file(cfg_file, ref)
-    dataset, _, _ = build_dataloader(dataset_cfg=source_data_config(ref), class_names=ref.CLASS_NAMES, batch_size=1,
+    dataset, _, _ = build_dataloader(dataset_cfg=source_data_config(ref, block), class_names=ref.CLASS_NAMES, batch_size=1,
                                      dist=False, workers=0, logger=logger, training=True,
                                      model_ontology=ref.get('ONTOLOGY', None))
     return dataset
@@ -180,16 +185,21 @@ def calibration_reference(data_config, source_set, calib_target, logger=None, bu
     control - the P->N density twin calibrated to the scan-lattice arm (experiments_md 20261003_05 §5 item 29) - and needs
     the same POINT_CLOUD_RANGE as this source. DATA_CONFIG.HIST_DIST_IN_GRID: True counts both sides inside the voxel
     grid, z included (points_in_grid). train.py and tools/analysis/arm_point_count_bins.py both take the pair from here.
+    DATA_CONFIG.HIST_DIST_REFERENCE_BLOCK (opt-in, item 127) names the DATA_CONFIGS entry of a multi-source reference config,
+    so each platform of a two-platform row is matched to the same platform of the reference row.
     """
     reference = calib_target
     ref_cfg = data_config.get('HIST_DIST_REFERENCE_CFG', None)
+    ref_block = data_config.get('HIST_DIST_REFERENCE_BLOCK', None)
+    assert ref_block is None or ref_cfg, 'HIST_DIST_REFERENCE_BLOCK needs HIST_DIST_REFERENCE_CFG'
     if ref_cfg:
-        reference = build_reference(ref_cfg, logger=logger)
+        reference = build_reference(ref_cfg, logger=logger, **({'block': ref_block} if ref_block else {}))
         assert np.allclose(reference.point_cloud_range, source_set.point_cloud_range), \
             ('HIST_DIST_REFERENCE_CFG %s has POINT_CLOUD_RANGE %s, this source %s'
              % (ref_cfg, list(reference.point_cloud_range), list(source_set.point_cloud_range)))
         if logger is not None:
-            logger.info('point calibration: matched to the SOURCE of %s (training mode), not to the target' % ref_cfg)
+            logger.info('point calibration: matched to the SOURCE of %s%s (training mode), not to the target'
+                        % (ref_cfg, ' [%s]' % ref_block if ref_block else ''))
     pc_range = source_set.point_cloud_range if data_config.get('HIST_DIST_IN_GRID', False) else None
     return reference, pc_range
 

@@ -1,0 +1,15 @@
+# IA-SSD S2 A2 AT THE RULE'S DEPTHS, Boston (n008) 22 / Singapore (n015) 17 (experiments_md 20261003_05 §5 item 123; the
+# paper session's request 2026-12-13, relaying its user's 「学習し直す」; design fixed in T05 before the census).
+# A2R's file (iassd-accum-legaldepth-recount-nuscenes2kitti: Boston 15 / Singapore 10, the recount after the budget) with ONE
+# change, MAX_SWEEPS 22 / 17, the depths centerpoint-accum-procdepth-nuscenes2kitti.yaml trains CenterPoint with.
+# Role: the CENSUS PARENT of rule PB (iassd_pb_budget_census.py measures the cloud entering its budget step, and the occupied
+# voxels of the authors' voxel step). Not trained from this file: the trained rows are its PB children,
+# iassd-accum-procdepth-recount-pb-nuscenes2kitti.yaml and its crop twin, written by make_iassd_pb_configs.py (rows A2pd /
+# A2pd_crop) from this file's census.
+# Legality: depths from unlabelled TRAIN clouds and a label-free voxel cap (item 105); source labels only.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-accum-legaldepth-recount-nuscenes2kitti.yaml
+DATA_CONFIGS:
+    NUSCENES_N008:
+        MAX_SWEEPS: 22
+    NUSCENES_N015:
+        MAX_SWEEPS: 17

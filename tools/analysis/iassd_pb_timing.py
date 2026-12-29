@@ -22,6 +22,7 @@ memory, the loss (training) and the points per frame the arm feeds the network; 
 """
 import argparse
 import copy
+import json
 import os
 import pickle
 import sys
@@ -37,6 +38,22 @@ def _setup():
     os.chdir(TOOLS)
     sys.path.insert(0, TOOLS)
     import _init_path  # noqa: F401
+
+
+def _model_cfg(path, npoint_list=None):
+    """--model_cfg resolved. With npoint_list (item 98's x4 grid network; experiments_md 20261003_05 §5 item 98) the
+    network's NPOINT_LIST is replaced, nothing else. Returns (the config the model is built from, the file's own MODEL
+    block, which every arm's MODEL must equal)."""
+    from easydict import EasyDict
+    from pcdet.config import cfg_from_yaml_file
+    mcfg = cfg_from_yaml_file(path, EasyDict())
+    own = copy.deepcopy(mcfg.MODEL)
+    if npoint_list is not None:
+        old = mcfg.MODEL.BACKBONE_3D.SA_CONFIG.NPOINT_LIST
+        assert len(npoint_list) == len(old) and all(len(x) == 1 for x in npoint_list), (npoint_list, old)
+        assert [x[0] == -1 for x in npoint_list] == [x[0] == -1 for x in old], (npoint_list, old)
+        mcfg.MODEL.BACKBONE_3D.SA_CONFIG.NPOINT_LIST = [list(x) for x in npoint_list]
+    return mcfg, own
 
 
 def _block_cfg(cfg, block):
@@ -119,7 +136,7 @@ def time_arms(a):
     with open(a.capture, 'rb') as f:
         cap = pickle.load(f)
     meta, dicts = cap['meta'], cap['dicts']
-    mcfg = cfg_from_yaml_file(a.model_cfg, EasyDict())
+    mcfg, own_model = _model_cfg(a.model_cfg, json.loads(a.npoint_list) if getattr(a, 'npoint_list', None) else None)
     stub = types.SimpleNamespace(point_feature_encoder=types.SimpleNamespace(num_point_features=meta['num_point_features']),
                                  grid_size=meta['grid_size'], voxel_size=meta['voxel_size'],
                                  point_cloud_range=meta['point_cloud_range'], class_names=meta['class_names'],
@@ -127,6 +144,8 @@ def time_arms(a):
     print('=== %s [%s, %s mode], %d captured frames, GPU %s, batch %d, warmup %d + %d timed %s ===' % (
         os.path.basename(meta['cfg_file']), meta['block'], meta['mode'], len(dicts), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none',
         a.batch_size, a.warmup, a.iters, 'inference' if a.eval else 'training steps'))
+    print('=== network NPOINT_LIST %s%s ===' % (list(mcfg.MODEL.BACKBONE_3D.SA_CONFIG.get('NPOINT_LIST', [])),
+                                             ' (--npoint_list override)' if getattr(a, 'npoint_list', None) else ''))
     results = []
     if a.dry:   # CPU check of the data path only: each arm's tail and the collate, no model
         for arm in a.arm:
@@ -152,7 +171,7 @@ def time_arms(a):
         block = block or meta['block']
         tail, names, budget, acfg = _tail(cfg_file, block, meta)
         for k in ('MODEL',):
-            assert acfg[k] == mcfg[k], 'arm %s has a different %s from --model_cfg' % (cfg_file, k)
+            assert acfg[k] == own_model, 'arm %s has a different %s from --model_cfg' % (cfg_file, k)
         torch.manual_seed(0)
         np.random.seed(0)
         model = build_network(model_cfg=mcfg.MODEL, num_class=len(mcfg.CLASS_NAMES), dataset=stub).cuda()
@@ -240,6 +259,9 @@ def main():
     t.add_argument('--max_seconds', type=float, default=0,
                    help='stop an arm\'s timed steps after this many seconds (0 = always --iters); reported per arm')
     t.add_argument('--dry', action='store_true', help='CPU: run each arm\'s tail and the collate only, no model')
+    t.add_argument('--npoint_list', default=None,
+                   help='JSON, e.g. [[16384],[4096],[2048],[1024],[-1],[1024]]: build the network with this NPOINT_LIST '
+                        '(item 98\'s x4 network); the arms are still checked against --model_cfg\'s own MODEL')
     a = ap.parse_args()
     capture(a) if a.cmd == 'capture' else time_arms(a)
 

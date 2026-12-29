@@ -1,0 +1,49 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# Pandar64 DENSITY row C1 under the grid's one network. ANALYSIS row (Pandar64 val labels score it). Submitted only once the
+# Pandar64 oracle 38487 passes its gate (rule A on Pandar64 val over 360 deg >= 76.67 / 64.26; this session's user,
+# 2026-12-06 ~11:50 JST).
+# = rule PB's x1 C1 (cfgs/da-ieee-access-pointrcnn/iassd-global-fovcut-recount-pb-pandaset2nuscenes.yaml, 30447: the data
+# block of CenterPoint C1 28041, centerpoint-global-fovcut-recount-pandaset2nuscenes.yaml, the P_s->N density-matched
+# control: Pandar64 only, one frame, SHIFT_COOR 0.3, RING_FOV_CUT (the channel no HDL-32E lattice point reaches, as P), and
+# per-bin GLOBAL density thinning sample_points_hist_based, calibrated on the fly on 1,000 Pandar64 TRAIN frames against
+# 1,000 nuScenes TRAIN frames, 50 bins to 75 m, HIST_DIST_BEFORE_POINT_BUDGET; the recount) plus the x4 NPOINT_LIST of the
+# Waymo oracle 38380, as Lyft-40's C1 (38547) was built from 30435. MODEL then equals the x4 Pandar64 oracle's (38487) and
+# OPTIMIZATION is the same with 115 epochs (analysis/item98_pandar64_rows_checks.py).
+# The training budget is rule PB's value for this block, 40,960 (census CPU job 38580 on this file with the calibration
+# installed as train.py does, rate 0.041..3.119; 1,000 strided Pandar64 TRAIN frames in training mode: P99 39,984 points
+# entering the step, median 18,721, max 42,285; the x1 census 30420 gave the same 40,960). The per-bin rates leave a long
+# tail: 594 of 1,000 frames are below half the budget, the median frame is padded with 2.19 copies per distinct point (p10
+# 1.40, p90 2.86), and 0.4 % of frames are subsampled. SA layer 1's D-FPS (16,384) selects among the rows; padding check
+# (38580, 100 frames): duplicate centres on 30 frames, 501 per frame on average.
+# DATA_CONFIG_TAR stays nuScenes (28,672): the calibration measures its target there, as 28041 / 30447 did; its in-run
+# evaluation (nuScenes val) is NOT read. The cell is scored on Pandar64 val over 360 deg by
+# scripts/_item98_pandar64_scorings_20261207.sh with item98/iassd-x4-pb-evalonly-on-pandar64.yaml, rule A, as CenterPoint's
+# C1 28041 was scored (E1 31983, centerpoint-factorswap-pandaset-evalonly-c1-on-spin.yaml, rule A); reader
+# analysis/item98_pandaset_row_read.py P64 C1 <job> 38487.
+# Rule PB item 5 (voxel fallback) is NOT applied. Legal as an analysis row: Pandar64 clouds and labels train it, as O; the
+# density target is nuScenes TRAIN clouds.
+# Every PandaSet job needs `--bind /home/koyama/code/ST3D:/root/ST3D` (the launcher binds the snapshot there).
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-global-fovcut-recount-pb-pandaset2nuscenes.yaml
+DATA_CONFIG:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.01
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 40960,
+            'test': 40960
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT, the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as 38380 / 38487

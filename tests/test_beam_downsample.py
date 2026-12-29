@@ -377,6 +377,36 @@ class TestPairedSplit:
         ds.run({'points': points})
         assert ds.beam_centroids is first
 
+    def test_later_stage_teacher_sees_the_previous_stage_cloud(self):
+        """TEACHER_BEAM_RATIO / TEACHER_BIN_RATIO (experiments_md T05 item 102): in stage 2 of the paper's curriculum the
+        teacher is stage 1's student, so it must see exactly stage 1's student cloud (64 -> 32 rows), not the untouched
+        one. Before the keys existed the teacher always got the untouched cloud, which this test rejects."""
+        points, _ = make_rings(ELEVATIONS, n_azimuth=32)
+        data = lambda: {'points': points.copy(), 'gt_boxes': np.zeros((3, 8), dtype=np.float32),
+                        'gt_names': np.array(['Car'] * 3)}
+        stage1_student, _ = self._FakeDataset(self._cfg(BEAM_RATIO=2, BIN_RATIO=1)).run(data())
+        student, teacher = self._FakeDataset(self._cfg(BEAM_RATIO=4, BIN_RATIO=2, TEACHER_BEAM_RATIO=2,
+                                                       TEACHER_BIN_RATIO=1)).run(data())
+        assert np.array_equal(teacher['points'], stage1_student['points'])
+        assert len(teacher['points']) == len(points) // 2          # 8 of 16 rings, full azimuth
+        assert len(student['points']) == len(points) // 8          # 4 of 16 rings, every other return
+
+    def test_later_stage_student_is_inside_its_teacher(self):
+        """16* is a decimation OF the 32-row cloud: every student point is a teacher point."""
+        points, _ = make_rings(ELEVATIONS, n_azimuth=32)
+        student, teacher = self._FakeDataset(self._cfg(BEAM_RATIO=4, BIN_RATIO=2, TEACHER_BEAM_RATIO=2,
+                                                       TEACHER_BIN_RATIO=1)).run({'points': points})
+        t = {tuple(p) for p in np.round(teacher['points'][:, :3], 5)}
+        assert all(tuple(p) in t for p in np.round(student['points'][:, :3], 5))
+
+    @pytest.mark.parametrize('t_beam,t_bin', [(3, 1), (4, 2), (1, 3)])
+    def test_a_teacher_that_is_not_a_finer_stage_is_refused(self, t_beam, t_bin):
+        """(3, 1) does not nest in the student's (4, 2); (4, 2) equals it (zero loss); (1, 3) does not divide 2."""
+        points, _ = make_rings(ELEVATIONS, n_azimuth=8)
+        ds = self._FakeDataset(self._cfg(BEAM_RATIO=4, BIN_RATIO=2, TEACHER_BEAM_RATIO=t_beam, TEACHER_BIN_RATIO=t_bin))
+        with pytest.raises(AssertionError, match='coarser stage'):
+            ds.run({'points': points})
+
 
 class TestImitationLossExtra:
     PC_RANGE = TestImitationLoss.PC_RANGE

@@ -1,0 +1,12 @@
+# experiments_md 20261003_05 §5 item 133 F (design fixed 2026-12-18 13:10 JST, before any number): the KITTI L row of the
+# lattice / density swaps, trained and scored inside the camera's field of view. The base is the row's training config
+# (item 42's table), unchanged; only the crop is added, to the training and the evaluation blocks. kitti_dataset.py applies
+# TRAIN_FACTOR_SWAP to the full scan before the crop, so the row trains on its existing thinned clouds cut to the camera FOV.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (KITTI TRAIN labels).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/factorswap-s2/centerpoint-factorswap-s2-l-latcount.yaml
+DATA_CONFIG:
+    FOV_POINTS_ONLY: True
+    ALLOW_FOV_POINTS_ONLY: True
+DATA_CONFIG_TAR:
+    FOV_POINTS_ONLY: True
+    ALLOW_FOV_POINTS_ONLY: True

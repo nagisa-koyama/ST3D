@@ -1,0 +1,81 @@
+# L->N pseudo-labelling from the lattice teacher 39988 (experiments_md 20261003_05 §5 item 149; design fixed
+# 2026-12-22 23:47 JST before any pass). METHOD row: input matching (P_L, item 127), then pseudo-labelling.
+# This file = cfgs/da-ieee-access/centerpoint-ringpattern-v2-lyft2nuscenes.yaml (both Lyft platforms thinned to nuScenes' HDL-32E lattice, unchanged)
+# + USE_PSEUDO_LABEL on the nuScenes target + SELF_TRAIN, written by tools/analysis/item149.py student:
+#   30230's block with PROG_AUG.UPDATE_AUG [8, 15, 23] (of 30 epochs) and MODEL_TEACHER = 39988's MODEL;
+#   SCORE_THRESH, rule B: teacher as trained on Lyft val through its lattice (RING_PATTERN.APPLY_AT_EVAL), both
+#   platforms merged, precision >= 0.50 (1.0 m match, >= 50 kept), else 1.01; NEG_THRESH, rule A: background
+#   plateau's upper half-maximum on nuScenes TRAIN (floor 0.0001); step 6, SCORE below NEG raised to it.
+# Predicted first pass per frame (the row-start check, 3 % relative): pos_ps_box=(16.034,2.153,0.233) ign_ps_box=(7.762,10.342,3.284)
+# Cut passes and checks: job 41989 (scripts/_item149_cuts_20261222.sh); values in item 149.
+# Teacher and init: 39988 epoch 30 (/storage/wandb/run-20261213_223427-itfkc9od/files/ckpt/checkpoint_epoch_30.pth), frozen, one generation pass. Layout: 1 GPU x 6, as the teacher.
+# Legal: Lyft labels (source), HDL-32E published lattice, nuScenes TRAIN clouds (unlabelled); no target label.
+
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-ringpattern-v2-lyft2nuscenes.yaml
+DATA_CONFIG_TAR: {USE_PSEUDO_LABEL: true}
+SELF_TRAIN:
+  SCORE_THRESH: [0.18, 0.37, 0.39]
+  NEG_THRESH: [0.151, 0.162, 0.163]
+  MODEL_TEACHER:
+    NAME: CenterPoint
+    VFE: {NAME: MeanVFE}
+    BACKBONE_3D: {NAME: VoxelResBackBone8x}
+    MAP_TO_BEV: {NAME: HeightCompression, NUM_BEV_FEATURES: 256}
+    BACKBONE_2D:
+      NAME: BaseBEVBackbone
+      LAYER_NUMS: [5]
+      LAYER_STRIDES: [1]
+      NUM_FILTERS: [128]
+      UPSAMPLE_STRIDES: [2]
+      NUM_UPSAMPLE_FILTERS: [256]
+    DENSE_HEAD:
+      NAME: CenterHead
+      CLASS_AGNOSTIC: false
+      CLASS_NAMES_EACH_HEAD:
+      - [Car, Pedestrian, Cyclist]
+      SHARED_CONV_CHANNEL: 64
+      USE_BIAS_BEFORE_NORM: true
+      NUM_HM_CONV: 2
+      SEPARATE_HEAD_CFG:
+        HEAD_ORDER: [center, center_z, dim, rot]
+        HEAD_DICT:
+          center: {out_channels: 2, num_conv: 2}
+          center_z: {out_channels: 1, num_conv: 2}
+          dim: {out_channels: 3, num_conv: 2}
+          rot: {out_channels: 2, num_conv: 2}
+      TARGET_ASSIGNER_CONFIG: {FEATURE_MAP_STRIDE: 4, NUM_MAX_OBJS: 500, GAUSSIAN_OVERLAP: 0.1, MIN_RADIUS: 2}
+      LOSS_CONFIG:
+        LOSS_WEIGHTS:
+          cls_weight: 1.0
+          loc_weight: 2.0
+          code_weights: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      POST_PROCESSING:
+        SCORE_THRESH: 0.0001
+        POST_CENTER_LIMIT_RANGE: [-75.2, -75.2, -2, 75.2, 75.2, 4]
+        MAX_OBJ_PER_SAMPLE: 500
+        NMS_CONFIG: {NMS_TYPE: nms_gpu, NMS_THRESH: 0.5, NMS_PRE_MAXSIZE: 4096, NMS_POST_MAXSIZE: 500}
+    POST_PROCESSING:
+      RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+      SCORE_THRESH: 0.0001
+      OUTPUT_RAW_SCORE: false
+      EVAL_METRIC: kitti
+      NMS_CONFIG: {MULTI_CLASSES_NMS: false, NMS_TYPE: nms_gpu, NMS_THRESH: 0.5, NMS_PRE_MAXSIZE: 4096, NMS_POST_MAXSIZE: 500}
+    CLASS_NAMES: [Car, Pedestrian, Cyclist]
+    ONTOLOGY: kitti
+  EPOCH_FOLLOWS: source
+  UPDATE_PSEUDO_LABEL: [0]
+  UPDATE_PSEUDO_LABEL_INTERVAL: 2
+  FROZEN_TEACHER_SINGLE_PASS: true
+  INIT_PS: None
+  SRC: {USE_DATA: true, USE_GRAD: true, LOSS_WEIGHT: 1.0, BACKWARD_TOGETHER: true}
+  TAR: {USE_DATA: true, LOSS_WEIGHT: 1.0, BACKWARD_TOGETHER: true}
+  PROG_AUG:
+    ENABLED: true
+    UPDATE_AUG: [8, 15, 23]
+    SCALE: 1.1
+  MEMORY_ENSEMBLE:
+    ENABLED: true
+    NAME: nms_ensemble
+    IOU_THRESH: 0.1
+    NMS_CONFIG: {NMS_TYPE: nms_gpu, MULTI_CLASSES_NMS: false, NMS_PRE_MAXSIZE: 512, NMS_POST_MAXSIZE: 100, NMS_THRESH: 0.1}
+    MEMORY_VOTING: {ENABLED: true, IGNORE_THRESH: 2, RM_THRESH: 3}

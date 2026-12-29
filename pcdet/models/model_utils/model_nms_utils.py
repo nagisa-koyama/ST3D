@@ -24,6 +24,28 @@ def class_agnostic_nms(box_scores, box_preds, nms_config, score_thresh=None):
     return selected, src_box_scores[selected]
 
 
+def per_class_nms(box_scores, box_preds, box_labels, nms_config, score_thresh=None):
+    """class_agnostic_nms within each label on its own, so boxes of different labels never suppress each other.
+
+    The released ST3D++ trains one model per class (Car, Pedestrian, Cyclist), each with NMS 0.01 among its own boxes;
+    this gives a three-class CenterHead the same post-processing (experiments_md T05 item 131). NMS_PRE_MAXSIZE /
+    NMS_POST_MAXSIZE apply per label. Returns (selected, scores) as class_agnostic_nms does: indices into the inputs,
+    in descending score order over all labels.
+    """
+    picked = []
+    for lab in torch.unique(box_labels):
+        idx = (box_labels == lab).nonzero().view(-1)
+        sel, _ = class_agnostic_nms(box_scores[idx], box_preds[idx], nms_config, score_thresh=score_thresh)
+        if len(sel) > 0:
+            picked.append(idx[sel])
+    if not picked:
+        empty = box_labels.new_zeros(0, dtype=torch.long)
+        return empty, box_scores[empty]
+    selected = torch.cat(picked)
+    selected = selected[torch.argsort(box_scores[selected], descending=True)]
+    return selected, box_scores[selected]
+
+
 def multi_classes_nms(cls_scores, box_preds, nms_config, score_thresh=None):
     """
     Args:

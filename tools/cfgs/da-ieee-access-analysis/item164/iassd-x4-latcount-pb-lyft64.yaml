@@ -1,0 +1,48 @@
+# Item 164 (experiments_md 20261003_05 §5 item 164; the paper session's request of 2026-12-26): IA-SSD's equal-density control L
+# of the Lyft-64 scan-pattern run, item 98's x4 network. ANALYSIS row. Launched only with this session's user's approval.
+# = the x4 Lyft-64 oracle item98/iassd-x4-oracle-pb-lyft64.yaml (38490) plus exactly CenterPoint's L keys (item 121,
+# factorswap-lyft64/centerpoint-factorswap-lyft64-l-latcount.yaml: the same KEEP_FRAMES, RING_FOV_CUT, the on-the-fly
+# histograms in the voxel grid, the per-bin thinning) and what follows from the fixed budget, as item 98's x4 L rows:
+#   - HIST_DIST_REFERENCE_CFG names IA-SSD's own P (iassd-x4-ringpattern-pb-lyft64.yaml), whose training block is CenterPoint's
+#     P's but for the processor;
+#   - HIST_DIST_BEFORE_POINT_BUDGET True: the budget is removed on both sides while measuring;
+#   - the thinning comes before the budget and the recount after it (the IA-SSD family's order).
+# Budget: ONE value for P and L (see iassd-x4-ringpattern-pb-lyft64.yaml), 28,672 = this block's rule-PB value (census CPU job
+# 43388, calibration installed as train.py, rate 0.076..0.493: points entering the step median 16,110, P99 24,642, max 27,758;
+# no frame subsampled, 1.78 copies per distinct point at the median). (tests/test_item164_configs.py)
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-oracle-pb-lyft64.yaml
+DATA_CONFIG:
+    KEEP_FRAMES:
+        LIST: /home/koyama/data/lyft_rings/v2_64beam/kept_frames_v2_64beam.txt
+        SHA256: e10f0fa2fb65e71cf70917e1fe1cc55db5e42b0b66973d80d961a32bde25da31
+    RING_FOV_CUT:
+        PLATFORM: '64'
+        RING_CACHE: /home/koyama/data/lyft_rings/v2_64beam/rings_v2_64beam.pkl   # CPU job 39930
+        SHA256: 6a78d4a90039d7b5290c0a9fe7d8fa7dfb0ec57d78877c16ef9692f7472fe9d0
+        N_RINGS: 64
+        SPACING_DEG: 1.33                 # P's lattice spacing: the cut keeps rings within half of it of the view
+        TARGET_FOV_DEG: [-30.67, 10.67]   # HDL-32E published vertical field of view
+    HIST_DIST_ON_THE_FLY: True
+    HIST_DIST_FRAMES: 1000
+    HIST_DIST_BINS: 50          # resolution is MAX_DIST / BINS = 1.5 m
+    HIST_DIST_MAX_DIST: 75.0    # must cover POINT_CLOUD_RANGE
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-analysis/item164/iassd-x4-ringpattern-pb-lyft64.yaml
+    HIST_DIST_IN_GRID: True
+    HIST_DIST_BEFORE_POINT_BUDGET: True
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.01
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 28672,
+            'test': 28672
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }

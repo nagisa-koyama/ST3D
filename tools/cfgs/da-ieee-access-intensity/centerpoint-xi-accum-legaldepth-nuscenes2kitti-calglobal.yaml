@@ -1,0 +1,25 @@
+# Item 87, eval-only (one pooled map: analysis, never the method): KITTI intensity mapped onto the ACCUMULATED legal-depth nuScenes source's distribution
+# (Boston 15 / Singapore 10 sweeps, pooled in their training proportion), from unlabelled TRAIN point clouds
+# (analysis/intensity_testtime_tables.py --cfg centerpoint-xi-accum-legaldepth-nuscenes2kitti.yaml). Inserted just before
+# voxelisation; nothing else changed (checked by analysis/item87_checks.py).
+_BASE_CONFIG_: cfgs/da-ieee-access-intensity/centerpoint-xi-accum-legaldepth-nuscenes2kitti.yaml
+DATA_CONFIG_TAR:
+  DATA_PROCESSOR:
+  - NAME: mask_points_and_boxes_outside_range
+    REMOVE_OUTSIDE_BOXES: true
+  - NAME: shuffle_points
+    SHUFFLE_ENABLED:
+      train: true
+      test: false
+  - NAME: map_intensity_to_reference
+    TABLES: /storage/intensity_tables/accum_legaldepth_nuscenes2kitti_global.npz
+    INTENSITY_INDEX: 3
+  - NAME: transform_points_to_voxels
+    VOXEL_SIZE:
+    - 0.1
+    - 0.1
+    - 0.15
+    MAX_POINTS_PER_VOXEL: 10
+    MAX_NUMBER_OF_VOXELS:
+      train: 150000
+      test: 150000

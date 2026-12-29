@@ -87,6 +87,7 @@ ROOM_BINS = (1, 2, 3, 4, 5, 6)          # 10-75 m
 SOURCE = 'nuscenes'
 TARGETS = ('kitti', 'waymo', 'pandar64', 'lyft40')
 SENSORS = (SOURCE,) + TARGETS
+EXTRA_TARGETS = ('pandargt',)           # measured on request (--sensors), T05 item 172: a raster, its sweeps as lines
 
 
 # ----------------------------------------------------------------------------------------------------------- core
@@ -311,7 +312,8 @@ def draw_lyft40(rng, mode):
     return spread_draw(rng, lists, mode=mode), len(lists)
 
 
-DRAWS = dict(nuscenes=draw_nuscenes, kitti=draw_kitti, waymo=draw_waymo, pandar64=draw_pandar64, lyft40=draw_lyft40)
+DRAWS = dict(nuscenes=draw_nuscenes, kitti=draw_kitti, waymo=draw_waymo, pandar64=draw_pandar64, lyft40=draw_lyft40,
+             pandargt=draw_pandar64)     # the same frames: both devices record every frame
 
 
 # ----------------------------------------------------------------------------------------------------------- readers
@@ -380,6 +382,22 @@ def read_pandar64(fr):
                 inten=d0['i'].to_numpy().astype(np.float64))
 
 
+def read_pandargt(fr):
+    """PandaSet device 1 about its own origin, one back or forth sweep of one sector as a line (pandargt_sweeps)."""
+    from pcdet.datasets.pandaset.pandargt_sweeps import ORIGIN_GT, sweep_ids
+    import pandas as pd
+    import pandaset as ps
+    root = '/home/koyama/data/pandaset/dataset'
+    poses = json.load(open(os.path.join(root, fr['seq'], 'lidar', 'poses.json')))
+    df = pd.read_pickle(os.path.join(root, fr['seq'], 'lidar', '%02d.pkl.gz' % fr['frame']))
+    d1 = df[df.d == 1]
+    ego = ps.geometry.lidar_points_to_ego(d1[['x', 'y', 'z']].to_numpy(), poses[fr['frame']])
+    xyz = np.asarray(ego, dtype=np.float64) - ORIGIN_GT                     # x right, y forward, z up, as read_pandar64
+    d = _polar(xyz)
+    forward = np.degrees(np.arctan2(-xyz[:, 0], xyz[:, 1]))                 # about +y, left positive
+    return dict(d, az=forward, ring=sweep_ids(forward), inten=d1['i'].to_numpy().astype(np.float64))
+
+
 _LYFT = {}
 
 
@@ -411,7 +429,8 @@ def ground_height(d, how):
     return d['z'] - (a * d['x'] + b * d['y'] + c), dict(plane=[float(a), float(b), float(c)], inliers=fit[1])
 
 
-READERS = dict(nuscenes=read_nuscenes, kitti=read_kitti, waymo=read_waymo, pandar64=read_pandar64, lyft40=read_lyft40)
+READERS = dict(nuscenes=read_nuscenes, kitti=read_kitti, waymo=read_waymo, pandar64=read_pandar64, lyft40=read_lyft40,
+               pandargt=read_pandargt)
 
 
 # ----------------------------------------------------------------------------------------------------------- passes
@@ -523,7 +542,7 @@ def _cells(table):
 def readout(res):
     lines = []
     bins = ['%g-%g' % (RANGE_EDGES[i], RANGE_EDGES[i + 1]) for i in range(len(RANGE_EDGES) - 1)]
-    for s in SENSORS:
+    for s in SENSORS + EXTRA_TARGETS:
         if s not in res['sensors']:
             continue
         R = res['sensors'][s]
@@ -544,7 +563,7 @@ def readout(res):
         res['readout'] = {}
         lines.append('\n## 35c readout (e_T = (h_nuS - h_T) / (1 - h_T); room: 10-75 m, >= %d slots both, e >= %.2f, '
                      'nuScenes S >= %g)' % (MIN_SLOTS, E_MIN, S_MIN))
-        for t in TARGETS:
+        for t in TARGETS + EXTRA_TARGETS:
             if t not in res['sensors']:
                 continue
             tgt = _cells(res['sensors'][t]['tables']['all'])

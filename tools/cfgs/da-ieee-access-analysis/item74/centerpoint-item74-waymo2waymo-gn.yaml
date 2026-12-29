@@ -1,0 +1,6 @@
+# Item 74d (experiments_md 20261003_05 §5 item 74d; the user 2026-12-02 「2 and 3」: LN / GN on the remaining pairs; design
+# fixed before any number), UDA-LEGAL source-only, one seed (666), item 68's arms:
+# EVAL-ONLY source check: the W->N GN row's checkpoint on Waymo val (centerpoint-sourceonly-waymo2waymo.yaml, as 26398 there).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml
+MODEL:
+    NORM_SWAP: {TYPE: group, MAX_GROUPS: 32}

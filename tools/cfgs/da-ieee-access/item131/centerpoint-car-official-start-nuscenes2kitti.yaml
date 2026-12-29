@@ -1,0 +1,106 @@
+# experiments_md 20261003_05 §5 item 131 (O): every setting but the model as released, the START (source only).
+# ANALYSIS ONLY, never a method row: ROS [0.75, 1.0] is a KITTI size interval, SHIFT_COOR is the release's chosen
+# offset, and the start checkpoint is the best epoch on KITTI val (the release's GETTING_STARTED.md:154).
+#
+# Source of every value: CVMI-Lab/ST3D @ 8100ff4, tools/cfgs/da-nuscenes-kitti_models/secondiou/
+# secondiou_old_anchor_ros.yaml (the pretraining recipe) and dataset_configs/da_nuscenes_kitti_dataset.yaml /
+# da_kitti_dataset.yaml (copy: /home/koyama/data/released_repos/ST3D). What stays ours is the MODEL: CenterPoint
+# (VoxelResBackBone8x, CenterHead and its target assigner and losses), with one class.
+#
+#   classes             Car only (nuScenes 'car' -> Car; every other class is dropped, as the release's ['car'])
+#   SHIFT_COOR          source 1.8, target 1.6
+#   voxels              5 points per voxel, 80,000 train / 90,000 test voxels
+#   source augmentation ROS [0.75, 1.0], flip x y, world rotation +-0.3925, world scaling [0.95, 1.05]
+#   post-processing     SCORE_THRESH 0.1, NMS 0.01 (one class)
+#   schedule            50 epochs, adam_onecycle LR 0.003 (other optimizer keys as ours = as released),
+#                       global batch 32 = 4 GPUs x 8 (the release: 8 GPUs x 4); BATCH=32 at the launcher
+#   reading             every epoch scored on KITTI val in-run (NUM_EPOCHS_TO_EVAL 50)
+#
+# Unchanged and equal to the release already: 1 sweep, x y z input, range, voxel size, FILTER_MIN_POINTS_IN_GT 1.
+# Test: tests/test_item131_official_settings.py compares the resolved values with the release's files.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes2kitti.yaml
+
+CLASS_NAMES: ['Car']
+
+DATA_CONFIG:
+    SHIFT_COOR: [0.0, 0.0, 1.8]
+
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['normalize_object_size']
+        AUG_CONFIG_LIST:
+            - NAME: random_object_scaling
+              SCALE_UNIFORM_NOISE: [0.75, 1.0]
+
+            - NAME: normalize_object_size
+              SIZE_RES: [-0.75, -0.34, -0.2]
+
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.3925, 0.3925]
+
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 5
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 80000,
+            'test': 90000
+          }
+
+DATA_CONFIG_TAR:
+    SHIFT_COOR: [0.0, 0.0, 1.6]
+
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 5
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 80000,
+            'test': 90000
+          }
+
+MODEL:
+    DENSE_HEAD:
+        CLASS_NAMES_EACH_HEAD: [
+            ['Car'],
+        ]
+
+        POST_PROCESSING:
+            SCORE_THRESH: 0.1
+            NMS_CONFIG:
+                NMS_THRESH: 0.01
+
+    POST_PROCESSING:
+        SCORE_THRESH: 0.1
+        NMS_CONFIG:
+            NMS_THRESH: 0.01
+
+OPTIMIZATION:
+    NUM_EPOCHS: 50
+    BATCH_SIZE_PER_GPU: 8
+    LR: 0.003
+    NUM_EPOCHS_TO_EVAL: 50
+    DECAY_STEP_LIST: [35, 45]      # as released; adam_onecycle does not read it

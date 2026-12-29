@@ -1,0 +1,54 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# PandarGT LATTICE row P under the grid's one network. ANALYSIS row (PandarGT TRAIN labels train it, PandarGT val labels
+# score it). Submitted without asking again once the PandarGT oracle 38488 passed its gate (this session's user,
+# 2026-12-06 ~11:50 JST; gate read 2026-12-07 15:35 JST: rule A in the cone 82.15 / 73.37 against 76.75 / 62.76).
+# = item98/iassd-x4-oracle-pb-pandargt.yaml (the x4 PandarGT oracle O 38488: CenterPoint R1 29328's PandarGT TRAIN block,
+# PandarGT val in the 60-deg cone as 29329, the x4 NPOINT_LIST of the Waymo oracle 38380, PandarGT's own mean_size; 115
+# epochs, global batch 6; x,y,z) with exactly CenterPoint's P change (item 73 row 2, 37743 seed 666,
+# item73/centerpoint-item73-p-lattice.yaml, against its oracle R1 29328 through centerpoint-pandaset-flash2flash.yaml):
+#   - DATA_CONFIG.TRAIN_FACTOR_SWAP.LATTICE_THIN: nuScenes' HDL-32E lattice by geometry about the fitted PandarGT origin
+#     (1.2202, -0.0013, 1.8727) in the loader frame (sensor_models.json, line-parallax fit, + SHIFT_COOR): lines at
+#     -30.67 + 1.33 k deg (k = 0..31), 0.332-deg azimuth bins; per (line, bin) cell the one point nearest the line's
+#     elevation is kept if within 0.15 deg (one PandarGT line spacing). PandarGT is a MEMS raster, not a spinning sensor,
+#     so P is a thinning about the sensor's own origin (every kept point is a real return on a real ray), not a ring
+#     selection. It imposes nuScenes' line spacing and azimuth step, not its line count (about 16 of the 32 lines fall in
+#     PandarGT's vertical FOV). Training only, before augmentation (lattice_swap.py via loader_factor_swap), the values
+#     37743 logged;
+#   - the TRAINING block's budget: rule PB's value for this block, 4,096 (census CPU job 38579 on this file, 1,000 strided
+#     PandarGT TRAIN frames in training mode: P99 2,990 points entering the step, median 2,476, max 3,097; the oracle's
+#     block holds a median 59,891). Every frame is padded, 1.65 copies per distinct point at the median (p10 1.47, p90
+#     1.97). With 4,096 rows the x4 network's two D-FPS layers (16,384 and 4,096 centres) take every row, copies included
+#     (pointnet2_modules: an input of <= npoint rows is not sampled), as on KITTI's x4 P / L / C1; ctr_aware layer 3 is the
+#     first that selects. To disclose. The eval block (PandarGT val in the cone, 73,728) is the oracle's, unchanged, so
+#     O - P is a training-time term.
+# Rule PB item 5 (voxel fallback) is NOT applied. MODEL and OPTIMIZATION are the oracle's.
+# Scored as its oracle: rule A of the in-run epoch-115 result.pkl, PandarGT val in the 60-deg cone (analysis/
+# pandaset_rule_a_of_jobs.sh, device 1, cone true), then analysis/item98_pandaset_row_read.py PGT P <job> 38488. CenterPoint's
+# P 37743 was scored the same way (rule-A successor 37744).
+# Legal as an analysis row: PandarGT clouds and labels train it, as O; the lattice's inputs are nuScenes' published spec,
+# its TRAIN azimuth step and the PandarGT origin fitted from unlabelled TRAIN clouds.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-oracle-pb-pandargt.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        LATTICE_THIN:
+            ORIGIN: [1.2202, -0.0013, 1.8727]
+            EL0: -30.67
+            EL_STEP: 1.33
+            N_LINES: 32
+            AZ_RES: 0.332
+            TOL: 0.15
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 4096,
+            'test': 4096
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT, the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }

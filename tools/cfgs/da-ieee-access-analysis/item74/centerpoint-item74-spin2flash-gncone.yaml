@@ -1,0 +1,10 @@
+# Item 74d (experiments_md 20261003_05 §5 item 74d; the user 2026-12-02 「2 and 3」: LN / GN on the remaining pairs; design
+# fixed before any number), UDA-LEGAL source-only, one seed (666), item 68's arms:
+# EVAL-ONLY: the GN row's checkpoint on PandarGT (flash) val, the BEV layers taking each flash frame's statistics inside its
+# scoring cone (user decision 2026-11-29 ~11:10 JST 「flashはコーンの中だけを使う」: P_s->P_f at evaluation). Same weights as
+# spin2flash-gn (ConeGroupNorm has GroupNorm's state-dict keys).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
+MODEL:
+    NORM_SWAP: {TYPE: group, MAX_GROUPS: 32, CONE_STATS: True}
+DATA_CONFIG_TAR:
+    NORM_STATS_CONE: True

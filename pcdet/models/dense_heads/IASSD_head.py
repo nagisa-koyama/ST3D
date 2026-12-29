@@ -790,6 +790,19 @@ class IASSD_Head(PointHeadTemplate):
         return point_loss_box, tb_dict
 
 
+    @staticmethod
+    def positive_gradient_only(codes, labels):
+        """ST3D: the box codes to decode in training: same values, gradient to the positive centres only.
+
+        Every centre is decoded (sizes through exp) and the corner loss then selects the positives. A background centre's size
+        code is never supervised; once it passes ln(FLT_MAX) = 88.7, exp gives inf and its backward multiplies the zero gradient
+        of the unselected row by inf: NaN in every weight after one step, with every logged loss finite. That is how jobs 39792
+        and 43398 ended; resumed from its epoch 6, 43398's background codes went from 1 to 57 within 600 iterations while the
+        positives' stayed under 2 (experiments_md 20261003_05 §5 item 164). torch.where returns an exact zero for those rows.
+        Unchanged whenever no code overflows, so no run that completed is affected
+        (tests/test_iassd_background_box_overflow.py)."""
+        return torch.where((labels > 0).unsqueeze(-1), codes, codes.detach())
+
     def get_corner_layer_loss(self, tb_dict=None):
         pos_mask = self.forward_ret_dict['center_cls_labels'] > 0
         gt_boxes = self.forward_ret_dict['center_gt_box_of_fg_points']
@@ -799,7 +812,8 @@ class IASSD_Head(PointHeadTemplate):
         if pred_boxes.shape[0] == 0:
             # ST3D: no positive centre in this batch. Upstream took the mean of an empty tensor here, a NaN loss (same
             # trigger as get_contextual_vote_loss above). A zero that keeps the graph; unchanged whenever a positive exists.
-            loss_corner = all_pred_boxes.sum() * 0.0
+            # nan_to_num: a background box can be inf (see positive_gradient_only), and inf * 0 would be NaN again.
+            loss_corner = torch.nan_to_num(all_pred_boxes, nan=0.0, posinf=0.0, neginf=0.0).sum() * 0.0
         else:
             loss_corner = loss_utils.get_corner_loss_lidar(
                 pred_boxes[:, 0:7],
@@ -878,9 +892,12 @@ class IASSD_Head(PointHeadTemplate):
                 self.model_cfg.LOSS_CONFIG.CENTERNESS_REGULARIZATION or \
                 self.model_cfg.LOSS_CONFIG.IOU3D_REGULARIZATION:
 
+            box_codes = center_box_preds
+            if 'center_cls_labels' in ret_dict:
+                box_codes = self.positive_gradient_only(center_box_preds, ret_dict['center_cls_labels'])
             point_cls_preds, point_box_preds = self.generate_predicted_boxes(
                     points=center_coords[:, 1:4],
-                    point_cls_preds=center_cls_preds, point_box_preds=center_box_preds
+                    point_cls_preds=center_cls_preds, point_box_preds=box_codes
                 )
 
             batch_dict['batch_cls_preds'] = point_cls_preds

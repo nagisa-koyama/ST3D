@@ -55,10 +55,13 @@ def main():
     wandb.init(mode='disabled')
 
     stats_cfg = cfg_from_yaml_file(args.stats_cfg, EasyDict())
-    assert stats_cfg.SELF_TRAIN.get('TEACHER_ADABN', None), '--stats_cfg has no SELF_TRAIN.TEACHER_ADABN'
-    logger.info('BN statistics: %s of %s %s (TEACHER_ADABN %s); generated set: %s %s of %s'
+    # TEACHER_ADABN (a frozen teacher) or MODEL_ADABN (a self-labelling DSNorm student's start, T05 item 126): the same
+    # re-estimation on --stats_cfg's target train split.
+    key = 'TEACHER_ADABN' if stats_cfg.SELF_TRAIN.get('TEACHER_ADABN', None) else 'MODEL_ADABN'
+    assert stats_cfg.SELF_TRAIN.get(key, None), '--stats_cfg has no SELF_TRAIN.TEACHER_ADABN or MODEL_ADABN'
+    logger.info('BN statistics: %s of %s %s (%s %s); generated set: %s %s of %s'
                 % (stats_cfg.DATA_CONFIG_TAR.DATASET, stats_cfg.DATA_CONFIG_TAR.DATA_SPLIT.get('train'), args.stats_cfg,
-                   dict(stats_cfg.SELF_TRAIN.TEACHER_ADABN), cfg.DATA_CONFIG_TAR.DATASET,
+                   key, dict(stats_cfg.SELF_TRAIN[key]), cfg.DATA_CONFIG_TAR.DATASET,
                    dict(cfg.DATA_CONFIG_TAR.DATA_SPLIT), args.cfg_file))
 
     target_set, target_loader, _ = build_dataloader(
@@ -70,7 +73,8 @@ def main():
     model.load_params_from_file(filename=args.teacher_ckpt, to_cpu=False, logger=logger)
     model.cuda().eval()
     # The same BN-adapted teacher train.py builds for --stats_cfg: statistics from ITS target's train split.
-    adapt_teacher(model, stats_cfg, stats_cfg.CLASS_NAMES, stats_cfg.get('ONTOLOGY', None), logger, workers=args.workers)
+    adapt_teacher(model, stats_cfg, stats_cfg.CLASS_NAMES, stats_cfg.get('ONTOLOGY', None), logger, workers=args.workers,
+                  key=key)
     model.eval()
 
     target_set.eval()

@@ -1,0 +1,6 @@
+# Item 93 (experiments_md 20261003_05 §5 item 93; paper session's request 2026-12-03, this session's user approved all seven
+# pairs; design fixed 2026-12-03 13:09 JST before any row), ANALYSIS: the per-factor remedies stacked.
+# STAGE 1+2 ROW (P_f->P_s; no stage 3, decision E): 29330's thinning in the cone with every BN replaced by per-element LayerNorm; 115 epochs, 1 GPU x 6.
+_BASE_CONFIG_: cfgs/da-ieee-access-b1/centerpoint-conecorr-pandaset-flash2spin-115ep.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}

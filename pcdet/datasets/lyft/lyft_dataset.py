@@ -29,15 +29,35 @@ class LyftDataset(DatasetTemplate):
         )
         # RING_PATTERN (opt-in, training only; experiments_md 20261024_01): thin each RAW LIDAR_TOP scan to a target
         # sensor's published scan pattern, by the laser rings recovered offline (lyft_ring_pattern.py; cache written
-        # by tools/analysis/lyft_ring_cache.py, gate run 2's recovery). Rings exist for the 40-beam platform only and
-        # index ONE stored scan, so the key requires LIDAR_CONFIG 40, one frame and KEEP_FRAMES (exact-count frames);
-        # those are checked before any info is read. The cache is loaded here, in the parent, so every training frame
-        # is checked against it before a loader exists.
-        self.ring_pattern_cfg = self.dataset_cfg.get('RING_PATTERN', None) if self.training else None
+        # by tools/analysis/lyft_ring_cache.py, gate run 2's recovery). A cache covers ONE platform: PLATFORM, absent =
+        # '40' (the v1 cache); '64' takes a cache of recovery v2 (tools/analysis/lyft64_ring_cache.py, experiments_md T05
+        # §5 item 121). TARGET_FOV_DEG (absent = the source's whole range) limits the lattice to the target's vertical
+        # field of view as PandaSet's RING_PATTERN does. RING_FOV_CUT (opt-in, training only, item 121) only drops the
+        # rings outside that field of view, for a control row without the pattern (PandaSet's key of the same name).
+        # Rings index ONE stored scan, so either key requires LIDAR_CONFIG equal to the platform, one frame and
+        # KEEP_FRAMES (exact-count frames); those are checked before any info is read. The cache is loaded here, in the
+        # parent, so every training frame is checked against it before a loader exists.
+        # RING_PATTERN.APPLY_AT_EVAL (opt-in, absent = training only as before; experiments_md T05 §5 item 149): the pattern
+        # and KEEP_FRAMES apply in evaluation mode too, the phases drawn per frame from a generator seeded by crc32 of the
+        # lidar stem, so a teacher pass over a labelled Lyft val split sees the lattice it trained on, reproducibly. Waymo's
+        # key of the same name does the same for Waymo val.
+        rp_cfg = self.dataset_cfg.get('RING_PATTERN', None)
+        self.ring_pattern_at_eval = rp_cfg is not None and bool(rp_cfg.get('APPLY_AT_EVAL', False))
+        self.ring_pattern_cfg = rp_cfg if (self.training or self.ring_pattern_at_eval) else None
+        self.ring_fov_cut_cfg = self.dataset_cfg.get('RING_FOV_CUT', None) if self.training else None
         self._ring_cache = None
-        if self.ring_pattern_cfg is not None:
-            assert str(self.dataset_cfg.get('LIDAR_CONFIG', None)) == '40', \
-                'RING_PATTERN: the ring cache covers the 40-beam platform only (LIDAR_CONFIG: 40)'
+        ring_cfg = self.ring_pattern_cfg if self.ring_pattern_cfg is not None else self.ring_fov_cut_cfg
+        if ring_cfg is not None:
+            assert self.ring_pattern_cfg is None or self.ring_fov_cut_cfg is None, \
+                'RING_PATTERN applies its own field-of-view limit (TARGET_FOV_DEG); RING_FOV_CUT is for a row without it'
+            if self.ring_fov_cut_cfg is not None:
+                assert self.ring_fov_cut_cfg.get('TARGET_FOV_DEG', None) is not None, 'RING_FOV_CUT needs TARGET_FOV_DEG'
+            platform = str(ring_cfg.get('PLATFORM', '40'))
+            assert platform in ('40', '64'), 'RING_PATTERN.PLATFORM must be 40 or 64, got %s' % platform
+            assert str(self.dataset_cfg.get('LIDAR_CONFIG', None)) == platform, \
+                'RING_PATTERN: the ring cache covers the %s-beam platform only (LIDAR_CONFIG: %s)' % (platform, platform)
+            assert int(ring_cfg['N_RINGS']) == int(platform), \
+                'RING_PATTERN: N_RINGS %s on the %s-beam platform' % (ring_cfg['N_RINGS'], platform)
             assert (self.dataset_cfg.get('MAX_SWEEPS', 1) or 1) <= 1, \
                 'RING_PATTERN: rings index one stored scan; accumulated sweeps have no single stored order'
             assert self.dataset_cfg.get('KEEP_FRAMES', None) is not None, \
@@ -46,9 +66,9 @@ class LyftDataset(DatasetTemplate):
         self.infos = []
         self.include_lyft_data(self.mode)
 
-        if self.ring_pattern_cfg is not None:
+        if ring_cfg is not None:
             from . import lyft_ring_pattern
-            rp = self.ring_pattern_cfg
+            rp = ring_cfg
             cache = lyft_ring_pattern.load_ring_cache(rp['RING_CACHE'], rp.get('SHA256', None))
             stems = [Path(i['lidar_path']).stem for i in self.infos]
             missing = [s for s in stems if s not in cache]
@@ -58,9 +78,14 @@ class LyftDataset(DatasetTemplate):
             assert not wrong, 'RING_PATTERN: %d training frames do not hold %d rings, e.g. %s' % (
                 len(wrong), int(rp['N_RINGS']), wrong[:3])
             self._ring_cache = {s: cache[s] for s in stems}
-            self.logger.info('RING_PATTERN: %d frames, %d rings each, lattice %.2f deg, azimuth bin %.3f deg'
-                             % (len(self._ring_cache), int(rp['N_RINGS']), float(rp['SPACING_DEG']),
-                                float(rp['AZ_RES_DEG'])))
+            if self.ring_pattern_cfg is not None:
+                self.logger.info('RING_PATTERN: %d frames, %d rings each, lattice %.2f deg, azimuth bin %.3f deg, field of '
+                                 'view %s' % (len(self._ring_cache), int(rp['N_RINGS']), float(rp['SPACING_DEG']),
+                                              float(rp['AZ_RES_DEG']), rp.get('TARGET_FOV_DEG', 'the source\'s')))
+            else:
+                self.logger.info('RING_FOV_CUT: %d frames, %d rings each, rings within %.3f deg of %s kept'
+                                 % (len(self._ring_cache), int(rp['N_RINGS']), float(rp['SPACING_DEG']) / 2.0,
+                                    list(rp['TARGET_FOV_DEG'])))
 
         # Per-object motion compensation. ON whenever this dataset accumulates, because
         # accumulation without it is a label-correlated artefact rather than a weaker version of
@@ -107,7 +132,7 @@ class LyftDataset(DatasetTemplate):
         cfg = self.dataset_cfg.get('KEEP_FRAMES', None)
         if cfg is None:
             return infos
-        if not self.training:
+        if not self.training and not getattr(self, 'ring_pattern_at_eval', False):
             self.logger.info('KEEP_FRAMES is a training-split list: not applied in %s mode' % self.mode)
             return infos
         from . import lyft_ring_pattern
@@ -203,11 +228,18 @@ class LyftDataset(DatasetTemplate):
 
         # RING_PATTERN: on the RAW sensor-frame scan in stored order, before LEVEL_COOR, SHIFT_COOR and augmentation,
         # so the zero-point GT filter in prepare_data recounts the thinned cloud (Lyft infos carry no point count).
-        if self.ring_pattern_cfg is not None and self.training:
+        if self.ring_pattern_cfg is not None and (self.training or self.ring_pattern_at_eval):
             from . import lyft_ring_pattern
             stem = Path(info['lidar_path']).stem
+            # training: np.random, as before; evaluation (APPLY_AT_EVAL): phases seeded by the frame, the same every pass
+            rng = None if self.training else lyft_ring_pattern.frame_rng(stem)
             points = points[lyft_ring_pattern.ring_pattern_keep(stem, points, self._ring_cache.get(stem, None),
-                                                                 self.ring_pattern_cfg)]
+                                                                 self.ring_pattern_cfg, rng=rng)]
+        elif self.ring_fov_cut_cfg is not None and self.training:
+            from . import lyft_ring_pattern
+            stem = Path(info['lidar_path']).stem
+            points = points[lyft_ring_pattern.ring_fov_cut_keep(stem, points, self._ring_cache.get(stem, None),
+                                                                self.ring_fov_cut_cfg)]
 
         # LEVEL_COOR (pcdet/utils/level_utils.py): about the sensor origin, so before SHIFT_COOR.
         level_R = self.level_rotation_for(Path(info['lidar_path']).stem)

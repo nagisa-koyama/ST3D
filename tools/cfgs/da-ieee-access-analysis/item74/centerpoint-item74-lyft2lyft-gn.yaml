@@ -1,0 +1,6 @@
+# Item 74b (experiments_md 20261003_05 §5 item 74b; user 2026-11-29 「1をまずはN1で複数ペアに」, then "A" ~14:30 JST: LN + GN
+# now, L->N and P_f->P_s first; design fixed before any number), UDA-LEGAL source-only row, one seed (666):
+# EVAL-ONLY source check: the L->N GN row's checkpoint on Lyft val (centerpoint-sourceonly-lyft2lyft.yaml, which differs from the control in DATA_CONFIG_TAR only).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-lyft2lyft.yaml
+MODEL:
+    NORM_SWAP: {TYPE: group, MAX_GROUPS: 32}

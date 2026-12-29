@@ -1,0 +1,8 @@
+# EVAL-ONLY diagnostic for experiments_md 20261003_05 §5 item 132 B2 (2026-12-18): the DTS Waymo start 40601 scores Car BEV
+# 11.6 on nuScenes val at epoch 1 and 0.00 from epoch 10. Hypothesis: the released x y z intensity input feeds Waymo intensity
+# tanh-normalised (0-1) and nuScenes intensity raw (0-255), so the start meets intensities up to 255 times its training range.
+# This twin divides nuScenes intensity by 255 (INTENSITY_SCALE, the loader's existing key) and changes nothing else.
+# ANALYSIS (nuScenes val labels score only). Not a release value.
+_BASE_CONFIG_: cfgs/da-ieee-access/item132/centerpoint-car-official-dts-start-waymo2nuscenes.yaml
+DATA_CONFIG_TAR:
+    INTENSITY_SCALE: 255.0

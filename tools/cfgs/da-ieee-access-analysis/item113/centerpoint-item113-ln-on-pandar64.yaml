@@ -1,0 +1,9 @@
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 113 part N (optional; referee D's "if available"): item 68's
+# layer-normalised nuScenes source-only detectors (centerpoint-item68-nuscenes-ln.yaml; 37409 / 37411 / 37413, seeds
+# 666 / 667 / 668, epoch 20, 1 GPU x 6) scored on Pandar64 (spin) val, rule A 360 deg by the CPU successor.
+# The BN control's evaluation twin (factorswap-pandaset/centerpoint-factorswap-pandaset-evalonly-nuscenes-oracle-on-pandaset.yaml) with item 68's normalisation swap, as item 74a's nuscenes2waymo-ln twin: every
+# BatchNorm replaced by per-element LayerNorm over channels. LN keeps no running statistics, so there is no AdaBN
+# counterpart: this is the plain score. Checked by tests/test_item113.py. ANALYSIS (target labels score only).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/factorswap-pandaset/centerpoint-factorswap-pandaset-evalonly-nuscenes-oracle-on-pandaset.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}

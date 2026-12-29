@@ -1,0 +1,6 @@
+# Item 74b (experiments_md 20261003_05 §5 item 74b; user 2026-11-29 「1をまずはN1で複数ペアに」, then "A" ~14:30 JST: LN + GN
+# now, L->N and P_f->P_s first; design fixed before any number), UDA-LEGAL source-only row, one seed (666):
+# Lyft -> nuScenes control (centerpoint-sourceonly-lyft.yaml, as 25835 / 27172: 30 epochs, 1 GPU x 6) with every BN replaced by per-element LayerNorm (item 68's LN).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-lyft.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}

@@ -1,0 +1,13 @@
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 FRP (IV-D's pitch reliance of the cropped oracle): F's cropped
+# KITTI O config, its evaluation cloud rotated by 2.0 deg about the sensor's lateral axis. The EVAL_OSENS2 block is copied
+# from OSENS-2's full-cloud KITTI twin:
+#   centerpoint-sourceonly-kitti2kitti-noros-zshift-osens2-pitchp2.yaml
+# The crop (unrotated calibration) comes first, in KittiDataset.__getitem__; prepare_data then rotates the kept points. GT
+# boxes and predictions stay in the original frame.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item133/centerpoint-item133-f-kitti-fovcrop-o.yaml
+DATA_CONFIG_TAR:
+    EVAL_OSENS2:
+        PITCH_DEG: 2.0
+        SENSOR_ORIGIN: [0.0, 0.0, 1.7]
+        FORWARD_AXIS: x

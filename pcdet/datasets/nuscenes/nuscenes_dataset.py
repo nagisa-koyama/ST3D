@@ -9,6 +9,7 @@ from tqdm import tqdm
 from ...ops.roiaware_pool3d import roiaware_pool3d_utils
 from ...utils import common_utils, box_utils, level_utils, self_training_utils, conf_calib_utils
 from ..dataset import DatasetTemplate
+from .. import loader_fast
 
 
 def distinct_real_sweeps(sweeps, anchor_lidar_path):
@@ -272,9 +273,12 @@ class NuScenesDataset(DatasetTemplate):
         in the cloud. OSENS-2 arm B (experiments_md 20261025_03): the oracle, trained with the removal, scored without."""
         return (not self.training) and bool(self.dataset_cfg.get('EVAL_KEEP_EGO_POINTS', False))
 
-    def get_sweep(self, sweep_info):
-        lidar_path = self.root_path / sweep_info['lidar_path']
-        points_sweep = np.fromfile(str(lidar_path), dtype=np.float32, count=-1).reshape([-1, 5])[:, :4]
+    def get_sweep(self, sweep_info, raw=None):
+        """`raw`: the sweep file's float32 contents when the caller has read it already (loader_fast.read_bins)."""
+        if raw is None:
+            lidar_path = self.root_path / sweep_info['lidar_path']
+            raw = np.fromfile(str(lidar_path), dtype=np.float32, count=-1)
+        points_sweep = raw.reshape([-1, 5])[:, :4]
         if not self._eval_keep_ego_points():
             points_sweep = self.remove_ego_points(points_sweep)
         points_sweep = points_sweep.T
@@ -395,6 +399,15 @@ class NuScenesDataset(DatasetTemplate):
             from ...utils.beam_downsample_utils import ring_thin_mask
             rng = eval_cut_rng(info['lidar_path'], thin.get('DRAW', None))
             points = points[ring_thin_mask(points, points[:, 4], thin.MODE, stride=thin.get('STRIDE', 2), rng=rng)]
+        # TRAIN_BEAM_UPSAMPLE {BEAM_PROB, PHI_THRESHOLD} (training only; absent = unchanged): DTS's RBRS up-sampling of the
+        # source keyframe, by its stored ring index and about the sensor origin (pcdet/utils/dts_utils.py; experiments_md
+        # T05 §5 item 51, the DTS source model D0). Ego returns go first, so no new point pairs an ego hit with the scene.
+        up = self.dataset_cfg.get('TRAIN_BEAM_UPSAMPLE', None)
+        if up is not None and self.training:
+            assert max_sweeps <= 1, 'TRAIN_BEAM_UPSAMPLE interpolates the rings of one scan'
+            from ...utils.dts_utils import ring_upsample
+            points = self.remove_ego_points(points, center_radius=1.5)
+            points = ring_upsample(points, points[:, 4], up.BEAM_PROB, up.PHI_THRESHOLD, n_rings=32)
         points = points[:, :4]
         if not self._eval_keep_ego_points():
             points = self.remove_ego_points(points, center_radius=1.5)
@@ -424,8 +437,13 @@ class NuScenesDataset(DatasetTemplate):
         # behaviour is unchanged so that earlier rows reproduce.
         if (selection and selection.get('MODE', 'consecutive') == 'displacement') or self.dataset_cfg.get('DEDUP_SWEEPS', False):
             sweeps = distinct_real_sweeps(sweeps, info['lidar_path'])
-        for j, k in enumerate(select_sweep_indices(sweeps, max_sweeps, selection)):
-            points_sweep, times_sweep = self.get_sweep(sweeps[k])
+        ks = select_sweep_indices(sweeps, max_sweeps, selection)
+        # The selected sweep files read concurrently, then used in the same order (experiments_md 20261205_02 §5a: a cold
+        # NFS read is ~0.1 s per file, 10-22 files per accumulated sample). ST3D_LOADER_FAST=0 reads them one by one.
+        raws = loader_fast.read_bins([self.root_path / sweeps[k]['lidar_path'] for k in ks]) \
+            if loader_fast.enabled() else [None] * len(ks)
+        for j, k in enumerate(ks):
+            points_sweep, times_sweep = self.get_sweep(sweeps[k], raw=raws[j])
             if self._sweep_compensator is not None:
                 # get_sweep has ego-transformed these into the anchor frame; this additionally
                 # moves each tracked object's points onto that object's box in the anchor frame.
@@ -442,6 +460,48 @@ class NuScenesDataset(DatasetTemplate):
 
         points = np.concatenate((points, times), axis=1)
         return points
+
+    def _attach_ring_labels(self, data_dict, ring_cfg):
+        """DTS_VIEWS upsample: append the interpolation flag __getitem__ set (1 = a point DTS's up-sampling added) as the
+        trailing column that _split_for_dts reads. BEAM_DISTILL / BEAM_DROP keep the base class's behaviour, unchanged."""
+        if self.dataset_cfg.get('DTS_VIEWS', None) is None:
+            return super()._attach_ring_labels(data_dict, ring_cfg)
+        flag = data_dict.pop('nuscenes_dts_flag', None)
+        assert flag is not None and len(flag) == len(data_dict['points']), \
+            'the DTS_VIEWS upsample flag comes from get_lidar_dts_upsample in __getitem__ (training only)'
+        points = data_dict['points']
+        data_dict['points'] = np.concatenate([points, flag.reshape(-1, 1).astype(points.dtype)], axis=1)
+        return data_dict
+
+    def _dts_upsample_cfg(self):
+        """DTS_VIEWS with MODE upsample, in training (else None): released DTS's two views of a nuScenes TARGET
+        (NuScenesDatasetMT, experiments_md T05 §5 item 132 B2). Checked against every key that adds or drops points
+        between the read and prepare_data, which would misalign the flag column."""
+        v = self.dataset_cfg.get('DTS_VIEWS', None)
+        if v is None or not self.training:
+            return None
+        assert v.get('MODE', None) == 'upsample', 'DTS_VIEWS on nuScenes is MODE upsample (no stored-order rings to drop)'
+        assert (self.dataset_cfg.MAX_SWEEPS or 1) <= 1, 'DTS_VIEWS upsample interpolates the rings of one scan'
+        for key in ('TRAIN_BEAM_UPSAMPLE', 'TRACK_AGG', 'RERENDER', 'FOV_POINTS_ONLY', 'SWEEP_COUNT_MIX', 'MAX_SWEEPS_BY_VEHICLE',
+                    'BEAM_DISTILL', 'BEAM_DROP'):
+            assert not self.dataset_cfg.get(key, None), 'DTS_VIEWS upsample with %s is not implemented' % key
+        return v
+
+    def get_lidar_dts_upsample(self, index, cfg):
+        """(the keyframe as get_lidar_with_sweeps(index, 1) returns it, with released DTS's RBRS up-sampling; a flag per
+        point, 1 on the interpolated ones). As item 51's TRAIN_BEAM_UPSAMPLE: rings from the stored ring index, about the
+        sensor (before SHIFT_COOR), ego returns removed first so no new point pairs an ego hit with the scene. Probability
+        0 returns exactly get_lidar_with_sweeps(index, 1) and no flag up."""
+        from ...utils.dts_utils import ring_upsample
+        info = self.infos[index]
+        raw = np.fromfile(str(self.root_path / info['lidar_path']), dtype=np.float32, count=-1).reshape([-1, 5])
+        raw = self.remove_ego_points(raw, center_radius=1.5)
+        up = ring_upsample(raw, raw[:, 4], cfg.BEAM_PROB, cfg.PHI_THRESHOLD, n_rings=32)
+        flag = (np.arange(len(up)) >= len(raw)).astype(np.float32)
+        pts = np.concatenate([up[:, :4], flag[:, None]], axis=1)
+        pts = self.remove_ego_points(pts, center_radius=1.5)
+        times = np.zeros((len(pts), 1), dtype=pts.dtype)
+        return np.concatenate([pts[:, :4], times], axis=1), pts[:, 4].copy()
 
     def __len__(self):
         if self._merge_all_iters_to_one_epoch:
@@ -466,7 +526,12 @@ class NuScenesDataset(DatasetTemplate):
                 'SWEEP_COUNT_MIX with MAX_SWEEPS_BY_VEHICLE is not implemented'
             assert mix == 'uniform', f'SWEEP_COUNT_MIX: unknown mode {mix!r}'
             max_sweeps = int(np.random.randint(1, int(max_sweeps) + 1))
-        points = self.get_lidar_with_sweeps(index, max_sweeps=max_sweeps)
+        dts_up = self._dts_upsample_cfg()
+        dts_flag = None
+        if dts_up is not None:
+            points, dts_flag = self.get_lidar_dts_upsample(index, dts_up)
+        else:
+            points = self.get_lidar_with_sweeps(index, max_sweeps=max_sweeps)
 
         # TRACK_AGG (experiments_md 20261010_04 §5.1): append this anchor's whole-track Car aggregation (source labels
         # only) in the anchor's LIDAR_TOP frame, so that INTENSITY_SCALE and SHIFT_COOR treat it like the accumulated
@@ -505,6 +570,9 @@ class NuScenesDataset(DatasetTemplate):
             'frame_id': Path(info['lidar_path']).stem,
             'metadata': {'token': info['token']}
         }
+        if dts_flag is not None:
+            assert len(dts_flag) == len(points), 'DTS_VIEWS upsample: a point was added or dropped after the flag was set'
+            input_dict['nuscenes_dts_flag'] = dts_flag      # attached by _attach_ring_labels, split by _split_for_dts
 
         if 'gt_boxes' in info:
             if self.dataset_cfg.get('FILTER_MIN_POINTS_IN_GT', False):

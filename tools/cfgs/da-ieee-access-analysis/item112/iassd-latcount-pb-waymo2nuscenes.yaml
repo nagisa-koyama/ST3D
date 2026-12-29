@@ -1,0 +1,27 @@
+# Item 112 (experiments_md 20261003_05 §5 item 112; the paper session relaying its user's 「対照を足す　1シード」, 2026-12-08):
+# the W->N EQUAL-DENSITY control for V-E's IA-SSD method replication (Table iassd), one seed. ANALYSIS row.
+# = item98/iassd-x4-latcount-pb-waymo2nuscenes.yaml (item 98's x4 Waymo L, 38486) WITHOUT its x4 NPOINT_LIST, i.e. rule PB's
+# W->N C1 (iassd-global-toponly-recount-pb-waymo2nuscenes.yaml, 30415) with exactly CenterPoint's L change (31823 against its
+# C1 27850):
+#   - HIST_DIST_REFERENCE_CFG: the per-bin random thinning is matched to IA-SSD's LATTICE row in training mode,
+#     iassd-ringpattern-pb-waymo2nuscenes.yaml (rule PB's W->N P 30413, the row this control is read against), instead of
+#     nuScenes TRAIN; HIST_DIST_IN_GRID: both histograms count only points inside POINT_CLOUD_RANGE. The budget step is
+#     removed on both sides while measuring (HIST_DIST_BEFORE_POINT_BUDGET, inherited).
+#   - the TRAINING block's budget: rule PB's value for this block, 20,480 (census 38485 on the same data,
+#     item98/iassd-latcount-waymo2nuscenes.yaml: P99 18,556 points entering the step). The eval block (nuScenes val, 28,672)
+#     is C1's and P's, unchanged.
+# MODEL, OPTIMIZATION and DATA_CONFIG_TAR are rule PB's x1 W->N rows' (P 30413 / C1 30415): 7 epochs, 1 GPU x 6, x,y,z.
+# Legal: Waymo (source) clouds and labels (recount); the lattice rule's inputs are nuScenes' published spec and its TRAIN
+# azimuth step. No target label in training; nuScenes val labels score it.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-global-toponly-recount-pb-waymo2nuscenes.yaml
+DATA_CONFIG:
+    HIST_DIST_REFERENCE_CFG: cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-waymo2nuscenes.yaml
+    HIST_DIST_IN_GRID: True
+    DATA_PROCESSOR:
+    - {NAME: mask_points_and_boxes_outside_range, REMOVE_OUTSIDE_BOXES: true}
+    - {NAME: sample_points_hist_based, MIN_HIST_BIN_FRACTION: 0.01}
+    - NAME: sample_points
+      NUM_POINTS: {train: 20480, test: 20480}
+    - {NAME: drop_empty_gt_boxes, MIN_POINTS: 1}
+    - NAME: shuffle_points
+      SHUFFLE_ENABLED: {train: true, test: false}

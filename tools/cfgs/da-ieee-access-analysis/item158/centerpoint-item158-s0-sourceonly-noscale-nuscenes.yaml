@@ -1,0 +1,12 @@
+# Item 158 S0 (experiments_md T05 §5 item 158; referee B's R8): the single-sweep nuScenes source-only detector WITHOUT object
+# scaling. ANALYSIS. Read on KITTI val against 25743 (seed 666) / 31818 (seed 667), as trained and under AdaBN; no method row
+# changes whatever it scores.
+#
+# One change from centerpoint-sourceonly-nuscenes.yaml (25743 / 31818): random_object_scaling joins the training block's
+# DISABLE_AUG_LIST (Car and Pedestrian boxes keep their labelled sizes). Removing an augmentation uses no target label.
+# Launch as the references: 2 GPUs, global batch 6, 20 epochs, per-GPU BN (no --sync_bn), no --ddp_sampler_seed.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes.yaml
+
+DATA_CONFIG:
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['normalize_object_size', 'random_object_rotation', 'random_object_scaling']

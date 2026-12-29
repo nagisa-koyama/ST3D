@@ -56,6 +56,9 @@ TARGETS = {   # M1 sensor: (row tag, oracle config)
     'waymo': ('n2w', 'cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml'),
     'pandar64': ('pandaset', 'cfgs/da-ieee-access/centerpoint-pandaset-spin2spin.yaml'),
 }
+EXTRA_TARGETS = {   # on request (--sensors, with --m1 of a file that holds the sensor): T05 item 172
+    'pandargt': ('item73', 'cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml'),
+}
 BINS = ['%g-%g' % (R.RANGE_EDGES[i], R.RANGE_EDGES[i + 1]) for i in range(R.N_BINS)]
 DUP_FRAC = 0.25
 MIN_SLOTS = 2000
@@ -94,7 +97,7 @@ def loader_inputs(sensor, frames):
     """[(xyz_sensor, intensity, frame key)] per M1 frame, as the loader hands them to the arm."""
     R.keep_mask = _capture
     try:
-        ds = build_dataset(TARGETS[sensor][1])
+        ds = build_dataset({**TARGETS, **EXTRA_TARGETS}[sensor][1])
         out = []
         if sensor == 'kitti':
             from pcdet.datasets.kitti import kitti_factor_swap as kfs
@@ -190,7 +193,7 @@ def m1_frame(args):
     else:
         xyz = np.c_[d['x'], d['y'], d['z']]
         cell, _ = R.classify(xyz)
-        inten = np.asarray(d['inten'], dtype=np.float64) / (255.0 if sensor == 'pandar64' else 1.0)
+        inten = np.asarray(d['inten'], dtype=np.float64) / (255.0 if sensor in ('pandar64', 'pandargt') else 1.0)
         aligned = bool(np.array_equal(cell, cell_a) and np.array_equal(inten, inten_a))
         cell, inten = cell_a, inten_a
     out = {'aligned': aligned}
@@ -217,11 +220,13 @@ def main():
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--sensors', nargs='+', default=list(TARGETS))
     ap.add_argument('--frames', type=int, default=0, help='first N of M1\'s frames only (smoke)')
+    ap.add_argument('--m1', default=M1_JSON)
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
-    res = json.load(open(M1_JSON))
+    res = json.load(open(a.m1))
+    targets = {**TARGETS, **EXTRA_TARGETS}
     nus = res['sensors']['nuscenes']['tables']['all']
-    out = dict(design='experiments_md 20261003_05 §5 item 35g', m1=M1_JSON, min_slots=MIN_SLOTS, bins=BINS,
+    out = dict(design='experiments_md 20261003_05 §5 item 35g', m1=a.m1, min_slots=MIN_SLOTS, bins=BINS,
                classes=list(R.CLASSES), targets={})
     lines = []
     for sensor in a.sensors:
@@ -294,10 +299,10 @@ def main():
             for arm in ('threshold', 'random'):
                 row['realised_drop_%s' % arm] = float(realised[arm][k] / max(n_cell_m1[k], 1))
             cells_out.append(row)
-        out['targets'][sensor] = dict(row_tag=TARGETS[sensor][0], oracle_cfg=TARGETS[sensor][1], aggregate=agg,
+        out['targets'][sensor] = dict(row_tag=targets[sensor][0], oracle_cfg=targets[sensor][1], aggregate=agg,
                                       per_bin=per_bin, cells=cells_out, configs=cfgs, sec=round(time.time() - t0, 1))
         # text
-        lines.append('\n## %s (%s rows; %d M1 frames; %.0f s)' % (sensor, TARGETS[sensor][0], len(frames), time.time() - t0))
+        lines.append('\n## %s (%s rows; %d M1 frames; %.0f s)' % (sensor, targets[sensor][0], len(frames), time.time() - t0))
         lines.append('returns %d, untouched %.3f (ego %.3f, beyond 75 m %.3f, outside both classes the rest); expected '
                      'dropped share of all returns %.4f; plane vs M1: exact on %d of %d frames, max |dev| %s; M1 reader '
                      'aligned with the loader on %s frames' % (

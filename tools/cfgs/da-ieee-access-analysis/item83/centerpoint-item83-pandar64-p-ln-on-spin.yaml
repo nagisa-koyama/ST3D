@@ -1,0 +1,6 @@
+# Item 83 (experiments_md 20261003_05 §5 item 83; the paper session's request, its user 2026-12-02; this session's user
+# approved two seeds; design fixed before any row), ANALYSIS (target labels train the row): Table S1's P (EVAL-ONLY twin: Pandar64 val, rule A) row on Pandar64 with every
+# BN replaced by item 68's per-element LayerNorm, nothing else changed.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/factorswap-pandaset/centerpoint-factorswap-pandaset-evalonly-p-on-spin.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}

@@ -10,6 +10,7 @@ from .processor.point_feature_encoder import PointFeatureEncoder
 from ..utils import beam_downsample_utils, common_utils, box_utils, level_utils, self_training_utils
 from ..ops.roiaware_pool3d import roiaware_pool3d_utils
 from ..utils.ontology_mapping import get_ontology_mapping
+from . import norm_cone
 
 
 class DatasetTemplate(torch_data.Dataset):
@@ -223,6 +224,14 @@ class DatasetTemplate(torch_data.Dataset):
         self.beam_drop_cfg = self.dataset_cfg.get('BEAM_DROP', None)
         assert self.beam_distill_cfg is None or self.beam_drop_cfg is None, \
             'BEAM_DISTILL and BEAM_DROP both drop rings from the same cloud; set one of them'
+        # DTS_VIEWS {NUM_BEAMS, KEEP_PROB, TEACHER_KEEP_PROB} (training only; absent = unchanged): DTS's two views of
+        # one target frame (experiments_md T05 §5 item 51, row D) - a student view with each beam kept with probability
+        # KEEP_PROB and a teacher view with its own independent mask (TEACHER_KEEP_PROB; null = the whole cloud), both
+        # split after ONE augmentation draw (see _split_for_dts). Ring labels must come from the stored point order
+        # (a dataset override of _attach_ring_labels: KITTI, Waymo), never from elevation clustering.
+        self.dts_views_cfg = self.dataset_cfg.get('DTS_VIEWS', None)
+        assert self.dts_views_cfg is None or (self.beam_distill_cfg is None and self.beam_drop_cfg is None), \
+            'DTS_VIEWS, BEAM_DISTILL and BEAM_DROP all drop rings from the same cloud; set one of them'
         self.beam_centroids = None
         self.total_epochs = 0
         self._merge_all_iters_to_one_epoch = False
@@ -486,6 +495,11 @@ class DatasetTemplate(torch_data.Dataset):
         """
         # print("data_dict[gt_names] in the beginning of prepare_data", data_dict['gt_names'])
 
+        # NORM_STATS_CONE (experiments_md T05 §5 item 74b; absent = unchanged): the frame's scoring cone for the normalization
+        # layers' statistics (norm_cone.py), its axis tracked through the augmentor below.
+        cone = norm_cone.cone_of(self.dataset_cfg)
+        cone_heading = None if cone is None else cone[1]
+
         # EVAL_OSENS2 (ANALYSIS, evaluation only; absent = unchanged): one perturbation of the evaluation cloud's points
         # (pitch, background / foreground thinning, ground removal) for the target-oracle sensitivity analysis OSENS-2
         # (experiments_md 20261025_03; osens2_utils.py). Here, before the class filter, every box the loader keeps is
@@ -546,6 +560,11 @@ class DatasetTemplate(torch_data.Dataset):
             # print("data_dict[gt_names] in prepare_data after multi-head label update", data_dict['gt_names'])
 
         ring_cfg = self.beam_distill_cfg if self.beam_distill_cfg is not None else self.beam_drop_cfg
+        if ring_cfg is None:
+            ring_cfg = getattr(self, 'dts_views_cfg', None)  # getattr: datasets built without __init__ (test stubs)
+            if ring_cfg is not None:
+                assert type(self)._attach_ring_labels is not DatasetTemplate._attach_ring_labels, \
+                    'DTS_VIEWS needs ring labels from the stored point order (%s has no override)' % type(self).__name__
         if ring_cfg is not None and self.training:
             data_dict = self._attach_ring_labels(data_dict, ring_cfg)
 
@@ -589,7 +608,11 @@ class DatasetTemplate(torch_data.Dataset):
                 from .augmentor import row_extrusion
                 aug_input = row_extrusion.apply_in_loader(aug_input, self.dataset_cfg.ROW_EXTRUSION)
 
+            if cone is not None:
+                aug_input['points'] = norm_cone.add_probe(aug_input['points'], cone_heading)
             data_dict = self.data_augmentor.forward(data_dict=aug_input)
+            if cone is not None:
+                data_dict['points'], cone_heading = norm_cone.pop_probe(data_dict['points'])
 
         if data_dict.get('gt_boxes', None) is not None:
             if ignore_other_classes:
@@ -617,6 +640,8 @@ class DatasetTemplate(torch_data.Dataset):
         # LiDAR Distillation: one augmented cloud, two beam resolutions.
         if self.beam_distill_cfg is not None and self.training:
             return self._split_for_beam_distillation(data_dict)
+        if getattr(self, 'dts_views_cfg', None) is not None and self.training:
+            return self._split_for_dts(data_dict)
         if self.beam_drop_cfg is not None and self.training:
             ring, data_dict['points'] = self._pop_ring_labels(data_dict['points'])
             data_dict['points'] = data_dict['points'][beam_downsample_utils.random_ring_subset_mask(
@@ -633,6 +658,8 @@ class DatasetTemplate(torch_data.Dataset):
         data_dict = self.data_processor.forward(
             data_dict=data_dict
         )
+        if cone is not None:
+            data_dict['norm_cone'] = norm_cone.params(cone[0], cone_heading, self.point_cloud_range)
 
         # if self.training and len(data_dict['gt_boxes']) == 0:
         #     new_index = np.random.randint(self.__len__())
@@ -721,9 +748,61 @@ class DatasetTemplate(torch_data.Dataset):
         # spacing-matched selection (RING_PATTERN; experiments_md 20261005_01 §15.9).
         if self.beam_distill_cfg.get('STUDENT_ONLY', False):
             return _stream(student_points)
+        # TEACHER_BEAM_RATIO / TEACHER_BIN_RATIO (opt-in; absent = the teacher runs the UNTOUCHED cloud, as before): a
+        # LATER stage of the paper's progressive curriculum (Algorithm 1). There the teacher D_{j-1} is the previous
+        # stage's student, so it sees the previous stage's cloud: Waymo -> nuScenes stage 2 has the teacher on 64 -> 32
+        # rows (2, 1) and the student on 64 -> 16* (4, 2). Both masks come from the same ring labels and azimuths of the
+        # same augmented frame; the student must be a coarser decimation of the teacher's cloud (experiments_md
+        # 20261003_05 §5 item 102).
+        t_beam = self.beam_distill_cfg.get('TEACHER_BEAM_RATIO', None)
+        t_bin = self.beam_distill_cfg.get('TEACHER_BIN_RATIO', None)
+        if t_beam is None and t_bin is None:
+            teacher_points = data_dict['points']
+        else:
+            t_beam, t_bin = t_beam or 1, t_bin or 1
+            assert beam_ratio % t_beam == 0 and bin_ratio % t_bin == 0 and (beam_ratio, bin_ratio) != (t_beam, t_bin), \
+                'TEACHER_BEAM_RATIO / TEACHER_BIN_RATIO (%d, %d) must divide the student\'s BEAM_RATIO / BIN_RATIO ' \
+                '(%d, %d) and differ from them: the student is the next, coarser stage of the teacher\'s cloud' % (
+                    t_beam, t_bin, beam_ratio, bin_ratio)
+            teacher_points = points[beam_downsample_utils.generate_mask(
+                phi, ring, self.beam_distill_cfg.NUM_BEAMS, beam_ratio=t_beam, bin_ratio=t_bin)]
         # Student first, so that if the pair is ever logged the order matches the loss's argument
-        # order. The teacher runs the UNTOUCHED cloud - it is the high-beam model.
-        return _stream(student_points), _stream(data_dict['points'])
+        # order. The teacher is the higher-beam stream.
+        return _stream(student_points), _stream(teacher_points)
+
+    def _split_for_dts(self, data_dict):
+        """(student, teacher) views of ONE augmented target frame for DTS (DTS_VIEWS; item 51 row D).
+
+        Released DTS (kitti_dataset_mt.py) reads the frame once, augments the student copy and leaves the teacher copy
+        un-augmented, then matches the two views' boxes after an inverse transform that is applied to another tensor
+        (the frame mismatch item 51 corrects). Splitting after the augmentor, as _split_for_beam_distillation does, puts
+        both views in one pose, so the graph nodes compare like with like; the departure is that the teacher's view is
+        augmented too. Each view draws its own per-beam Bernoulli mask (dts_utils.beam_keep_mask); points without a
+        beam (ring < 0) stay in both. Both views keep the same gt_boxes (the pseudo-labels).
+        """
+        from ..utils.dts_utils import beam_keep_mask
+        ring, points = self._pop_ring_labels(data_dict['points'])
+        cfg = self.dts_views_cfg
+        if cfg.get('MODE', 'downsample') == 'upsample':
+            # MODE upsample (nuScenes target, released DTS's W->N; experiments_md T05 §5 item 132 B2): the trailing column is
+            # the interpolation flag, so the student takes the up-sampled cloud and the teacher the original points only.
+            assert set(np.unique(ring).tolist()) <= {0, 1}, 'DTS_VIEWS upsample expects a 0 / 1 interpolation flag'
+            student, teacher = points, points[ring == 0]
+        else:
+            student = points[beam_keep_mask(ring, cfg.NUM_BEAMS, cfg.KEEP_PROB)]
+            tp = cfg.get('TEACHER_KEEP_PROB', None)
+            teacher = points if tp is None else points[beam_keep_mask(ring, cfg.NUM_BEAMS, tp)]
+
+        def _stream(pts):
+            stream = dict(data_dict)
+            stream['points'] = pts.copy()
+            for key in ('gt_boxes', 'gt_names', 'gt_classes', 'gt_scores'):
+                if stream.get(key, None) is not None:
+                    stream[key] = stream[key].copy()
+            stream = self.point_feature_encoder.forward(stream)
+            return self.data_processor.forward(data_dict=stream)
+
+        return _stream(student), _stream(teacher)
 
     @staticmethod
     def collate_batch(batch_list, _unused=False):

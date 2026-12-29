@@ -28,6 +28,7 @@ input-space accumulation already removed).
 import argparse
 import datetime
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -36,6 +37,7 @@ sys.path.insert(0, str(TOOLS)); sys.path.insert(0, str(TOOLS.parent))
 import _init_path  # noqa: F401,E402  (also installs the allocator guard)
 
 import numpy as np  # noqa: E402
+import torch  # noqa: E402
 import wandb  # noqa: E402
 
 from eval_utils import eval_utils  # noqa: E402
@@ -69,14 +71,44 @@ def parse_args():
                         "sensor's published field of view (pcdet/utils/adabn_masked.py; T05 item 45)")
     p.add_argument('--bev_mask_fov', type=float, default=None, help='full cone angle; default EVAL_FOV_DEGREE')
     p.add_argument('--bev_mask_heading', type=float, default=None, help='cone heading; default EVAL_FOV_HEADING or 0')
+    p.add_argument('--stats_point_crop', choices=['none', 'cone'], default='none',
+                   help='cone: the statistics loader keeps only the TRAIN points inside the target cone (the same cone '
+                        'as --bev_mask, PandaSet only; T05 item 79); every BN is re-estimated as in plain AdaBN, or with '
+                        '--bev_mask cone each BatchNorm2d over the cone cells (T05 item 80); the evaluation input is '
+                        'unchanged. With --stats source, the SOURCE train clouds are cropped to the target cone after '
+                        "the source loader's own accumulation (T05 item 144)")
+    p.add_argument('--eval_seed', type=int, default=None,
+                   help='fix the test-time point draw: numpy, random and torch are seeded with this value right before '
+                        'the evaluation pass, after any re-estimation, so a `none` and a `target` scoring of one '
+                        'checkpoint draw the same points (needs --workers 0, so the draw runs in this process; T05 '
+                        'item 145, after item 111)')
     p.add_argument('--set', dest='set_cfgs', default=None, nargs=argparse.REMAINDER)
     return p.parse_args()
+
+
+def fix_eval_draw(seed):
+    """Seed every generator the evaluation input may draw from (sample_points draws with np.random).
+
+    With --workers 0 the val loader's __getitem__ runs in this process, so the draw then depends only on `seed`, not on
+    what the statistics pass consumed before it (T05 item 111: two such scorings are bitwise identical)."""
+    np.random.seed(seed)
+    random.seed(seed)
+    torch.manual_seed(seed)
 
 
 def eval_dataset_config():
     if cfg.get('DATA_CONFIG_TAR', None):
         return cfg.DATA_CONFIG_TAR
     return cfg.DATA_CONFIG
+
+
+def cone_of(args, block, what):
+    """(full angle, heading) of the cone: --bev_mask_fov / --bev_mask_heading, else the eval block's EVAL_FOV_*."""
+    fov = args.bev_mask_fov if args.bev_mask_fov is not None else block.get('EVAL_FOV_DEGREE', None)
+    heading = args.bev_mask_heading if args.bev_mask_heading is not None else block.get('EVAL_FOV_HEADING', 0.0)
+    if fov is None:
+        raise SystemExit(f'{what}: no --bev_mask_fov and no EVAL_FOV_DEGREE in the eval dataset config')
+    return float(fov), float(heading)
 
 
 def stats_dataset_block(which):
@@ -90,6 +122,19 @@ def stats_dataset_block(which):
     return block
 
 
+def check_args(args):
+    """The combinations adabn_eval refuses (SystemExit), before any file is read."""
+    if args.bev_mask != 'none' and (args.stats != 'target' or args.layers):
+        raise SystemExit('--bev_mask needs --stats target and every layer (no --layers)')
+    # with --bev_mask cone too (item 80's crop + mask arm): the cropped loader feeds the masked re-estimation.
+    # --stats source (item 144): the source TRAIN clouds cropped to the TARGET's cone, plain re-estimation of every BN.
+    if args.stats_point_crop != 'none' and (args.stats not in ('target', 'source') or args.layers):
+        raise SystemExit('--stats_point_crop needs --stats target or source and every layer (no --layers)')
+    # in DataLoader workers the draw is seeded from a per-run base seed, so a fixed draw needs the main process (item 111)
+    if getattr(args, 'eval_seed', None) is not None and args.workers != 0:   # getattr: callers that predate the flag
+        raise SystemExit('--eval_seed needs --workers 0')
+
+
 def main():
     args = parse_args()
     cfg_from_yaml_file(args.cfg_file, cfg)
@@ -100,18 +145,19 @@ def main():
         cfg_from_list(args.set_cfgs, cfg)
 
     epoch_id = ''.join(c for c in Path(args.ckpt).stem if c.isdigit()) or 'no_number'
-    if args.bev_mask != 'none' and (args.stats != 'target' or args.layers):
-        raise SystemExit('--bev_mask needs --stats target and every layer (no --layers)')
+    check_args(args)
     tag = args.eval_tag or (f'stats_{args.stats}_mix{args.mix:g}_n{args.stats_frames}'
                             + (f'_layers-{args.layers_name}' if args.layers else '')
-                            + (f'_bev{args.bev_mask}' if args.bev_mask != 'none' else ''))
+                            + (f'_bev{args.bev_mask}' if args.bev_mask != 'none' else '')
+                            + (f'_crop{args.stats_point_crop}' if args.stats_point_crop != 'none' else ''))
     out_dir = cfg.ROOT_DIR / 'output' / cfg.EXP_GROUP_PATH / cfg.TAG / args.extra_tag / 'eval' / f'epoch_{epoch_id}' / tag
     out_dir.mkdir(parents=True, exist_ok=True)
     logger = common_utils.create_logger(out_dir / f'log_adabn_{datetime.datetime.now():%Y%m%d-%H%M%S}.txt', rank=0)
     wandb.init(config=vars(cfg), project='st3d', name=args.run_name, notes=common_utils.wandb_notes_with_job_id(),
                tags=common_utils.wandb_tags(cfg, 'adabn_eval', cfg_file=args.cfg_file))
     wandb.config.update({'adabn': dict(stats=args.stats, stats_frames=args.stats_frames, mix=args.mix, ckpt=args.ckpt,
-                                       layers=args.layers, bev_mask=args.bev_mask)})
+                                       layers=args.layers, bev_mask=args.bev_mask,
+                                       stats_point_crop=args.stats_point_crop, eval_seed=args.eval_seed)})
     for k, v in vars(args).items():
         logger.info(f'{k:16} {v}')
     log_config_to_file(cfg, logger=logger)
@@ -135,15 +181,19 @@ def main():
             loader = adabn_utils.multi_block_stats_loader(blocks, cfg.CLASS_NAMES, ontology, args.stats_frames,
                                                           args.stats_batch, args.workers, logger)
         else:
-            loader = adabn_utils.train_split_stats_loader(stats_dataset_block(args.stats), cfg.CLASS_NAMES, ontology,
+            block = stats_dataset_block(args.stats)
+            if args.stats_point_crop == 'cone':
+                fov, heading = cone_of(args, eval_dataset_config(), '--stats_point_crop cone')
+                block = adabn_utils.with_point_cone_crop(block, fov, heading)
+                logger.info(f'[adabn] point crop: statistics from the {args.stats} TRAIN points inside the cone of '
+                            f'{fov:g} deg about heading {heading:g} deg (POINT_CONE_CROP); evaluation input unchanged')
+                wandb.config.update({'adabn_point_crop': dict(fov=fov, heading=heading)})
+            loader = adabn_utils.train_split_stats_loader(block, cfg.CLASS_NAMES, ontology,
                                                           args.stats_frames, args.stats_batch, args.workers, logger)
         mask_diag = None
         if args.bev_mask == 'cone':
             block = eval_dataset_config()
-            fov = args.bev_mask_fov if args.bev_mask_fov is not None else block.get('EVAL_FOV_DEGREE', None)
-            heading = args.bev_mask_heading if args.bev_mask_heading is not None else block.get('EVAL_FOV_HEADING', 0.0)
-            if fov is None:
-                raise SystemExit('--bev_mask cone: no --bev_mask_fov and no EVAL_FOV_DEGREE in the eval dataset config')
+            fov, heading = cone_of(args, block, '--bev_mask cone')
             logger.info(f'[adabn] BEV mask: cone of {float(fov):g} deg about heading {float(heading):g} deg over '
                         f'POINT_CLOUD_RANGE {list(block.POINT_CLOUD_RANGE)}, every BatchNorm2d')
             saved, mask_diag = adabn_masked.reestimate_bn_bev_masked(
@@ -174,6 +224,10 @@ def main():
                 var.mul_(args.mix).add_((1 - args.mix) * var0)
             logger.info(f'[adabn] statistics mixed: {args.mix} x new + {1 - args.mix} x saved')
 
+    if args.eval_seed is not None:
+        fix_eval_draw(args.eval_seed)
+        logger.info(f'[adabn] eval draw fixed: numpy, random and torch seeded {args.eval_seed} before the evaluation '
+                    f'pass, workers {args.workers}')
     eval_utils.eval_one_epoch(cfg, model, test_loader, epoch_id, logger, dist_test=False,
                               result_dir=out_dir, save_to_file=False, args=args)
     logger.info(f'[adabn] done: {out_dir}')

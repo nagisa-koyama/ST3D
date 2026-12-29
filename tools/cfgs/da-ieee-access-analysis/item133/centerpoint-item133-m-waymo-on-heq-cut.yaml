@@ -1,0 +1,12 @@
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 M (design fixed 2026-12-18 13:10 JST, before any number): the
+# Waymo rows (one twin for all) scored on S'', the target's val thinned by h^eq's OWN training cut (TOP LiDAR only and L_W's per-bin rates, recomputed by item 133 V; frame-seeded draws), with and without full AdaBN on S'' TRAIN
+# clouds (adabn_eval.py --stats target reads this DATA_CONFIG_TAR's train split in the eval-mode view, so the statistics clouds
+# are thinned the same way). Base: the row's item 42 eval config, unchanged.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml
+DATA_CONFIG_TAR:
+    LIDAR_INDICES: [0]
+    EVAL_FACTOR_SWAP:
+        RANGE_KEEP:
+            EDGES: [0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5, 12.0, 13.5, 15.0, 16.5, 18.0, 19.5, 21.0, 22.5, 24.0, 25.5, 27.0, 28.5, 30.0, 31.5, 33.0, 34.5, 36.0, 37.5, 39.0, 40.5, 42.0, 43.5, 45.0, 46.5, 48.0, 49.5, 51.0, 52.5, 54.0, 55.5, 57.0, 58.5, 60.0, 61.5, 63.0, 64.5, 66.0, 67.5, 69.0, 70.5, 72.0, 73.5, 75.0]
+            RATE: [1.0, 0.121982, 0.13355, 0.130381, 0.137623, 0.140896, 0.133477, 0.119091, 0.109317, 0.100852, 0.096795, 0.090607, 0.089238, 0.084613, 0.080214, 0.079346, 0.075928, 0.073334, 0.073673, 0.071752, 0.068817, 0.068194, 0.068063, 0.065744, 0.06589, 0.064418, 0.065396, 0.063394, 0.06464, 0.061436, 0.063419, 0.064214, 0.062911, 0.063199, 0.064281, 0.063366, 0.060692, 0.060382, 0.062744, 0.060546, 0.060873, 0.062416, 0.062137, 0.06087, 0.063209, 0.062781, 0.061403, 0.064058, 0.065832, 0.070059]

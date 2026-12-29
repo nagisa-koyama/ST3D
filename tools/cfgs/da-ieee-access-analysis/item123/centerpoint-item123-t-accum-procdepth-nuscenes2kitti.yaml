@@ -1,0 +1,9 @@
+# Item 123 (experiments_md 20261003_05 §5 item 123; the paper session's request 2026-12-13, relaying its user's 「学習し直す」),
+# ANALYSIS: item 93's LayerNorm accumulation detector T_acc (38154, W&B 7wl5xsne; Boston 15 / Singapore 10) at the depths the
+# rule of V-A returns, Boston 22 / Singapore 17. One change from T_acc's file: the base is the 22 / 17 file
+# centerpoint-accum-procdepth-nuscenes2kitti.yaml (27468's recipe with MAX_SWEEPS 22 / 17, source order n015, n008 kept),
+# instead of centerpoint-accum-legaldepth-nuscenes2kitti.yaml. Every BN replaced by per-element LayerNorm, as T_acc.
+# Launch as T_acc: seed 666, 1 GPU x 6, 20 epochs, 150G; one detector for N->K (in-run, KITTI val) and N->W (the Waymo twin).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2kitti.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}

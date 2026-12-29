@@ -1,0 +1,10 @@
+# experiments_md 20261003_05 §5 item 71b (design fixed 2026-11-30, before any number; user approved the second pair 2026-11-30):
+# Waymo twin of centerpoint-item71-nuscenes-st.yaml, for evaluation only: the control's Waymo-target config
+# (centerpoint-sourceonly-nuscenes2waymo.yaml, the nuScenes source config plus DATA_CONFIG_TAR) with the same MODEL.RANGE_BN
+# (pcdet/models/model_utils/range_bn.py; knots = item 57's). Variant 'st': statistics per range, gamma / beta one per channel.
+# UDA-legal in operation (nuScenes labels only); Waymo val labels score only.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes2waymo.yaml
+MODEL:
+    RANGE_BN:
+        KNOTS: [5.0, 15.0, 25.0, 35.0, 55.0]
+        THIN: 32

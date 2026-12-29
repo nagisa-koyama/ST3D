@@ -1,0 +1,15 @@
+# experiments_md 20261003_05 §5 item 143, analysis 2 (the equal-count control for accumulation). NEVER TRAINED.
+# The count reference of the control: the accumulation teacher's training config (29354 / 38469,
+# centerpoint-accum-procdepth-nuscenes2waymo.yaml) with ONE change, MAX_SWEEPS 1 on both platforms, so each platform block
+# loads what the single-sweep source-only control S (25743 / 31818, centerpoint-sourceonly-nuscenes.yaml, one DATA_CONFIG
+# at MAX_SWEEPS 1) loads for that platform's frames. The control names this file in HIST_DIST_REFERENCE_CFG and the same
+# platform in HIST_DIST_REFERENCE_BLOCK (item 127's keys), so each platform is thinned to S's in-grid points of that platform.
+# analysis/item143_eq_checks.py refcheck compares each block with S's loader on the same frames (points and boxes equal).
+# Legal: nuScenes (source) clouds only.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2waymo.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        MAX_SWEEPS: 1
+    NUSCENES_N015:
+        MAX_SWEEPS: 1

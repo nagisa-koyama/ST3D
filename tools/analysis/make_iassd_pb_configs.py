@@ -13,6 +13,7 @@ Without --write it prints each row's blocks and budgets only.
 """
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -28,16 +29,36 @@ RECOUNT = {'NAME': 'drop_empty_gt_boxes', 'MIN_POINTS': 1}
 # to 150,000 (>= every block's max; coordinator 17:05, experiments_md fcdc0f7: the authors' 80,000 would bind on 40-46% of
 # frames, a budget by another name). The P99 rule then applies to the voxel step's output (the census' occupied voxels).
 VOXEL_FALLBACK = {('A2', 'NUSCENES_N008'), ('A2', 'NUSCENES_N015'), ('A2_crop', 'NUSCENES_N008'),
-                  ('A2_crop', 'NUSCENES_N015')}
+                  ('A2_crop', 'NUSCENES_N015'),
+                  # item 123 (T05 §5): A2 at Boston 22 / Singapore 17 keeps A2's fallback (more sweeps only add points)
+                  ('A2pd', 'NUSCENES_N008'), ('A2pd', 'NUSCENES_N015'), ('A2pd_crop', 'NUSCENES_N008'),
+                  ('A2pd_crop', 'NUSCENES_N015')}
 VOXEL_CAP = 150000
+# Item 123 (T05 §5, fixed before its census): the cap stays 150,000 while it is >= every census frame's occupied voxels (the
+# reason it was lifted, coordinator 17:05); above that, it becomes the smallest multiple of 4,096 >= the census maximum.
+CAP_FROM_CENSUS = {'A2pd', 'A2pd_crop'}
 
 
-def voxel_step(budget):
+def pb_budget(x, step=4096):
+    """The smallest multiple of `step` >= x (rule PB item 2; the formula of iassd_pb_budget_census.pb_budget)."""
+    return int(max(1, math.ceil(float(x) / step)) * step)
+
+
+def voxel_cap(row, occupied_max):
+    if row not in CAP_FROM_CENSUS:
+        assert occupied_max <= VOXEL_CAP, (row, occupied_max)
+        return VOXEL_CAP
+    return VOXEL_CAP if occupied_max <= VOXEL_CAP else pb_budget(occupied_max)
+
+
+def voxel_step(budget, cap=VOXEL_CAP):
     return {'NAME': 'sample_points_by_voxels', 'SAMPLE_TYPE': 'raw', 'VOXEL_SIZE': [0.1, 0.1, 0.15],
-            'MAX_POINTS_PER_VOXEL': 5, 'MAX_NUMBER_OF_VOXELS': {'train': VOXEL_CAP, 'test': VOXEL_CAP},
+            'MAX_POINTS_PER_VOXEL': 5, 'MAX_NUMBER_OF_VOXELS': {'train': int(cap), 'test': int(cap)},
             'NUM_POINTS': {'train': int(budget), 'test': int(budget)}}
 
-# row: (PB config stem, _BASE_CONFIG_ stem, parent stem for the diff, {block: census stem}, blocks gaining the recount,
+CENSUS_A2 = 'logs/iassd_pb_20261024/census'   # the census A2's configs were written from (jobs 30383 / 30384)
+# row: (PB config stem, _BASE_CONFIG_ stem, parent stem for the diff, {block: census stem, or (census dir, stem) where the
+#       block's census is in another directory than --census (None: --census)}, blocks gaining the recount,
 #       extra top-level keys for DATA_CONFIG_TAR, header)
 ROWS = {
     'W2N_control': ('iassd-sourceonly-pb-waymo2nuscenes', 'iassd-sourceonly-waymo2nuscenes',
@@ -83,6 +104,21 @@ ROWS = {
                  'DATA_CONFIG_TAR': 'iassd-accum-legaldepth-recount-nuscenes2kitti-fovtar'}, [],
                 {'FOV_POINTS_ONLY': True, 'ALLOW_FOV_POINTS_ONLY': True},
                 'S2 A2 crop scoring twin (27688 protocol)'),
+    # Item 123 (T05 §5): A2 at the rule's depths, Boston 22 / Singapore 17. The source blocks take the census of the 22 / 17
+    # parent (--census /home/koyama/data/item123/census); the KITTI target block is A2's (the parent changes the depths only), so its census is A2's.
+    'A2pd': ('iassd-accum-procdepth-recount-pb-nuscenes2kitti', 'iassd-accum-procdepth-recount-nuscenes2kitti',
+             'iassd-accum-procdepth-recount-nuscenes2kitti',
+             {'NUSCENES_N008': (None, 'iassd-accum-procdepth-recount-nuscenes2kitti'),
+              'NUSCENES_N015': (None, 'iassd-accum-procdepth-recount-nuscenes2kitti'),
+              'DATA_CONFIG_TAR': (CENSUS_A2, 'iassd-accum-legaldepth-recount-nuscenes2kitti')}, [], {},
+             'S2 A2 at Boston 22 / Singapore 17 (item 123; A2 = 30427 / 30515 at 15 / 10), 360-degree in-run scoring block'),
+    'A2pd_crop': ('iassd-accum-procdepth-recount-pb-nuscenes2kitti-fovtar', 'iassd-accum-procdepth-recount-pb-nuscenes2kitti',
+                  'iassd-accum-legaldepth-recount-nuscenes2kitti-fovtar',
+                  {'NUSCENES_N008': (None, 'iassd-accum-procdepth-recount-nuscenes2kitti'),
+                   'NUSCENES_N015': (None, 'iassd-accum-procdepth-recount-nuscenes2kitti'),
+                   'DATA_CONFIG_TAR': (CENSUS_A2, 'iassd-accum-legaldepth-recount-nuscenes2kitti-fovtar')}, [],
+                  {'FOV_POINTS_ONLY': True, 'ALLOW_FOV_POINTS_ONLY': True},
+                  'S2 A2 crop scoring twin at Boston 22 / Singapore 17 (item 123; 27688 protocol)'),
     'K': ('iassd-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift', 'iassd-sourceonly-kitti2kitti-fovcrop-noros-zshift',
           'iassd-sourceonly-kitti2kitti-fovcrop-noros-zshift',
           {'DATA_CONFIG': 'iassd-sourceonly-kitti2kitti-fovcrop-noros-zshift',
@@ -121,7 +157,7 @@ def plain(x):
     return x
 
 
-def pb_processor(parent_procs, budget, add_recount, voxel=False):
+def pb_processor(parent_procs, budget, add_recount, voxel=False, cap=VOXEL_CAP):
     out, seen = [], False
     for p in plain(parent_procs):
         if p['NAME'] in BUDGET_STEPS and not seen:
@@ -129,7 +165,7 @@ def pb_processor(parent_procs, budget, add_recount, voxel=False):
             if voxel:   # the authors' step: shuffle, then voxels -> budget (the parent's budget step is replaced)
                 assert p['NAME'] == 'sample_points', p
                 out.append({'NAME': 'shuffle_points', 'SHUFFLE_ENABLED': {'train': True, 'test': False}})
-                p = voxel_step(budget)
+                p = voxel_step(budget, cap)
             else:
                 p = dict(p, NUM_POINTS={'train': int(budget), 'test': int(budget)})
             out.append(p)
@@ -158,15 +194,23 @@ def render(row, census_dir, cfg_loader):
     stem, base, parent, blocks, recount, tar_extra, header = ROWS[row]
     pcfg = cfg_loader(C + parent + '.yaml')
     doc, budgets = {'_BASE_CONFIG_': C + base + '.yaml'}, {}
+    caps, dirs = {}, set()
     for key, cstem in blocks.items():
         voxel = (row, key) in VOXEL_FALLBACK
-        b, res = census_value(census_dir, cstem, key)
+        cdir, cstem = cstem if isinstance(cstem, tuple) else (None, cstem)
+        cdir = cdir or census_dir
+        dirs.add(cdir)
+        b, res = census_value(cdir, cstem, key)
+        cap = None
         if voxel:
             v = res['summary']['voxel_step']
-            assert v['voxel'] == [0.1, 0.1, 0.15] and v['occupied_max'] <= VOXEL_CAP, v
+            assert v['voxel'] == [0.1, 0.1, 0.15], v
+            cap = voxel_cap(row, v['occupied_max'])
             b = v['pb_budget_on_voxel_output']
+            assert b <= cap, (row, key, b, cap)
+            caps[key] = cap
         budgets[key] = b
-        procs = pb_processor(block_of(pcfg, key).DATA_PROCESSOR, b, key in recount, voxel)
+        procs = pb_processor(block_of(pcfg, key).DATA_PROCESSOR, b, key in recount, voxel, cap)
         node = dict(tar_extra) if key == 'DATA_CONFIG_TAR' else {}
         node['DATA_PROCESSOR'] = procs
         if key in ('DATA_CONFIG', 'DATA_CONFIG_TAR'):
@@ -185,14 +229,22 @@ def render(row, census_dir, cfg_loader):
              '# Legal: point counts of unlabelled TRAIN clouds only; no label, no AP read; one pre-declared rule, not tuned.',
              '# Budgets: ' + ', '.join('%s %d' % (k, v) for k, v in budgets.items()) + '.']
     vox = [k for k in blocks if (row, k) in VOXEL_FALLBACK]
-    if vox:
+    if vox and row in CAP_FROM_CENSUS:
+        lines += ['# COST FALLBACK carried over from A2 (rule PB item 5 fired on A2\'s two source blocks at 15 / 10, 5.75x / 4.26x,',
+                  '# timing smoke 30399; 22 / 17 only adds points): the authors\' voxel step (shuffle_points, then',
+                  '# sample_points_by_voxels, raw, 0.1 x 0.1 x 0.15 m) replaces the plain budget on %s; the budget is the P99' % ' / '.join(vox),
+                  '# rule on its output (occupied voxels). Voxel cap (item 123, fixed before the census): 150,000 while it is >= every',
+                  '# census frame\'s occupied voxels, else the smallest multiple of 4,096 >= their maximum: %s.'
+                  % ', '.join('%s %d' % (k, caps[k]) for k in vox),
+                  '# An OPERATOR on those blocks, beside accumulation: it keeps one point per occupied voxel.']
+    elif vox:
         lines += ['# COST FALLBACK (rule PB item 5; timing smoke job 30399: the PB step at the plain P99 budget timed 5.75x / 4.26x',
                   '# its 16,384 parent on %s): the authors\' voxel step (shuffle_points, then sample_points_by_voxels,' % ' / '.join(vox),
                   '# raw, 0.1 x 0.1 x 0.15 m, as iassd-sourceonly-waymo2waymo-vox65k) replaces the plain budget there, its cap lifted to',
                   '# %d (coordinator 17:05, experiments_md fcdc0f7); the budget is the P99 rule on its output (occupied voxels).' % VOXEL_CAP,
                   '# An OPERATOR on those blocks, beside accumulation: it keeps one point per occupied voxel.']
     lines += [
-              '# Generated by tools/analysis/make_iassd_pb_configs.py from logs/iassd_pb_20261024/census (census job JSONs).']
+              '# Generated by tools/analysis/make_iassd_pb_configs.py from %s (census job JSONs).' % ' and '.join(sorted(dirs))]
     body = yaml.safe_dump(doc, sort_keys=False, default_flow_style=None, width=120)
     return stem, '\n'.join(lines) + '\n' + body, budgets
 

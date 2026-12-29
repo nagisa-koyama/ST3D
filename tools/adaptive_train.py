@@ -37,6 +37,11 @@ def parse_config():
     parser.add_argument('--tcp_port', type=int, default=18888, help='tcp port for distrbuted training')
     parser.add_argument('--sync_bn', action='store_true', default=False, help='whether to use sync bn')
     parser.add_argument('--fix_random_seed', action='store_true', default=False, help='')
+    # As in train.py. 666 is what every UADA3D run before 2026-12-27 used, and without --ddp_sampler_seed both domains'
+    # DistributedSampler keep torch's seed 0, so a 2-GPU second seed needs both (experiments_md T05 items 40 and 163).
+    parser.add_argument('--seed', type=int, default=666, help='seed used with --fix_random_seed')
+    parser.add_argument('--ddp_sampler_seed', action='store_true', default=False,
+                        help='pass --seed to both training DistributedSamplers (DDP frame order)')
     parser.add_argument('--ckpt_save_interval', type=int, default=1, help='number of training epochs')
     parser.add_argument('--local_rank', type=int, default=0, help='local rank for distributed training')
     parser.add_argument('--max_ckpt_save_num', type=int, default=100, help='max number of saved checkpoint')
@@ -84,6 +89,11 @@ def model_ontologies(cfg):
     return training, evaluation
 
 
+def train_sampler_seed(args):
+    """The seed for the training DistributedSamplers: --seed with --ddp_sampler_seed, else None (seed 0)."""
+    return args.seed if getattr(args, 'ddp_sampler_seed', False) else None
+
+
 def build_domain_dataloaders(cfg, args, dist_train, logger):
     """Source and target training loaders, half of the per-GPU batch each.
 
@@ -96,7 +106,7 @@ def build_domain_dataloaders(cfg, args, dist_train, logger):
         batch_size=args.batch_size // 2, dist=dist_train, workers=args.workers,
         logger=logger, training=True,
         merge_all_iters_to_one_epoch=args.merge_all_iters_to_one_epoch, total_epochs=args.epochs,
-        model_ontology=model_ontology
+        model_ontology=model_ontology, sampler_seed=train_sampler_seed(args)
     )
     # A DA target must never contribute its REAL labels. Checked here, before a
     # loader exists, so a misconfigured run dies in seconds rather than minutes.
@@ -108,7 +118,7 @@ def build_domain_dataloaders(cfg, args, dist_train, logger):
         batch_size=args.batch_size // 2, dist=dist_train, workers=args.workers,
         logger=logger, training=True,
         merge_all_iters_to_one_epoch=args.merge_all_iters_to_one_epoch, total_epochs=args.epochs,
-        model_ontology=model_ontology
+        model_ontology=model_ontology, sampler_seed=train_sampler_seed(args)
     )
     return source, target
 
@@ -162,7 +172,7 @@ def main():
     args.epochs = cfg.OPTIMIZATION.NUM_EPOCHS if args.epochs is None else args.epochs
 
     if args.fix_random_seed:
-        common_utils.set_random_seed(666)
+        common_utils.set_random_seed(args.seed)
 
     # Sanity-check: mismatched ranges produce different BEV spatial dims and break the
     # per-class conditional discriminator (source/target cls_preds_spatial shapes must match).

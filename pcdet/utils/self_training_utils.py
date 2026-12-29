@@ -64,6 +64,30 @@ def check_already_exsit_pseudo_label(ps_label_dir, start_epoch):
     return None
 
 
+def resume_pseudo_labels(ps_label_dir, start_epoch, ckpt=None):
+    """Pseudo-labels for a self-training run that continues at `start_epoch`: (pkl loaded or None, labels in hand).
+
+    train.py gives every run a NEW W&B directory, and ps_label_dir lives in it, so a run resumed with --ckpt starts with an
+    empty ps_label dir. Its pseudo-labels are in the checkpoint's run (<run>/files/ckpt/x.pth -> <run>/files/ps_label).
+    When this run's own dir has none, every rank reads the checkpoint run's latest ps_label_e<k>.pkl with k <= start_epoch,
+    and rank 0 copies it here for the record. Before this (experiments_md 20261003_05 §5 item 49b, job 34902, 2026-11-22),
+    the resumed row started with an empty pseudo-label dict and its first regeneration raised KeyError in the memory ensemble.
+
+    `labels in hand` is True for a resumed run (start_epoch > 0) that holds its labels, so FROZEN_TEACHER_SINGLE_PASS goes
+    on skipping the regenerations the uninterrupted run skipped. At start_epoch 0 it stays False (INIT_PS rows still run
+    their epoch-0 pass, as before).
+    """
+    ps_pkl = check_already_exsit_pseudo_label(ps_label_dir, start_epoch)
+    if ps_pkl is None and ckpt is not None and start_epoch > 0:
+        prev = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(str(ckpt)))), 'ps_label')
+        if os.path.isdir(prev) and os.path.abspath(prev) != os.path.abspath(str(ps_label_dir)):
+            ps_pkl = check_already_exsit_pseudo_label(prev, start_epoch)
+            if ps_pkl is not None and cfg.get('LOCAL_RANK', 0) == 0:
+                import shutil
+                shutil.copy2(ps_pkl, os.path.join(str(ps_label_dir), os.path.basename(ps_pkl)))
+    return ps_pkl, (ps_pkl is not None and start_epoch > 0)
+
+
 def save_pseudo_label_epoch(model, val_loader, rank, leave_pbar, ps_label_dir, cur_epoch):
     """
     Generate pseudo label with given model.
@@ -76,10 +100,12 @@ def save_pseudo_label_epoch(model, val_loader, rank, leave_pbar, ps_label_dir, c
         ps_label_dir: dir to save pseudo label
         cur_epoch
     """
-    # Override point feature encoder to use only xyz
-    point_feature_encoder_orig = val_loader.dataset.dataset.point_feature_encoder
-    val_loader.dataset.dataset.point_feature_encoder.point_encoding_config.used_feature_list = ['x', 'y', 'z']
-    val_loader.dataset.dataset.point_feature_encoder.used_feature_list = ['x', 'y', 'z']
+    # The pass reads the target with its own configured input features, which are the teacher's (the teacher and the
+    # student share the target dataset). From a024ec7 (2025-05-03, for an x, y, z teacher over an x, y, z, intensity
+    # student) until 2026-12-16 this function forced x, y, z here and never undid it: its "restore" re-bound the same
+    # mutated encoder. With an x, y, z target that changed nothing. With an x, y, z, intensity target the voxel
+    # generator, sized from the configured encoding, refused the 3-column points (spconv assert; experiments_md T05
+    # §5 item 132, smoke 40246). tests/test_ps_pass_input_features.py.
 
     # DALI PTSN: the generation loader's dataset scales its points in the worker, so the boxes
     # coming back are in scaled metres and have to be divided by the same factor before anything
@@ -143,9 +169,6 @@ def save_pseudo_label_epoch(model, val_loader, rank, leave_pbar, ps_label_dir, c
     if rank == 0:
         pbar.close()
 
-    # Set original point feature encoder back
-    val_loader.dataset.dataset.point_feature_encoder = point_feature_encoder_orig
-
     gather_and_dump_pseudo_label_result(rank, ps_label_dir, cur_epoch)
 
 
@@ -183,6 +206,23 @@ def gather_and_dump_pseudo_label_result(rank, ps_label_dir, cur_epoch):
             wandb.log({'train/ps_labels_{}'.format(key): value})
 
     NEW_PSEUDO_LABELS.clear()
+
+
+def range_cuts(pred_boxes, pred_labels, by_range):
+    """Per box, the cut of its class and x-y range bin (experiments_md 20261003_05 §5 item 63). `by_range.EDGES` are the
+    bins' lower edges from 0 (the last bin is open); `by_range.CUTS[class - 1][bin]`. Labels must be 1-based positives."""
+    labels = np.asarray(pred_labels)
+    if labels.size and labels.min() < 1:
+        raise ValueError('range_cuts: labels must be positive class indices, got %s' % labels.min())
+    edges = np.asarray(by_range.EDGES, dtype=np.float64)
+    table = np.asarray(by_range.CUTS, dtype=np.float64)
+    if edges[0] != 0 or np.any(np.diff(edges) <= 0) or table.shape[1] != edges.size:
+        raise ValueError('THRESH_BY_RANGE: EDGES must rise from 0 and CUTS hold one value per class and bin')
+    if labels.size and labels.max() > table.shape[0]:
+        raise ValueError('range_cuts: label %d has no row in CUTS' % labels.max())
+    rho = np.hypot(pred_boxes[:, 0], pred_boxes[:, 1])
+    b = np.searchsorted(edges, rho, side='right') - 1
+    return table[labels - 1, b]
 
 
 def save_pseudo_label_batch(input_dict,
@@ -251,8 +291,19 @@ def save_pseudo_label_batch(input_dict,
             if 'pred_iou_scores' in pred_dicts[b_idx]:
                 pred_iou_scores = pred_dicts[b_idx]['pred_iou_scores'].detach().cpu().numpy()
 
+            # SELF_TRAIN.THRESH_BY_RANGE (ANALYSIS, experiments_md 20261003_05 §5 item 63; absent = unchanged): one cut per
+            # class and x-y range bin of the box centre replaces NEG_THRESH and SCORE_THRESH; no ignore band.
+            by_range = cfg.SELF_TRAIN.get('THRESH_BY_RANGE', None)
+            if by_range and len(pred_labels) > 0:
+                remain_mask = pred_scores >= range_cuts(pred_boxes, pred_labels, by_range)
+                pred_labels = pred_labels[remain_mask]
+                pred_scores = pred_scores[remain_mask]
+                pred_boxes = pred_boxes[remain_mask]
+                pred_cls_scores = pred_cls_scores[remain_mask] if 'pred_cls_scores' in pred_dicts[b_idx] else pred_scores
+                pred_iou_scores = pred_iou_scores[remain_mask] if 'pred_iou_scores' in pred_dicts[b_idx] else pred_scores
+                pred_teacher_classes = pred_teacher_classes[remain_mask]
             # remove boxes under negative threshold
-            if cfg.SELF_TRAIN.get('NEG_THRESH', None) and len(pred_labels) > 0:
+            elif cfg.SELF_TRAIN.get('NEG_THRESH', None) and len(pred_labels) > 0:
                 labels_remove_scores = np.array(cfg.SELF_TRAIN.NEG_THRESH)[pred_labels - 1]
                 remain_mask = pred_scores >= labels_remove_scores
                 # print("labels_remove_scores:", labels_remove_scores)
@@ -272,7 +323,7 @@ def save_pseudo_label_batch(input_dict,
                 pred_teacher_classes = pred_teacher_classes[remain_mask]
 
 
-            if len(pred_labels) > 0:
+            if len(pred_labels) > 0 and not by_range:
                 labels_ignore_scores = np.array(cfg.SELF_TRAIN.SCORE_THRESH)[pred_labels - 1]
                 ignore_mask = pred_scores < labels_ignore_scores
                 pred_labels[ignore_mask] = -pred_labels[ignore_mask]

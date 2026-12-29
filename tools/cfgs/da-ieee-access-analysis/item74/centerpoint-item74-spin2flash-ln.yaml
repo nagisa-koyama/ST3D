@@ -1,0 +1,8 @@
+# Item 74d (experiments_md 20261003_05 §5 item 74d; the user 2026-12-02 「2 and 3」: LN / GN on the remaining pairs; design
+# fixed before any number), UDA-LEGAL source-only, one seed (666), item 68's arms:
+# TRAINING row for BOTH Pandar64-source pairs (P_s->N and P_s->P_f): the P_s->P_f control (centerpoint-pandaset-spin2flash.yaml,
+# as 26389; its source recipe equals the P_s->N control 26533's: 115 epochs) at 1 GPU x 6, every BN replaced by per-element
+# LayerNorm. Evaluated on Pandar64's PandarGT (flash) val in the cone, rule A, with this config.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
+MODEL:
+    NORM_SWAP: {TYPE: layer}

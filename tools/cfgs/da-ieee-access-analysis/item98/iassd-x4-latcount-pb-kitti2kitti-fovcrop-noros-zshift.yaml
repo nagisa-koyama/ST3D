@@ -1,0 +1,49 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# KITTI COUNT-MATCHED row L under the grid's one network. ANALYSIS row (KITTI TRAIN labels train it, KITTI val labels score
+# it). Submitted without asking again once the KITTI oracle 38484 passed its gate (this session's user, 2026-12-06 ~11:50
+# JST; gate read 2026-12-07 04:07 JST: 79.58 / 69.63 against 75.33 / 65.59).
+# = item98/iassd-x4-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml (the x4 KITTI oracle O 38484) with exactly
+# CenterPoint's L change (32289, factorswap-s2/centerpoint-factorswap-s2-l-latcount.yaml, against its oracle 26843):
+#   - DATA_CONFIG.TRAIN_FACTOR_SWAP.RANGE_KEEP: the training clouds thinned at random per 1.5-m radius bin (frame-seeded,
+#     training only, on the raw scan before the FOV crop) to the per-bin point count of the lattice row P
+#     (item98/iassd-x4-ringpattern-pb-kitti2kitti-fovcrop-noros-zshift.yaml, CenterPoint's P 32283). The rates are 32289's:
+#     P / full scan inside the voxel grid per bin over 1,000 KITTI TRAIN frames, 360 deg (kept share 0.154;
+#     analysis/kitti_pattern_count_rates.py, /home/koyama/data/factorswap_s2/kitti_pattern_rates.json). They are not
+#     re-derived in the camera-FOV crop: the change is CenterPoint's, value for value. Whether the crop keeps L's count
+#     equal to P's per bin is measured by analysis/item98_kitti_calibration_check.py (reported, not tuned).
+#   - the TRAINING block's budget: rule PB's value for this block, 4,096 (census CPU job 38536 on this file, 1,000 strided
+#     KITTI TRAIN frames in training mode: P99 3,115 points entering the step, median 2,708, max 3,331). Every frame is
+#     padded, 1.51 copies per distinct point at the median (p10 1.41, p90 1.64); the two D-FPS layers take every row,
+#     copies included, as on P. The eval block (KITTI val, cropped, 20,480) is the oracle's, unchanged.
+# Rule PB item 5 (voxel fallback) is NOT applied. MODEL and OPTIMIZATION are the oracle's.
+# Scored as its oracle: the in-run evaluation on cropped KITTI val at epoch 152 and one re-scoring of epoch 152 with this
+# file, the cell = their mean, Car moderate BEV / 3D AP_R40 at IoU 0.7 (analysis/item98_kitti_row_read.py L <job> 38484).
+# CenterPoint's L 32289 was scored in-run on unperturbed KITTI val the same way.
+# Legal as an analysis row: KITTI clouds and labels train it, as O; the rates come from KITTI TRAIN clouds and the lattice
+# rule (nuScenes' published spec and TRAIN azimuth step). No target cloud and no label sets a rate.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        RANGE_KEEP:
+            EDGES: [0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5, 12.0, 13.5, 15.0, 16.5, 18.0, 19.5, 21.0, 22.5, 24.0, 25.5, 27.0,
+                28.5, 30.0, 31.5, 33.0, 34.5, 36.0, 37.5, 39.0, 40.5, 42.0, 43.5, 45.0, 46.5, 48.0, 49.5, 51.0, 52.5, 54.0, 55.5,
+                57.0, 58.5, 60.0, 61.5, 63.0, 64.5, 66.0, 67.5, 69.0, 70.5, 72.0, 73.5, 75.0]
+            RATE: [0.2229, 0.1679, 0.1756, 0.1806, 0.1739, 0.1652, 0.1614, 0.1507, 0.1349, 0.1241, 0.1209, 0.1214, 0.1233, 0.1257,
+                0.1264, 0.1263, 0.1265, 0.127, 0.1259, 0.1279, 0.1273, 0.1267, 0.1271, 0.1275, 0.1288, 0.1287, 0.1289, 0.1292, 0.1299,
+                0.128, 0.1302, 0.1311, 0.1304, 0.1316, 0.129, 0.1311, 0.1314, 0.1325, 0.1347, 0.131, 0.1327, 0.139, 0.1422, 0.1429,
+                0.1428, 0.1446, 0.146, 0.1439, 0.1462, 0.1531]
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 4096,
+            'test': 4096
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }

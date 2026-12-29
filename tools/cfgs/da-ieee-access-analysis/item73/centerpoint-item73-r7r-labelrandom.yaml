@@ -1,0 +1,18 @@
+# ANALYSIS training row R7r on PandarGT (flash), experiments_md 20261003_05 §5 item 88 (paper session's request 2026-12-02,
+# its user 「4もグラフを埋めるために必用」; design fixed before the row; waits for this session's user): the random label-drop
+# twin of item 73's R7 (centerpoint-item73-r7-labelrange.yaml, jobs 37831 / 37865), as item 42c's R7r on Waymo, Pandar64
+# and Lyft-64. The PandarGT oracle R1's recipe (centerpoint-pandaset-flash2flash.yaml: 29328 / 29603, 115 epochs, 1 GPU,
+# batch 6), scored in-run on unperturbed flash val in the 60-deg cone, rule A by the CPU successor. Target TRAIN labels
+# train this row: labelled analysis, never a method.
+# This row: each Car box set to IGNORE (-99, R7's zero-weight footprint; never a negative) with probability 1 - KEEP,
+# INDEPENDENT of range. KEEP = R7's kept share of PandarGT Car supervision from its stats JSON, item 42c's rule:
+# label_range.kept_share_of_pandargt_cars 0.0990277 in /home/koyama/data/item73/stats.json (analysis/item73_flash_stats.py,
+# every 2nd TRAIN frame; the in-cone Cars R7's KEEP was fitted to, 94.6 % of the trained Cars), rounded to 4 decimals.
+# One draw per box from the frame key ('<sequence>/<frame:02d>') and the row, so both seeds train on the same IGNORE set.
+# Readings: count part = O - R7r; range selectivity = R7r - R7.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml
+DATA_CONFIG:
+  TRAIN_FACTOR_SWAP:
+    GT_IGNORE_RANDOM:
+      CLASS: Car
+      KEEP: 0.0990

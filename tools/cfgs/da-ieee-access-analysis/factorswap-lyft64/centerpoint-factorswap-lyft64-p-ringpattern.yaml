@@ -1,0 +1,32 @@
+# ANALYSIS training row P_L64, FACTOR-SWAP on Lyft 64-beam (experiments_md 20261003_05 §5 item 121): O_L64
+# (centerpoint-factorswap-lyft64-oracle.yaml, 31976's recipe: 30 epochs, 1 GPU x 6) trained on Lyft-64 TRAIN clouds thinned
+# to nuScenes' published scan lattice, as the Lyft-40 P (30312 / 30363, centerpoint-ringpattern-lyft40-lyft2nuscenes.yaml),
+# scored on the target's UNPERTURBED val in-run (DATA_CONFIG_TAR is the oracle's, Lyft-64 val).
+# What changes against O_L64 (and nothing else; checked by tests/test_item121_configs.py on the resolved configs):
+#   - KEEP_FRAMES: the 64-beam TRAIN frames whose recovery v2 returns exactly 64 rings, which is all 3,402 (CPU job 39930,
+#     tools/analysis/lyft64_ring_cache.py; v2 passed its gate on 200 fresh frames, job 39925), so the list only pins the
+#     cache;
+#   - RING_PATTERN (LyftDataset, training only, PLATFORM '64'): on the RAW sensor-frame scan, before SHIFT_COOR and
+#     augmentation, keep the recovered rings nearest a 1.33 deg vertical lattice (nuScenes HDL-32E, published; random phase
+#     per sample) and one point per kept ring per 0.332 deg azimuth bin (nuScenes TRAIN median; random phase), the gate's
+#     lyft_rings.ring_pattern_mask; the lattice limited to both sensors' fields of view (TARGET_FOV_DEG, HDL-32E's published
+#     -30.67 .. +10.67 deg, as PandaSet's P row: Lyft-64 is a Pandar64-type sensor, rings from -24.8 to +15.0 deg, and the
+#     limit drops its +15.0 deg ring, the one ring no lattice point inside HDL-32E's view can reach). Lyft infos carry no
+#     per-box point count, so prepare_data's zero-point GT filter recounts the thinned cloud (the recount).
+# Lattice term = AP(L_L64) - AP(P_L64), paired by seed (666, 667), Car BEV R40 IoU 0.7 on Lyft-64 val, epoch 30; L_L64 =
+# centerpoint-factorswap-lyft64-l-latcount.yaml. Target TRAIN labels train this row: labelled analysis, never a method.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/factorswap-lyft64/centerpoint-factorswap-lyft64-oracle.yaml
+
+DATA_CONFIG:
+    KEEP_FRAMES:
+        LIST: /home/koyama/data/lyft_rings/v2_64beam/kept_frames_v2_64beam.txt
+        SHA256: e10f0fa2fb65e71cf70917e1fe1cc55db5e42b0b66973d80d961a32bde25da31
+
+    RING_PATTERN:
+        PLATFORM: '64'               # the v2 cache (absent = the 40-beam v1 cache)
+        RING_CACHE: /home/koyama/data/lyft_rings/v2_64beam/rings_v2_64beam.pkl   # CPU job 39930
+        SHA256: 6a78d4a90039d7b5290c0a9fe7d8fa7dfb0ec57d78877c16ef9692f7472fe9d0
+        N_RINGS: 64                  # exact-count frames only (KEEP_FRAMES)
+        SPACING_DEG: 1.33            # nuScenes HDL-32E vertical spacing (published)
+        AZ_RES_DEG: 0.332            # HDL-32E azimuth step at 20 Hz; nuScenes TRAIN clouds median 0.332
+        TARGET_FOV_DEG: [-30.67, 10.67]   # HDL-32E published vertical field of view

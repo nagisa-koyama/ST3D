@@ -39,7 +39,8 @@ if os.environ.get('TARGET_DUMP_CALIB_FRAMES') and dcfg.get('HIST_DIST_ON_THE_FLY
 if len(sys.argv) > 4:
     ps = pickle.load(open(sys.argv[4], 'rb'))
     ds.set_pseudo_labels(ps)
-    frames = [i for i, info in enumerate(ds.kitti_infos) if info['point_cloud']['lidar_idx'] in ps] if hasattr(ds, 'kitti_infos') else range(len(ds))
+    from target_dump_frames import frames_with_labels   # only the frames the file covers (a --use_subset smoke: 16)
+    frames = frames_with_labels(ds, ps)
 else:
     frames = range(len(ds))
 frames = list(frames)

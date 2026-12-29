@@ -74,6 +74,12 @@ def check_entry(stem, entry, points, n_rings):
             stem, len(entry['lev']), n_rings)
 
 
+def frame_rng(stem):
+    """The evaluation-time phase generator of one frame (RING_PATTERN.APPLY_AT_EVAL): seeded by crc32 of the lidar stem,
+    as the cache tools' frame-seeded phases (tools/analysis/lyft40_ring_cache_v2.phases), so a pass is reproducible."""
+    return np.random.default_rng(zlib.crc32(stem.encode()))
+
+
 def ring_pattern_keep(stem, points, entry, cfg, rng=None):
     """Keep mask of RING_PATTERN over one RAW Lyft LIDAR_TOP cloud (stored order, sensor frame, before any shift).
     Phases: two draws from `rng` (np.random by default, as the PandaSet loader), vertical first, as the gate."""
@@ -83,5 +89,19 @@ def ring_pattern_keep(stem, points, entry, cfg, rng=None):
     phase_v, phase_h = draw(), draw()
     keep, _ = lyft_rings.ring_pattern_mask(np.asarray(points)[:, :3], ring_ids(entry['counts']),
                                            np.asarray(entry['lev'], dtype=np.float64), float(cfg['SPACING_DEG']),
-                                           float(cfg['AZ_RES_DEG']), phase_v, phase_h)
+                                           float(cfg['AZ_RES_DEG']), phase_v, phase_h, cfg.get('TARGET_FOV_DEG', None))
     return keep
+
+
+def rings_in_fov(lev, target_fov_deg, spacing_deg):
+    """Rings within half a lattice spacing of the target's vertical field of view [lo, hi] deg (PandaSet's
+    channels_in_fov on recovered ring elevations): the rings RING_PATTERN with TARGET_FOV_DEG can keep."""
+    lev = np.asarray(lev, dtype=np.float64)
+    lo, hi = float(target_fov_deg[0]) - spacing_deg / 2.0, float(target_fov_deg[1]) + spacing_deg / 2.0
+    return np.nonzero((lev >= lo) & (lev <= hi))[0]
+
+
+def ring_fov_cut_keep(stem, points, entry, cfg):
+    """Keep mask of RING_FOV_CUT over one RAW Lyft LIDAR_TOP cloud: the points of the rings in rings_in_fov. No draw."""
+    check_entry(stem, entry, points, int(cfg['N_RINGS']))
+    return np.isin(ring_ids(entry['counts']), rings_in_fov(entry['lev'], cfg['TARGET_FOV_DEG'], float(cfg['SPACING_DEG'])))

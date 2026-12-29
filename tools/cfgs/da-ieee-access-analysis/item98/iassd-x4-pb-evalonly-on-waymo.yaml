@@ -1,0 +1,9 @@
+# EVAL-ONLY (ANALYSIS), item 98 phase 1 (experiments_md 20261003_05 §5 item 98): item 97's Waymo-val twin
+# (item97/iassd-pb-evalonly-on-waymo.yaml: rule PB's eval budget 180,224 from Waymo TRAIN, census 38335) with ONE change,
+# the grid's x4 NPOINT_LIST, so that item98/iassd-x4-sourceonly-pb-waymo2nuscenes.yaml's checkpoints are scored on Waymo val.
+# Evaluate on ONE GPU (a 2-GPU Waymo eval dies on the NCCL timeout).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item97/iassd-pb-evalonly-on-waymo.yaml
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286

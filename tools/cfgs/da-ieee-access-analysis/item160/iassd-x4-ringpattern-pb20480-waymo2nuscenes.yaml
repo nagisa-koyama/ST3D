@@ -1,0 +1,17 @@
+# Item 160b (experiments_md 20261003_05 §5 item 160; the paper session's request of 2026-12-26): Table 3's own IA-SSD
+# scan-pattern run on Waymo at its control's point budget. ANALYSIS row. Launched only with this session's user's approval.
+# = item 98's x4 Waymo P, item98/iassd-x4-ringpattern-pb-waymo2nuscenes.yaml (38482 / 39299), with ONE change: the training
+# block's budget (sample_points NUM_POINTS, both mode keys as rule PB writes them) 16,384 -> 20,480, the budget of its
+# equal-density control item98/iassd-x4-latcount-pb-waymo2nuscenes.yaml (38486 / its seed-667 pair). The control's calibration is
+# measured with the budget removed on both sides (HIST_DIST_BEFORE_POINT_BUDGET), so it does not depend on this budget.
+# MODEL (x4 NPOINT_LIST), OPTIMIZATION and the nuScenes eval block (28,672) are unchanged (tests/test_item160b_configs.py).
+# The in-run eval is nuScenes val (beside); the cell is Waymo val, epoch 7, item98/iassd-x4-pb-evalonly-on-waymo.yaml.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-ringpattern-pb-waymo2nuscenes.yaml
+DATA_CONFIG:
+  DATA_PROCESSOR:
+  - {NAME: mask_points_and_boxes_outside_range, REMOVE_OUTSIDE_BOXES: true}
+  - NAME: sample_points
+    NUM_POINTS: {train: 20480, test: 20480}
+  - {NAME: drop_empty_gt_boxes, MIN_POINTS: 1}
+  - NAME: shuffle_points
+    SHUFFLE_ENABLED: {train: true, test: false}

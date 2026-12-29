@@ -397,10 +397,27 @@ def main():
             model_teacher = None
         break
 
+    if cfg.MODEL.get('RANGE_BN', None):
+        # experiments_md 20261003_05 §5 item 60 (ANALYSIS): installed by build_network; per-range batch statistics are
+        # per process, so single GPU and no SyncBN.
+        assert not dist_train and not args.sync_bn, 'RANGE_BN: single GPU, no SyncBN'
+        logger.info('RANGE_BN: %d BatchNorm layers normalize per range, knots %s, thin %s, affine per knot %s', model.n_range_bn,
+                    list(cfg.MODEL.RANGE_BN.KNOTS), cfg.MODEL.RANGE_BN.get('THIN', 32),
+                    bool(cfg.MODEL.RANGE_BN.get('AFFINE_PER_KNOT', False)))
     if args.sync_bn:
+        # 2-GPU rows use SyncBatchNorm (user 2026-11-28; experiments_md 20261003_14 §3). Refused where it would silently
+        # break another normalization path (pcdet/utils/norm_flags.py), e.g. DSNorm, which the elif below would skip.
+        from pcdet.utils.norm_flags import sync_bn_conflicts
+        bad = sync_bn_conflicts(cfg)
+        if bad:
+            raise ValueError('--sync_bn conflicts with: %s' % '; '.join(bad))
         model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model)
         if model_teacher is not None:
             model_teacher = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model_teacher)
+        logger.info('sync_bn: %d BatchNorm layers converted to SyncBatchNorm (%d ranks)%s',
+                    sum(isinstance(m, torch.nn.SyncBatchNorm) for m in model.modules()),
+                    total_gpus if dist_train else 1,
+                    '' if dist_train else '; NOT distributed, so it acts as plain BatchNorm')
     elif cfg.get('SELF_TRAIN', None) and cfg.SELF_TRAIN.get('DSNORM', None):
         model = DSNorm.convert_dsnorm(model)
         if model_teacher is not None:
@@ -427,6 +444,37 @@ def main():
     if args.pretrained_model is not None:
         model.load_params_from_file(filename=args.pretrained_model, to_cpu=dist_train, logger=logger)
         logger.info('pretrained_model %s is loaded to model %s', args.pretrained_model, model.__class__.__name__)
+    if cfg.get('SELF_TRAIN', None) and cfg.SELF_TRAIN.get('MODEL_ADABN', None):
+        # experiments_md 20261003_05 §5 item 126 (absent = unchanged): a DSNorm student that labels for itself starts with
+        # its TARGET statistics re-estimated on the target's TRAIN clouds (AdaBN), its source statistics as stored, before
+        # DDP and the first pseudo-label pass. Function-local import (DDP workers re-run this module).
+        from pcdet.utils.adabn_utils import apply_model_adabn
+        apply_model_adabn(model, cfg, model_teacher is not None, args.ckpt is not None, logger, workers=args.workers,
+                          rank=cfg.LOCAL_RANK)
+    # MODEL.RANGE_AFFINE_BN and OPTIMIZATION.TRAIN_ONLY_BN (ANALYSIS, experiments_md 20261003_05 §5 item 58; absent = unchanged):
+    # a per-range modulation after every BatchNorm, and training of the normalization layers only. Both act after the
+    # pretrained weights are loaded; the optimizer is rebuilt over the trainable modules only (pcdet/utils/bn_only.py).
+    if cfg.MODEL.get('RANGE_AFFINE_BN', None):
+        assert not dist_train, 'RANGE_AFFINE_BN: single GPU only'
+        from pcdet.utils.adabn_range import install_range_affine
+        n_wrapped = install_range_affine(model, cfg.MODEL.RANGE_AFFINE_BN.KNOTS, cfg.DATA_CONFIG.POINT_CLOUD_RANGE)
+        logger.info('RANGE_AFFINE_BN: %d BatchNorm layers wrapped with a per-range affine, knots %s',
+                    n_wrapped, list(cfg.MODEL.RANGE_AFFINE_BN.KNOTS))
+    if cfg.OPTIMIZATION.get('TRAIN_ONLY_BN', False):
+        assert args.ckpt is None, 'TRAIN_ONLY_BN: resuming with --ckpt is not supported'
+        from pcdet.utils.adabn_range import RangeAffine
+        from pcdet.utils.bn_only import freeze_all_but_bn
+        trainable, n_train, n_frozen = freeze_all_but_bn(model, keep_types=(RangeAffine,))
+        optimizer = build_optimizer(trainable, cfg.OPTIMIZATION)
+        logger.info('TRAIN_ONLY_BN: %d parameter tensors train (BatchNorm affine%s), %d frozen; optimizer rebuilt over them',
+                    n_train, ' + per-range affine' if cfg.MODEL.get('RANGE_AFFINE_BN', None) else '', n_frozen)
+    if cfg.MODEL.get('RANGE_BN', None):
+        # experiments_md 20261003_05 §5 item 71: every trainable parameter, the per-knot gamma / beta included, must be in the
+        # optimizer (build_optimizer's layer groups take leaf modules only).
+        from pcdet.models.model_utils.range_bn import optimizer_coverage
+        n_opt, missing = optimizer_coverage(model, optimizer)
+        assert not missing, 'RANGE_BN: %d trainable parameters are not in the optimizer: %s' % (len(missing), missing[:4])
+        logger.info('RANGE_BN: all %d trainable parameter tensors are in the optimizer', n_opt)
     if args.pretrained_model_teacher is not None and model_teacher is not None:
         model_teacher.load_params_from_file(filename=args.pretrained_model_teacher, to_cpu=dist_train, logger=logger)
         logger.info('pretrained_model_teacher %s is loaded to model_teacher %s', args.pretrained_model_teacher,
@@ -511,6 +559,8 @@ def main():
     # Passed only when asked for, because train_model_st does not take it - a distillation run and a
     # self-training run are different trainers, and DISTILL is refused alongside SELF_TRAIN below.
     train_func_kwargs = {}
+    if cfg.get('SELF_TRAIN', None) and args.ckpt is not None:
+        train_func_kwargs['resume_ckpt'] = args.ckpt   # its run holds the pseudo-labels (resume_pseudo_labels)
     if cfg.get('DISTILL', None):
         assert not cfg.get('SELF_TRAIN', None), (
             'DISTILL and SELF_TRAIN cannot both be set: they need different trainers, and the '

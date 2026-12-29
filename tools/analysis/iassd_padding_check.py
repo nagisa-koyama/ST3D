@@ -199,9 +199,12 @@ def main():
             tcfg, _ = calibration_target_config(cfg.DATA_CONFIG_TAR)
             tds, _, _ = build_dataloader(dataset_cfg=tcfg, class_names=cfg.CLASS_NAMES, batch_size=1, dist=False,
                                          workers=0, logger=log, training=False, model_ontology=cfg.get('ONTOLOGY', None))
-            link_point_calibration(ds, tds, num_frames=a.calib_frames, num_bins=blk.get('HIST_DIST_BINS', 50),
+            # As train.py: HIST_DIST_REFERENCE_CFG / HIST_DIST_IN_GRID honoured (absent: the target view, as before).
+            from pcdet.datasets import point_calibration as pcal
+            reference, pc_range = pcal.calibration_reference(blk, ds, tds, logger=log)
+            link_point_calibration(ds, reference, num_frames=a.calib_frames, num_bins=blk.get('HIST_DIST_BINS', 50),
                                    max_dist=blk.get('HIST_DIST_MAX_DIST', 75.0),
-                                   skip_point_budget=blk.get('HIST_DIST_BEFORE_POINT_BUDGET', False))
+                                   skip_point_budget=blk.get('HIST_DIST_BEFORE_POINT_BUDGET', False), pc_range=pc_range)
             print(f'  calibration installed ({a.calib_frames} frames)')
         census(ds, a.frames, hook_budget(ds), npoint1, a.fps_frames, radii, nsamples, label)
         if training:

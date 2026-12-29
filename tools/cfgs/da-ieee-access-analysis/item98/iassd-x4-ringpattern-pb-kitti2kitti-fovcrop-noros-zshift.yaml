@@ -1,0 +1,43 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# KITTI LATTICE row P under the grid's one network. ANALYSIS row (KITTI TRAIN labels train it, KITTI val labels score it).
+# Submitted without asking again once the KITTI oracle 38484 passed its gate (this session's user, 2026-12-06 ~11:50 JST;
+# gate read 2026-12-07 04:07 JST: 79.58 / 69.63 against 75.33 / 65.59).
+# = item98/iassd-x4-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml (the x4 KITTI oracle O 38484: rule PB's K
+# 30429, KITTI cropped to the camera FOV at training and evaluation, no ROS, z shift, the recount, the x4 NPOINT_LIST of the
+# Waymo oracle 38380, KITTI's own mean_size; 152 epochs, global batch 6; x,y,z) with exactly CenterPoint's P change
+# (32283, factorswap-s2/centerpoint-factorswap-s2-p-pattern.yaml, against its oracle 26843):
+#   - DATA_CONFIG.TRAIN_FACTOR_SWAP.RING_THIN, MODE pattern: KITTI's rings nearest nuScenes' HDL-32E vertical lattice
+#     (1.33 deg, published) and one point per kept ring per 0.332 deg azimuth bin (nuScenes TRAIN median step), phases
+#     drawn per frame (kitti_factor_swap.apply_points, training only, on the raw scan before the FOV crop, seeded by the
+#     frame, so every epoch sees the same cut), the values 32283 logged;
+#   - the TRAINING block's budget: rule PB's value for this block, 4,096 (census CPU job 38536 on this file, 1,000 strided
+#     KITTI TRAIN frames in training mode: P99 2,977 points entering the step, median 2,738, max 2,989; the oracle's crop
+#     holds a median 19,188). Every frame is padded, 1.50 copies per distinct point at the median (p10 1.42, p90 1.62).
+#     With 4,096 rows the x4 network's two D-FPS layers (16,384 and 4,096 centres) take every row, copies included
+#     (pointnet2_modules: an input of <= npoint rows is not sampled); ctr_aware layer 3 is the first that selects. To
+#     disclose. The eval block (KITTI val, cropped, 20,480) is the oracle's, unchanged, so O - P is a training-time term.
+# Rule PB item 5 (voxel fallback) is NOT applied. MODEL and OPTIMIZATION are the oracle's.
+# Scored as its oracle: the in-run evaluation on cropped KITTI val at epoch 152 and one re-scoring of epoch 152 with this
+# file, the cell = their mean, Car moderate BEV / 3D AP_R40 at IoU 0.7 (analysis/item98_kitti_row_read.py P <job> 38484).
+# CenterPoint's P 32283 was scored in-run on unperturbed KITTI val the same way.
+# Legal as an analysis row: KITTI clouds and labels train it, as O; the lattice rule's inputs are nuScenes' published spec
+# and its TRAIN azimuth step.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-sourceonly-recount-pb-kitti2kitti-fovcrop-noros-zshift.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        RING_THIN: {MODE: pattern, SPACING_DEG: 1.33, AZ_RES_DEG: 0.332}
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 4096,
+            'test': 4096
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }

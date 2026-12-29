@@ -1,0 +1,16 @@
+# EVAL-ONLY twin for experiments_md 20261003_05 §5 item 133 M (design fixed 2026-12-18 13:10 JST, before any number): the
+# PandaSet-64 O row scored on S'', the target's val thinned by h^eq's OWN training cut (L's RING_FOV_CUT and per-bin rates, recomputed by item 133 V; frame-seeded draws), with and without full AdaBN on S'' TRAIN
+# clouds (adabn_eval.py --stats target reads this DATA_CONFIG_TAR's train split in the eval-mode view, so the statistics clouds
+# are thinned the same way). Base: the row's item 42 eval config, unchanged.
+# Written by analysis/make_item133_configs.py; do not edit by hand. ANALYSIS (target labels score only).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-spin2spin.yaml
+DATA_CONFIG_TAR:
+    RING_FOV_CUT:
+        LABEL_CACHE: /home/koyama/data/pandaset_rings/v1
+        SPACING_DEG: 1.33
+        TARGET_FOV_DEG: [-30.67, 10.67]
+        APPLY_AT_EVAL: True
+    EVAL_FACTOR_SWAP:
+        RANGE_KEEP:
+            EDGES: [0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5, 12.0, 13.5, 15.0, 16.5, 18.0, 19.5, 21.0, 22.5, 24.0, 25.5, 27.0, 28.5, 30.0, 31.5, 33.0, 34.5, 36.0, 37.5, 39.0, 40.5, 42.0, 43.5, 45.0, 46.5, 48.0, 49.5, 51.0, 52.5, 54.0, 55.5, 57.0, 58.5, 60.0, 61.5, 63.0, 64.5, 66.0, 67.5, 69.0, 70.5, 72.0, 73.5, 75.0]
+            RATE: [0.423011, 0.227617, 0.341023, 0.361731, 0.353912, 0.287012, 0.269876, 0.228727, 0.192027, 0.172549, 0.155139, 0.141819, 0.126039, 0.109442, 0.100841, 0.096644, 0.094032, 0.090527, 0.087417, 0.085832, 0.086275, 0.084158, 0.086407, 0.087696, 0.085409, 0.085797, 0.086103, 0.084055, 0.083065, 0.084191, 0.085769, 0.083174, 0.082662, 0.081002, 0.081463, 0.081523, 0.079738, 0.084104, 0.08425, 0.08371, 0.081223, 0.080648, 0.08002, 0.082236, 0.083309, 0.081949, 0.081078, 0.082657, 0.085189, 0.082764]

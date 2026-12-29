@@ -1,0 +1,9 @@
+# EVAL-ONLY (ANALYSIS), item 98 phase 3 (experiments_md 20261003_05 §5 item 98): scores the x4 Lyft-40 rows P / L / C1,
+# whose training configs evaluate on nuScenes in-run (their DATA_CONFIG_TAR stays nuScenes, where C1 / L measure their
+# density target), on Lyft-40 val exactly as their oracle O is scored. It IS the x4 Lyft-40 oracle's config
+# (item98/iassd-x4-oracle-pb-lyft40.yaml, 38489), unchanged: its eval block (Lyft-40 val, LIDAR_CONFIG 40, all objects, KITTI
+# metric, rule PB's 69,632 from Lyft-40 TRAIN, census 38485) and its MODEL, which each row's MODEL equals
+# (analysis/item98_lyft_rows_checks.py). A separate file only so that the rows' scorings write under their own output name.
+# Never trained on. Evaluate on ONE GPU (analysis/eval_checkpoint.sh). CenterPoint's P / L / C1 30312 / 32273 / 30313 were
+# scored on Lyft-40 val the same way, by eval twins carrying the oracle's eval block (E2 31985, 32275).
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-oracle-pb-lyft40.yaml

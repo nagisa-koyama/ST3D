@@ -1,0 +1,13 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3 first rows:
+# the Waymo LATTICE row P under the grid's one network. ANALYSIS row. This session's user approved Waymo's P / L / C1 at seed
+# 666 on 2026-12-06 (1 GPU x 6, one seed first).
+# = iassd-ringpattern-pb-waymo2nuscenes.yaml (rule PB's W->N P 30413: Waymo TOP thinned to nuScenes' ring pattern, TRAIN
+# budget 16,384, nuScenes eval block 28,672; 7 epochs, global batch 6; x,y,z) with ONE change: the x4 NPOINT_LIST of the
+# Waymo oracle item98/iassd-x4-sourceonly-pb-waymo2nuscenes.yaml (38380). Rule PB item 5 (voxel fallback) is NOT applied.
+# The in-run eval is nuScenes val; the cell is the Waymo-val scoring with item98/iassd-x4-pb-evalonly-on-waymo.yaml after
+# training (1 GPU, twice), as the oracle's.
+_BASE_CONFIG_: cfgs/da-ieee-access-pointrcnn/iassd-ringpattern-pb-waymo2nuscenes.yaml
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            NPOINT_LIST: [[16384], [4096], [2048], [1024], [-1], [1024]]   # the authors' Waymo backbone (x4), as W2 28286

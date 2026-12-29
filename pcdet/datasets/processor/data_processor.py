@@ -541,7 +541,42 @@ class DataProcessor(object):
                                    self.per_bin_sample_rate(config, 'bg')[indexes])
         points_mask = np.random.rand(len(points)) < sample_rate
         data_dict['points'] = points[points_mask]
+        if config is not None and config.get('DROP_EMPTIED_GT_BOXES', False):
+            data_dict = self.drop_gt_boxes_emptied(points, data_dict, int(config.get('EMPTIED_MIN_POINTS', 1)))
         return data_dict
+
+    def drop_gt_boxes_emptied(self, points_before, data_dict, min_points=1):
+        """Training only: drop the POSITIVE gt boxes that held at least `min_points` of `points_before` and hold fewer of the
+        current points, i.e. the boxes this thinning emptied (sample_points_hist_based's opt-in DROP_EMPTIED_GT_BOXES).
+
+        A box already under `min_points` before the thinning is kept, as the unthinned row trains it. `drop_empty_gt_boxes`
+        drops those too: on PandaSet's accumulated cloud about 0.4 Car boxes per frame hold no point before any thinning, so
+        listing it after the thinning made item 151's identity check fail on gt_boxes in 11 of 40 frames (experiments_md
+        20261003_05 §5 item 151, job 42473). Degenerate boxes are kept, as without the step. Classes come from column 7
+        (gt_names is misaligned after the processor's range mask). No random draw, so the kept points are unchanged.
+        """
+        boxes = data_dict.get('gt_boxes', None)
+        if not self.training or boxes is None or len(boxes) == 0:
+            return data_dict
+        boxes = np.asarray(boxes)
+        positive = boxes[:, 7] > 0 if boxes.shape[1] > 7 else np.ones(len(boxes), dtype=bool)
+        valid = (boxes[:, 3:6] > 1e-3).all(axis=1)
+        before = self.points_per_box(points_before, boxes, valid)
+        after = self.points_per_box(data_dict['points'], boxes, valid)
+        emptied = positive & valid & (before >= min_points) & (after < min_points)
+        data_dict['gt_boxes'] = data_dict['gt_boxes'][~emptied]
+        return data_dict
+
+    @staticmethod
+    def points_per_box(points, boxes, valid):
+        """Points inside each box (0 for the boxes `valid` excludes, which never reach the geometry kernel)."""
+        counts = np.zeros(len(boxes), dtype=np.int64)
+        if valid.any() and len(points):
+            from ...ops.roiaware_pool3d import roiaware_pool3d_utils
+            counts[valid] = roiaware_pool3d_utils.points_in_boxes_cpu(
+                np.ascontiguousarray(points[:, 0:3], dtype=np.float32),
+                np.ascontiguousarray(boxes[valid, :7], dtype=np.float32)).sum(axis=1)
+        return counts
 
     def drop_empty_gt_boxes(self, data_dict=None, config=None):
         """Training only: drop POSITIVE gt boxes holding fewer than MIN_POINTS (default 1) of the current points.

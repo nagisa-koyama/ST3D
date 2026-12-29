@@ -1,0 +1,48 @@
+# Item 98 (experiments_md 20261003_05 §5 item 98; IA-SSD's training-time factor swaps on Fig. 1's grid), phase 3: the
+# Lyft-64 DENSITY row C1 under the grid's one network. ANALYSIS row (Lyft-64 TRAIN labels train it, as its oracle). Lyft-64's
+# only first-priority cell (no P / L: its lattice cannot be measured). Submitted without asking again once the Lyft-64 oracle
+# 38490 passed its gate (this session's user, 2026-12-06 ~11:50 JST; gate 64.14 / 45.12 against 57.34 / 35.28).
+# = item98/iassd-x4-oracle-pb-lyft64.yaml (the x4 Lyft-64 oracle O 38490: CenterPoint O_L64 31976's data, LIDAR_CONFIG 64,
+# SHIFT_COOR 2.04, 3,402 TRAIN frames, Lyft-64 val as the eval block at 110,592, 30 epochs, MODEL = the x4 Waymo oracle
+# 38380's with Lyft-64's own mean_size) with exactly CenterPoint's D change (31977, factorswap-lyft64/
+# centerpoint-factorswap-lyft64-d-density.yaml, against its oracle 31976), and what follows from it on IA-SSD:
+#   - POINT_CALIB_TAR nuscenes and the two FIXED histogram files 31977 used (CPU job 31957, factorswap_pl_stats.py: this
+#     source in training mode, nuScenes TRAIN through the eval-mode view of 30313's target block; 50 bins to 75 m). Fixed
+#     files, as 31977, because the on-the-fly path measures the target on DATA_CONFIG_TAR, which here is Lyft-64 val.
+#     md5 f64257c4... (lyft64) / 92b55309... (nuscenes), both written 2026-11-06 12:53, before 31977 started (14:50).
+#   - the training processor: per-bin global thinning (sample_points_hist_based, MIN_HIST_BIN_FRACTION 0.01) BEFORE the
+#     budget, then the recount (drop_empty_gt_boxes) after it, the IA-SSD family's order (iassd-global-recount-pb-lyft40-
+#     lyft2nuscenes.yaml); CenterPoint's is mask -> shuffle -> thinning -> recount -> voxels. The thinning draws per point,
+#     so the order against the shuffle does not matter. No HIST_DIST_BEFORE_POINT_BUDGET: nothing is measured at startup.
+#   - the TRAINING block's budget: rule PB's value for this block, 53,248 (census CPU job 38512 on this file, 1,000 strided
+#     Lyft-64 TRAIN frames in training mode: P99 50,377 points entering the step, median 21,738, mean 24,283; CenterPoint
+#     D's histograms predict a mean of 24,719). The tail is long (p90 35,165, max 62,348), so the median frame is padded
+#     with ~2.45 copies per distinct point (p10 1.51, p90 2.98), as rule PB's C1 rows already are (Waymo 2.86, Lyft-40
+#     1.94). The eval block (Lyft-64 val, 110,592 from Lyft-64 TRAIN, census 38485) is the oracle's, unchanged, so O - C1
+#     is a training-time term.
+# Rule PB item 5 (voxel fallback) is NOT applied. MODEL and OPTIMIZATION are the oracle's.
+# Scored as its oracle: the in-run evaluation on Lyft-64 val at epoch 30 and one re-scoring of epoch 30 with this file,
+# the cell = their mean (analysis/item98_lyft_row_read.py L64 C1 <job> 38490).
+# Legal as an analysis row: Lyft-64 clouds and labels train it, as O; the density target is nuScenes TRAIN clouds.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item98/iassd-x4-oracle-pb-lyft64.yaml
+DATA_CONFIG:
+    POINT_CALIB_TAR: nuscenes
+    HIST_DIST_LYFT_PATH: /home/koyama/data/factorswap_lyft/hist_dist_lyft64_train.npy
+    HIST_DIST_NUSCENES_PATH: /home/koyama/data/factorswap_lyft/hist_dist_nuscenes_train.npy
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.01
+        - NAME: sample_points
+          NUM_POINTS: {
+            'train': 53248,
+            'test': 53248
+          }
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1     # = MIN_POINTS_OF_GT (default 1), the zero-point filter's threshold
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }

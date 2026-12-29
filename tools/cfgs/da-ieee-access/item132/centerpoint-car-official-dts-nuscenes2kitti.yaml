@@ -1,0 +1,186 @@
+# experiments_md 20261003_05 §5 item 132 A2: DTS on N->K at its RELEASED settings, every value but the model as released.
+# ANALYSIS ONLY, never a method row (its start was trained with ROS [0.75, 1.0] and chosen on KITTI val).
+# Starts from the DTS start's best epoch (--pretrained_model and --pretrained_model_teacher both
+# /storage/item132/dts_n2k/start/start_best.pth, picked by analysis/item131_O_start_pick.py).
+#
+# Source: WoodwindHu/DTS @ 4aad196, tools/cfgs/da-nuscenes-kitti_models/secondiou_dts/dts.yaml (copy:
+# /home/koyama/data/released_repos/DTS), on item 51's port (pcdet/utils/dts_utils.py, DTS_VIEWS, SELF_TRAIN.DTS), with item
+# 51's recorded departures (rings from KITTI's stored order; the teacher's view is augmented too; the object loss averaged
+# over the batch; nodes = CenterHead's decoded boxes; features = a rotated 7 x 7 BEV pool, the student not detached).
+# The model stays CenterPoint, one class; the cuts 0.6 / 0.6 are the same numbers on CenterHead's class score (the release
+# applies them to SECOND-IoU's IoU score).
+#   - target only, 10 epochs, LR 0.0015; pseudo-labels ONCE at epoch 0 from the frozen start (UPDATE_PSEUDO_LABEL [0],
+#     interval 100); no memory ensemble, PROG_AUG off;
+#   - views: the student keeps each of KITTI's 64 rings with p 0.75, the teacher draws its own 0.75 mask (TEACHER_RBRS);
+#   - the student's augmentation as released; EMA 0.999; OGA 0.3 x (0.6 inter + 0.4 GLR) + 0.05 object, match IoU 0.1;
+#   - post-processing SCORE_THRESH 0.2, NMS 0.01 at both blocks of the student and of the frozen teacher;
+#   - global batch 32 = 4 GPUs x 8 (BATCH=32 at the launcher); every epoch scored in-run.
+# Test: tests/test_item132_official_settings.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item132/centerpoint-car-official-dts-start-nuscenes2kitti.yaml
+
+DATA_CONFIG_TAR:
+    USE_PSEUDO_LABEL: True
+    DTS_VIEWS:
+        NUM_BEAMS: 64
+        KEEP_PROB: 0.75
+        TEACHER_KEEP_PROB: 0.75
+
+    DATA_AUGMENTOR:
+        DISABLE_AUG_LIST: ['placeholder']
+        AUG_CONFIG_LIST:
+            - NAME: random_object_scaling
+              SCALE_UNIFORM_NOISE: [0.95, 1.05]
+
+            - NAME: random_object_rotation
+              ROT_PROB: 0.8
+              ROT_UNIFORM_NOISE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_flip
+              ALONG_AXIS_LIST: ['x', 'y']
+
+            - NAME: random_world_rotation
+              WORLD_ROT_ANGLE: [-0.78539816, 0.78539816]
+
+            - NAME: random_world_scaling
+              WORLD_SCALE_RANGE: [0.95, 1.05]
+
+MODEL:
+    DENSE_HEAD:
+        POST_PROCESSING:
+            SCORE_THRESH: 0.2
+
+    POST_PROCESSING:
+        SCORE_THRESH: 0.2
+
+OPTIMIZATION:
+    NUM_EPOCHS: 10
+    LR: 0.0015
+    NUM_EPOCHS_TO_EVAL: 10
+
+SELF_TRAIN:
+    TEACHER_IS_STUDENT: False
+    FROZEN_TEACHER_SINGLE_PASS: True
+    EPOCH_FOLLOWS: target
+
+    SCORE_THRESH: [0.6]
+    NEG_THRESH: [0.6]
+    UPDATE_PSEUDO_LABEL: [0]
+    UPDATE_PSEUDO_LABEL_INTERVAL: 100
+    INIT_PS: None
+
+    SRC:
+        USE_DATA: False
+        USE_GRAD: False
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    TAR:
+        USE_DATA: True
+        LOSS_WEIGHT: 1.0
+        BACKWARD_TOGETHER: True
+
+    PROG_AUG:
+        ENABLED: False
+        UPDATE_AUG: [5, 10, 20, 25]
+        SCALE: 1.1
+
+    MEMORY_ENSEMBLE:
+        ENABLED: False
+
+    DTS:
+        EMA_MODEL_ALPHA: 0.999
+        CONSISTENCY_LOSS: {
+            'inter_graph_loss_weight': 0.3,
+            'GLR_loss_weight': 0.4,
+            'object_loss_weight': 0.05
+        }
+        INTER_GRAPH_THRESHOLD: 0.1
+        GRAPH_MATRIX_REWEIGHT: True
+        TEMPERATURE: 13.0
+        GRID_SIZE: 7
+        STUDENT_NODES: {TOPK: 9000, NMS_THRESH: 0.8, POST_MAX: 512}
+        TEACHER_NODES: {TOPK: 1024, NMS_THRESH: 0.7, POST_MAX: 100}
+
+    # The frozen teacher that makes the epoch-0 pseudo-labels (the DTS start, --pretrained_model_teacher): the student's
+    # architecture, one class, the released post-processing (SCORE_THRESH 0.2, NMS 0.01).
+    MODEL_TEACHER:
+        CLASS_NAMES: ['Car']
+        ONTOLOGY: 'kitti'
+        NAME: CenterPoint
+
+        VFE:
+            NAME: MeanVFE
+
+        BACKBONE_3D:
+            NAME: VoxelResBackBone8x
+
+        MAP_TO_BEV:
+            NAME: HeightCompression
+            NUM_BEV_FEATURES: 256
+
+        BACKBONE_2D:
+            NAME: BaseBEVBackbone
+
+            LAYER_NUMS: [5]
+            LAYER_STRIDES: [1]
+            NUM_FILTERS: [128]
+            UPSAMPLE_STRIDES: [2]
+            NUM_UPSAMPLE_FILTERS: [256]
+
+        DENSE_HEAD:
+            NAME: CenterHead
+            CLASS_AGNOSTIC: False
+
+            CLASS_NAMES_EACH_HEAD: [
+                ['Car'],
+            ]
+
+            SHARED_CONV_CHANNEL: 64
+            USE_BIAS_BEFORE_NORM: True
+            NUM_HM_CONV: 2
+            SEPARATE_HEAD_CFG:
+                HEAD_ORDER: ['center', 'center_z', 'dim', 'rot']
+                HEAD_DICT: {
+                    'center': {'out_channels': 2, 'num_conv': 2},
+                    'center_z': {'out_channels': 1, 'num_conv': 2},
+                    'dim': {'out_channels': 3, 'num_conv': 2},
+                    'rot': {'out_channels': 2, 'num_conv': 2},
+                }
+
+            TARGET_ASSIGNER_CONFIG:
+                FEATURE_MAP_STRIDE: 4
+                NUM_MAX_OBJS: 500
+                GAUSSIAN_OVERLAP: 0.1
+                MIN_RADIUS: 2
+
+            LOSS_CONFIG:
+                LOSS_WEIGHTS: {
+                    'cls_weight': 1.0,
+                    'loc_weight': 2.0,
+                    'code_weights': [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+                }
+
+            POST_PROCESSING:
+                SCORE_THRESH: 0.2
+                POST_CENTER_LIMIT_RANGE: [-75.2, -75.2, -2, 75.2, 75.2, 4]
+                MAX_OBJ_PER_SAMPLE: 500
+                NMS_CONFIG:
+                    NMS_TYPE: nms_gpu
+                    NMS_THRESH: 0.01
+                    NMS_PRE_MAXSIZE: 4096
+                    NMS_POST_MAXSIZE: 500
+
+        POST_PROCESSING:
+            RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+
+            SCORE_THRESH: 0.2
+            OUTPUT_RAW_SCORE: False
+
+            EVAL_METRIC: kitti
+
+            NMS_CONFIG:
+                MULTI_CLASSES_NMS: False
+                NMS_TYPE: nms_gpu
+                NMS_THRESH: 0.01
+                NMS_PRE_MAXSIZE: 4096
+                NMS_POST_MAXSIZE: 500

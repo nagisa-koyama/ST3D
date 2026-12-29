@@ -1,0 +1,30 @@
+# P_s->P_f accumulation at the method rule's depth (experiments_md T05 §5 item 138 (h); rule M0-M7 confirmed by the user
+# 2026-12-20: 「a よし / ps->pf 学習を始める / IASSD そのまま」).
+# M1: the voxel limit is 150,000 at training and at test (OpenPCDet's single-frame Waymo setting at this grid; a compute
+# limit comes from the deployment environment, and every detector is deployed on single target sweeps).
+# M4: N* = 14 in PandarGT's cone, N_cap = 2 at 150,000 (stored V1 summary, depth_sensitivity_20261017) -> depth 2.
+# Replaces 29327 / 29602 (MAX_SWEEPS 4 at 250,000, set 2026-09-28 for a comparison between runs, not a resource).
+# Everything else is the parent's: 115 epochs, per-object motion compensation, x y z, the 2 GPU x 3 layout.
+_BASE_CONFIG_: cfgs/da-ieee-access-b1/centerpoint-accum-pandaset-spin2flash-115ep.yaml
+
+DATA_CONFIG:
+    MAX_SWEEPS: 2
+
+    # Restated in full because YAML lists replace; only MAX_NUMBER_OF_VOXELS differs from the parent.
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 10
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 150000,
+            'test': 150000
+          }
