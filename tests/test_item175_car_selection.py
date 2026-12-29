@@ -1,0 +1,67 @@
+"""Item 175's selections (experiments_md 20261003_05 §5 item 175). CPU only, no data files."""
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools')); sys.path.insert(0, str(ROOT / 'tools' / 'analysis'))
+import _init_path  # noqa: F401,E402
+import item175_car_selection as m  # noqa: E402
+
+
+def anno(boxes, names, scores=None, heights=50.0):
+    n = len(boxes)
+    a = dict(name=np.array(names), bbox=np.tile([0.0, 0.0, 50.0, heights], (n, 1)), occluded=np.zeros(n), truncated=np.zeros(n),
+             alpha=np.full(n, -10.0), location=np.stack([-boxes[:, 1], -boxes[:, 2] + boxes[:, 5] / 2, boxes[:, 0]], 1),
+             dimensions=boxes[:, [3, 5, 4]], rotation_y=-boxes[:, 6] - np.pi / 2)
+    if scores is not None:
+        a['score'] = np.array(scores, float)
+    return a
+
+
+def test_count_points_rotated_box():
+    box = np.array([[10.0, 5.0, 0.0, 4.0, 2.0, 1.5, np.pi / 2]])          # long side along y
+    xyz = np.array([[10.0, 6.9, 0.0], [11.9, 5.0, 0.0], [10.9, 5.0, 0.7], [10.0, 5.0, 0.8]])
+    assert m.count_points(xyz, box).tolist() == [2]
+    assert m.count_points(np.zeros((0, 3)), box).tolist() == [0] and len(m.count_points(xyz, box[:0])) == 0
+
+
+def test_a_detection_inherits_the_value_of_the_car_it_overlaps():
+    iou = np.array([[0.6, 0.0], [0.4, 0.1], [0.0, 0.0]])
+    assert m.inherit([3, 3, 3], [100, 7], iou).tolist() == [100, 3, 3]
+    assert m.inherit([3], [], np.zeros((1, 0))).tolist() == [3]
+
+
+def test_restrict_ignores_gt_drops_detections_and_leaves_dontcare():
+    gt = dict(name=np.array(['Car', 'Car', 'Van', 'DontCare']), bbox=np.zeros((4, 4)))
+    dt = dict(name=np.array(['Car', 'Car']), score=np.array([0.9, 0.2]), frame_id='x')
+    g, d = m.restrict(gt, dt, [True, False, True], [False, True])
+    assert list(g['name']) == ['Car', 'Van', 'Van', 'DontCare'] and list(d['score']) == [0.2]
+    assert list(gt['name'])[1] == 'Car' and len(dt['name']) == 2, 'the inputs stay as they were'
+
+
+def test_all_selection_counts_what_moderate_ignores_and_view25_uses_the_image_rule():
+    import kitti_eval_cpu
+    off = kitti_eval_cpu.load_official_eval()
+    b = np.array([[10.0, 0, 0, 4, 2, 1.6, 0], [20.0, 0, 0, 4, 2, 1.6, 0], [60.0, 0, 0, 4, 2, 1.6, 0], [0.0, 20, 0, 4, 2, 1.6, 0]])
+    g = anno(b, ['Car'] * 4); g['occluded'] = np.array([0, 3, 0, 0.0]); g['bbox'][2, 3] = 19.0
+    d = anno(b, ['Car'] * 4, [0.9] * 4)
+    v = (g, d, b, b, np.array([500, 5, 0, 20]), np.array([500, 5, 0, 20]), np.eye(4))
+    n = lambda name: off.clean_data(*m.selection('kitti', name, v), 0, 1)[0]  # noqa: E731
+    assert n('metric') == 2 and n('all') == 4
+    assert n('view25') == 2, 'the car at 60 m is 19 px high and the one at the side is out of view'
+    assert abs(m.image_height(b)[2] - 721.5377 * 1.6 / 60) < 1e-6
+    assert n('p4') == 1 and n('p1') == 0, 'bins hold the metric\'s cars only: the occluded one stays ignored'
+    assert n('r1') == 1 and n('r2') == 1 and n('r4') == 0
+
+
+def test_bins_partition_the_metric_cars():
+    pts = np.array([0, 1, 9, 10, 49, 50, 199, 200, 999, 1000])
+    k = [np.sum((pts >= lo) & (pts < hi)) for lo, hi in zip(m.P_EDGES[:-1], m.P_EDGES[1:])]
+    assert k == [1, 2, 2, 2, 2, 1] and sum(k) == len(pts)
+
+
+def test_parse_reads_the_moderate_column():
+    t = 'Car AP_R40@0.70, 0.70, 0.70:\nbbox AP:1, 2, 3\nbev  AP:4.5, 5.5, 6\n3d   AP:7, 8, 9\nCar AP_R40@0.70, 0.50, 0.50:\nbbox AP:1, 2, 3\nbev  AP:14, 15, 16\n3d   AP:17, 18, 19\n'
+    assert m.parse(t) == {'bev07': 5.5, '3d07': 8.0, 'bev05': 15.0, '3d05': 18.0}
