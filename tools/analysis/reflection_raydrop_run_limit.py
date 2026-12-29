@@ -23,7 +23,7 @@ import reflection_raydrop_m1 as M
 LONGEST = 100
 LIMITS = [('slots', k) for k in (1, 2, 3, 4, 6, 8, 16, 32)] + [('angle', a) for a in (0.33, 0.66, 1.32, 2.64)] \
     + [('width', w) for w in (0.1, 0.25, 0.5, 1.0, 2.0)]
-SENSORS = ('nuscenes', 'kitti', 'waymo', 'pandar64')
+SENSORS = ('nuscenes', 'kitti', 'waymo', 'pandar64')      # the default; `pandargt` on request (item 172)
 
 
 def counted(kind, limit, count, r, d0):
@@ -49,12 +49,13 @@ def main():
     ap.add_argument('--out_dir', default='/home/koyama/data/reflection_m1/run_limit')
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--smoke', type=int, default=0)
+    ap.add_argument('--sensors', nargs='+', default=list(SENSORS), help='the source nuscenes first')
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
     M.MAX_RUN = LONGEST                      # before the pool forks: every run is kept, the limits apply below
     out = dict(limits=LIMITS, longest=LONGEST, sensors={})
     with Pool(a.workers) as pool:
-        for sensor in SENSORS:
+        for sensor in a.sensors:
             t0 = time.time()
             (frames, _), _ = M.DRAWS[sensor](np.random.default_rng(M.SEED), 'spread')
             frames = frames[:a.smoke] if a.smoke else frames
@@ -84,9 +85,9 @@ def main():
         for kind, lim in LIMITS:
             key = '%s %g' % (kind, lim)
             print('\n%s, %s' % (cname, key))
-            for s in SENSORS:
+            for s in a.sensors:
                 print('  h %-9s' % s + ' '.join('%6.3f' % (S[s]['cells']['%d,%d' % (b, c)]['h'][key] or 0) for b in range(7)))
-            for s in SENSORS[1:]:
+            for s in a.sensors[1:]:
                 e = [M.excess_drop(S['nuscenes']['cells']['%d,%d' % (b, c)]['h'][key] or 0,
                                    S[s]['cells']['%d,%d' % (b, c)]['h'][key] or 0) for b in range(7)]
                 print('  e %-9s' % s + ' '.join('%+6.3f' % x for x in e))

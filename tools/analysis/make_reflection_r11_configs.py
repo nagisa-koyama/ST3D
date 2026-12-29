@@ -29,6 +29,38 @@ ROWS = {   # M1 sensor: (directory, oracle config, oracle line, sensor line)
 }
 
 
+def write_pandargt(cfgv, stats_path, agg, m1_path):
+    """Item 172: the threshold row alone on PandaSet's forward raster sensor, beside item 73's rows."""
+    text = [
+        'ANALYSIS training row, item 172 (experiments_md 20261003_05 §5; approved by the user 2026-12-29): the PandarGT '
+        'oracle R1\'s recipe (29328 / 29603: 115 epochs, 1 GPU, batch 6) with ONE factor of its TRAINING data at the '
+        'nuScenes value, training only (TRAIN_FACTOR_SWAP.REFLECTION_DROP, pcdet/datasets/reflection_drop.py), scored '
+        'in-run on UNPERTURBED val in the 60-deg cone, rule A by the CPU successor. Term = AP(R1) - AP(this row) at the '
+        'same seed, Car BEV R40 IoU 0.7. Target TRAIN labels train this row: labelled analysis, never a method.',
+        'This arm: missing returns, item 35g\'s threshold model. In each (range bin, height class) with E > 0 the returns '
+        'with intensity < T are dropped and those at exactly T with probability Q, so the darkest share E goes.',
+        'E = (h_nuS - h_T) / (1 - h_T), h the share of missing returns on one surface (at most 4 azimuth steps) from %s, '
+        'the sensor\'s back-and-forth sweeps taken as its lines (pandargt_sweeps.py); applied where E > 0 and both '
+        'sensors have >= 2,000 eligible slots in the cell (else 0). Bins 0-10, 10-20, 20-30, 30-40, 40-50, 50-60, 60-75 '
+        'm about PandarGT\'s own origin; classes ground |dz| <= 0.3 m, above-ground 0.3-3.0 m over the frame\'s '
+        'label-free ground plane; the rest untouched.' % m1_path,
+        'T / Q from %s (tools/analysis/reflection_r11_stats.py). Expected dropped share of all returns %.4f; untouched '
+        'share %.3f (on those frames).' % (stats_path, agg['expected_drop_share'], agg['untouched_share']),
+    ]
+    lines = []
+    for para in text:
+        lines += textwrap.wrap(para, width=118, initial_indent='# ', subsequent_indent='# ',
+                               break_long_words=False, break_on_hyphens=False)
+    lines += ['_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-pandaset-flash2flash.yaml', 'DATA_CONFIG:',
+              '  TRAIN_FACTOR_SWAP:', '    REFLECTION_DROP:', '      MODE: threshold']
+    for k in ('E', 'T', 'Q'):
+        lines.append('      %s:' % k)
+        lines += ['        %s: [%s]' % (c, ', '.join(fmt(v) for v in cfgv[k][c])) for c in ('ground', 'above')]
+    path = os.path.join(A, 'item73', 'centerpoint-item73-r11-reflection.yaml')
+    open(path, 'w').write('\n'.join(lines) + '\n')
+    return path
+
+
 def fmt(v):
     return 'null' if v is None else repr(float(v))
 
@@ -86,6 +118,10 @@ def main():
     ap.add_argument('--stats', default='/home/koyama/data/reflection_r11/r11_stats.json')
     a = ap.parse_args()
     st = json.load(open(a.stats))
+    if 'pandargt' in st['targets']:
+        t = st['targets']['pandargt']
+        print(write_pandargt(t['configs']['threshold'], a.stats, t['aggregate'], st['m1']))
+        return
     for sensor in ROWS:
         t = st['targets'][sensor]
         for mode in ('threshold', 'random'):

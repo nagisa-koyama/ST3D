@@ -368,9 +368,13 @@ class PandasetDataset(DatasetTemplate):
             # TRAIN_FACTOR_SWAP.REFLECTION_DROP (R11 / R11r, experiments_md 20261003_05 §5 item 35g; absent = unchanged):
             # in PandaSet ego axes about the fitted sensor origin (M1's frame), before the axis swap, SHIFT_COOR and any
             # augmentation; keyed by (sequence, frame). The boxes it empties fall to prepare_data's recount.
+            # The origin is the device's own: Pandar64's, or PandarGT's for LIDAR_DEVICE 1 (item 172).
             from .pandaset_rings import ORIGIN
+            from .pandargt_sweeps import ORIGIN_GT
             from ..reflection_drop import keep_mask
-            keep = keep_mask(np.asarray(ego_points, dtype=np.float64) - ORIGIN, points_int, swap['REFLECTION_DROP'],
+            assert device in (0, 1), 'REFLECTION_DROP needs one device (LIDAR_DEVICE 0 or 1), got %s' % device
+            origin = ORIGIN_GT if device == 1 else ORIGIN
+            keep = keep_mask(np.asarray(ego_points, dtype=np.float64) - origin, points_int, swap['REFLECTION_DROP'],
                              '%s/%02d' % (info['sequence'], int(info['frame_idx'])))[0]
             ego_points, points_int = ego_points[keep], points_int[keep]
         # Pandaset ego coordinates are:

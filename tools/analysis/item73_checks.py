@@ -16,6 +16,7 @@ raises (exit 1). Row 8 (intensity) is checked by item72_intensity_checks.py --ta
        GT_DIM_SCALE   Car dims x the factor, bottoms kept; points unchanged
        GT_IGNORE_*    only Car labels become -99 after prepare_data; points and boxes unchanged
        REGION_THIN    points inside the enlarged boxes unchanged, outside kept near 1/2
+       REFLECTION_DROP (item 172) dropped returns are the darkest of their cell, none outside the cells, share near E
      plus, after prepare_data, positive and ignored box counts against the oracle (the target side).
   4. EVALUATION PATH: DATA_CONFIG_TAR equal to the oracle's; --frames strided val frames equal; the row's training block
      in evaluation mode equal (the key is training-gated).
@@ -132,6 +133,8 @@ def identity_form(cfg):
         s.GT_IGNORE_BY_RANGE.KEEP = [1.0] * len(s.GT_IGNORE_BY_RANGE.KEEP)
     elif arm == 'REGION_THIN':
         s.REGION_THIN.KEEP = 1.0
+    elif arm == 'REFLECTION_DROP':
+        s.REFLECTION_DROP.E = {k: [0.0] * len(v) for k, v in s.REFLECTION_DROP.E.items()}
     return c, arm
 
 
@@ -164,6 +167,34 @@ def rows_kept_whole(o, s):
     return all(j >= 0 for j in js) and all(b > a for a, b in zip(js, js[1:]))
 
 
+@contextlib.contextmanager
+def spy_reflection():
+    """Record what the loader hands REFLECTION_DROP and the mask it gets back."""
+    from pcdet.datasets import reflection_drop as R
+    calls, orig = [], R.keep_mask
+
+    def spy(xyz, inten, cfg, key):
+        keep, cell = orig(xyz, inten, cfg, key)
+        calls.append(dict(keep=keep, cell=cell, inten=np.asarray(inten, dtype=np.float64)))
+        return keep, cell
+    R.keep_mask = spy
+    try:
+        yield calls
+    finally:
+        R.keep_mask = orig
+
+
+def reflection_frame_ok(call, sub, per_bin):
+    from pcdet.datasets import reflection_drop as R
+    cell, keep, inten = call['cell'], call['keep'], call['inten']
+    v, c = cell >= 0, np.where(cell >= 0, cell, 0)
+    E, T = R.check_cfg(sub), np.nan_to_num(R._table(sub, 'T'), nan=-np.inf)
+    n = np.bincount(cell[v], minlength=R.N_BINS * 2)
+    per_bin[len(per_bin)] = (n, np.bincount(cell[v & ~keep], minlength=R.N_BINS * 2))
+    return bool(keep[~v].all() and not ((~keep) & (inten > T[c])).any()
+                and not (keep & v & (E[c] > 0) & (inten < T[c])).any())
+
+
 def changes_check(cfg, oracle, o_off, n=10):
     s_ds = build(cfg, cfg.DATA_CONFIG, aug_off=True)
     swap = cfg.DATA_CONFIG.TRAIN_FACTOR_SWAP
@@ -171,10 +202,12 @@ def changes_check(cfg, oracle, o_off, n=10):
     idx = strided(len(o_off), n)
     ok_rows, per_bin, notes = 0, {}, []
     pos_o = pos_s = ign_o = ign_s = 0
+    fg = np.zeros(2)
     for i in idx:
-        ro, rs = raw_input(o_off, i), raw_input(s_ds, i)
+        with spy_reflection() as calls:
+            ro, rs = raw_input(o_off, i), raw_input(s_ds, i)
         po, ps = ro['points'], rs['points']
-        if arm in ls.ARMS or arm == 'REGION_THIN':
+        if arm in ls.ARMS or arm in ('REGION_THIN', 'REFLECTION_DROP'):
             ok_rows += rows_kept_whole(po, ps)
         if arm == 'RANGE_KEEP':
             b = ls._bins(po, swap.RANGE_KEEP.EDGES)
@@ -210,6 +243,11 @@ def changes_check(cfg, oracle, o_off, n=10):
             notes.append(np.array_equal(po[inside_o], ps[inside_s]))
             per_bin.setdefault(0, [0, 0])
             per_bin[0][0] += int((~inside_o).sum()); per_bin[0][1] += int((~inside_s).sum())
+        elif arm == 'REFLECTION_DROP':
+            assert len(calls) == 1, 'the arm ran %d times on one frame' % len(calls)
+            notes.append(np.array_equal(ps, po[calls[0]['keep']]) and np.array_equal(ro['gt_boxes'], rs['gt_boxes'])
+                         and reflection_frame_ok(calls[0], swap.REFLECTION_DROP, per_bin))
+            fg = fg + np.array([in_any_box(c[:, :3], np.asarray(ro['gt_boxes'])[:, :7]).sum() for c in (po, ps)])
         o, s = item(o_off, i, int(i)), item(s_ds, i, int(i))
         lo, lsx = o['gt_boxes'][:, -1], s['gt_boxes'][:, -1]
         pos_o += int((lo > 0).sum()); pos_s += int((lsx > 0).sum())
@@ -221,7 +259,7 @@ def changes_check(cfg, oracle, o_off, n=10):
     k = len(idx)
     print('  CHANGES (%s, real arm, augmentation off, %d TRAIN frames): positives %d -> %d, ignored %d -> %d' % (
         arm, k, pos_o, pos_s, ign_o, ign_s))
-    if arm in ls.ARMS or arm == 'REGION_THIN':
+    if arm in ls.ARMS or arm in ('REGION_THIN', 'REFLECTION_DROP'):
         check(ok_rows == k, 'kept rows are the oracle\'s rows, unchanged and in order (%d of %d frames)' % (ok_rows, k))
     if arm == 'RANGE_KEEP':
         for bb, (a, c) in sorted(per_bin.items()):
@@ -235,6 +273,18 @@ def changes_check(cfg, oracle, o_off, n=10):
         print('    background points %d -> %d (share %.3f)' % (a, c, c / max(a, 1)))
         check(abs(c / max(a, 1) - float(swap.REGION_THIN.KEEP)) <= 0.03 and all(notes),
               'inside-box points unchanged, background kept near %.2f' % float(swap.REGION_THIN.KEEP))
+    elif arm == 'REFLECTION_DROP':
+        check(len(notes) == k and all(notes), 'dropped returns are the darkest of their cell, none outside the cells, '
+              'boxes unchanged (%d of %d frames)' % (sum(notes), k))
+        E = np.stack([swap.REFLECTION_DROP.E.ground, swap.REFLECTION_DROP.E.above], 1).reshape(-1)
+        n, d = np.sum([v for v in per_bin.values()], axis=0)
+        for c in np.flatnonzero(n):
+            print('    bin %d %s: %d returns, dropped share %.4f, E %.4f' % (c // 2, ('ground', 'above')[c % 2], n[c],
+                                                                             d[c] / n[c], E[c]))
+            check(d[c] == 0 if E[c] == 0 else True, 'cell %d: nothing dropped where E = 0' % c)
+        print('    dropped share of all classified returns %.4f, expected %.4f; of the points in annotated boxes %.4f' % (
+            d.sum() / n.sum(), (E * n).sum() / n.sum(), 1 - fg[1] / max(fg[0], 1)))
+        check(abs(d.sum() / n.sum() - (E * n).sum() / n.sum()) <= 0.015, 'dropped share near E')
     else:
         check(len(notes) > 0 and all(notes), '%s changes what it should and nothing else (%d checks)' % (arm, len(notes)))
     if arm in ('GT_DIM_SCALE', 'GT_IGNORE_BY_RANGE', 'PITCH_DEG'):
