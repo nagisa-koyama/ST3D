@@ -10,6 +10,7 @@ experiments_md episodes/20261230_01; bug_prevention_checklist rules 1, 4, 5, 8).
 import copy
 import functools
 import os
+import pickle
 import sys
 
 import numpy as np
@@ -222,6 +223,22 @@ def test_training_points_are_detections(cached_reader, name):
             not np.array_equal(strength[:, 0], pts[:, 3])
         assert np.array_equal(ours.load(i)[0], coord)
     assert differ <= 1e-3 * total and changed == len(idxs) and ignored > 0, (differ, total, changed, ignored)
+
+
+@data
+@pytest.mark.parametrize('name', sorted(ROWS))
+def test_rows_reach_the_spawned_loader_workers(name):
+    """The training loader's workers are spawned, so the data set is pickled with its operators (45019 died there: a lambda)."""
+    import torch
+    ds, idxs = _set(ROWS[name][1], _plain(_row(name).DATA.FACTOR_SWAP))
+    again = pickle.loads(pickle.dumps(ds))
+    assert again.factor_ops.describe() == ds.factor_ops.describe() and 'DETECTION' in ds.factor_ops.describe()
+    for x, y in zip(ds.load(idxs[0])[:3], again.load(idxs[0])[:3]):
+        assert np.array_equal(x, y)
+    if name.endswith('gt-pitch-xyz'):                       # one row through real workers; they share nothing with this process
+        dl = torch.utils.data.DataLoader(torch.utils.data.Subset(ds, idxs[:2]), batch_size=None, num_workers=1,
+                                         multiprocessing_context='spawn')
+        assert len(list(dl)) == 2
 
 
 @data

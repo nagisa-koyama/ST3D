@@ -301,7 +301,16 @@ class _Intensity:
             self.tables['from_step'])
 
 
-class _DetectionKeep:
+class _DetectionArm:
+    sha = None
+
+    def describe(self):                     # a method: the operators are pickled into the spawned loader workers
+        text = json.dumps(self.spec, sort_keys=True, default=list)
+        return 'DETECTION %s%s' % (text if len(text) < 600 else text[:600] + ' ..',
+                                   ' (table sha256 %s)' % self.sha[:12] if self.sha else '')
+
+
+class _DetectionKeep(_DetectionArm):
     """RANGE_KEEP, LATTICE_THIN, LATTICE_COUNT, REFLECTION_DROP."""
 
     def __init__(self, arm, spec, device, shift):
@@ -333,7 +342,7 @@ class _DetectionKeep:
         return out
 
 
-class _DetectionIntensity:
+class _DetectionIntensity(_DetectionArm):
     def __init__(self, arm, spec, device, shift):
         from pcdet.datasets import intensity_swap
         intensity_swap.check_cfg(spec[arm])
@@ -350,7 +359,7 @@ class _DetectionIntensity:
         return intensity_swap.apply_points(points, self.spec, key)[:, 3].astype(intensity.dtype)
 
 
-class _DetectionPitch:
+class _DetectionPitch(_DetectionArm):
     def __init__(self, arm, spec, device, shift):
         self.arm, self.spec = arm, spec
 
@@ -373,11 +382,7 @@ def _detection(spec, device, shift):
     arm = arm_of(spec, 'pandaset')
     if arm not in _DETECTION:
         raise ValueError('DETECTION: %s acts on boxes; point labels take %s' % (arm, sorted(_DETECTION)))
-    op = _DETECTION[arm](arm, spec, device, shift)
-    text = json.dumps(spec, sort_keys=True, default=list)
-    op.describe = lambda: 'DETECTION %s%s' % (text if len(text) < 600 else text[:600] + ' ..',
-                                             ' (table sha256 %s)' % op.sha[:12] if hasattr(op, 'sha') else '')
-    return op
+    return _DETECTION[arm](arm, spec, device, shift)
 
 
 _BUILD = {'RING': _Ring, 'CONE': _Cone, 'DENSITY': _Density, 'INTENSITY': _Intensity, 'DETECTION': _detection}
