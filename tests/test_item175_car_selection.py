@@ -85,3 +85,11 @@ def test_edit_boxes_matches_a_box_converted_from_scratch():
     got, ref = m.edit_boxes(d, db, gb, iou, 'scaled', r), anno(want, ['Car'] * 3, [0.9, 0.8, 0.7])
     assert all(np.allclose(got[k], ref[k]) for k in ('location', 'dimensions', 'rotation_y'))
     assert np.allclose(d['dimensions'], db[:, [3, 5, 4]]), 'the input stays as it was'
+
+
+def test_registry_rows_find_the_save_line_of_their_own_value():
+    import item175_kitti_all as k
+    block = lambda b: ['Car AP_R40@0.70, 0.70, 0.70:', 'bbox AP:1, 2, 3', 'bev  AP:9, %.4f, 8' % b, '3d   AP:1, 2, 3']  # noqa: E731
+    log = block(70.1) + ['Result is save to /storage/wandb/run-a/epoch_19/val'] + block(71.5) + ['x', 'Result is save to /storage/wandb/run-a/epoch_20/val']
+    assert k.match(log, 71.5) == ['/home/koyama/data/wandb/run-a/epoch_20/val'] and k.match(log, 60.0) == []
+    assert sorted(['/a/epoch_152/val', '/a/epoch_9/val', '/a/epoch_151/val'], key=k.last_epoch)[-1] == '/a/epoch_152/val'
