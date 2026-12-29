@@ -16,6 +16,7 @@ import pytest
 from easydict import EasyDict
 
 from pcdet.config import cfg_from_yaml_file
+from pcdet.datasets.motion_compensation import should_compensate
 
 ROOT = Path(__file__).resolve().parent.parent
 T = ROOT / 'tools'
@@ -117,7 +118,11 @@ def test_row3_is_the_last_step_of_item_168_and_of_our_method():
 def test_rule_b_config_is_nuscenes_val_as_the_teacher_trained(key):
     vehicle, depth = PLATFORMS[key]
     c, s = _load(RULE_B % ('%s_%dsweeps' % (vehicle, depth))), _load(START).DATA_CONFIGS[key]
-    assert _diff(c.DATA_CONFIG_TAR, s) == {'DATA_SPLIT.train', 'INFO_PATH.train', 'USE_PSEUDO_LABEL'}
+    # motion compensation reads boxes and is refused on a pseudo-label pass (smoke 44927 died there): left out, as in our method's rule-B configs
+    assert _diff(c.DATA_CONFIG_TAR, s) == {'DATA_SPLIT.train', 'INFO_PATH.train', 'USE_PSEUDO_LABEL', 'GT_BOXES_MOTION_COMPENSATION'}
+    assert should_compensate(c.DATA_CONFIG_TAR, True) is False
+    ours = _load('analysis/pseudo_label_threshold/cfgs/teacher_a4procdepth_on_nuscenes_val_%s_%dsweeps.yaml' % (vehicle, depth)).DATA_CONFIG_TAR
+    assert 'GT_BOXES_MOTION_COMPENSATION' not in ours and ours.MAX_SWEEPS == depth and ours.INFO_PATH == c.DATA_CONFIG_TAR.INFO_PATH
     assert c.DATA_CONFIG_TAR.DATA_SPLIT.train == 'val' and c.DATA_CONFIG_TAR.INFO_PATH.train == ['nuscenes_infos_200sweeps_val.pkl']
     assert _diff(c.SELF_TRAIN.MODEL_TEACHER, _load(PL).SELF_TRAIN.MODEL_TEACHER) == set()
 

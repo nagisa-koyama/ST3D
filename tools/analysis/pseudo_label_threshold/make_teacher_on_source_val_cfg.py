@@ -62,6 +62,9 @@ def main():
         ds = src.DATA_CONFIGS[args.source_key] if args.source_key else src.DATA_CONFIG
         args.dataset_cfg = 'the resolved %s of %s' % (
             'DATA_CONFIGS.' + args.source_key if args.source_key else 'DATA_CONFIG', args.source_from)
+        # The pass marks the block USE_PSEUDO_LABEL, on which should_compensate refuses this key (it reads boxes). As in every earlier
+        # rule-B config of an accumulated source (teacher_a4procdepth_*, teacher_s2_*), the val clouds are stacked without it.
+        ds.pop('GT_BOXES_MOTION_COMPENSATION', None)
     else:
         ds = cfg_from_yaml_file(args.dataset_cfg, EasyDict())
     if args.override:
