@@ -19,6 +19,10 @@ AP: the official evaluator on CPU (kitti_eval_cpu), Car, moderate, BEV and 3D, I
 A GT Car outside a bin becomes Van (the evaluator's ignore path). A detection belongs to the bin of the GT Car it overlaps most
 if that BEV IoU is at least 0.5, else to the bin of its own box; outside the bin it is dropped.
 Beside: for `metric`'s cars, the best detection with BEV IoU >= 0.3: median size ratios, centre offsets, recall.
+    python3 analysis/item175_car_selection.py boxes  T OUT_DIR [--workers N]   # item 175b: `metric` with corrected boxes
+`boxes` (added after KITTI's values of `score` were read): the same AP after one part of the detected boxes is corrected.
+scaled: every box's l, w, h divided by the detector's own median ratio to the counted cars (three numbers per detector).
+gtsize / gtcentre / gtyaw: a detection takes the size / centre / heading of the GT Car it overlaps most, if that BEV IoU is >= 0.3.
 Tests: tests/test_item175_car_selection.py.
 """
 import argparse
@@ -313,6 +317,62 @@ def residuals(vs):
     return dict(out, **pts)
 
 
+def edit_boxes(d, db, gb, iou, how, ratio=None):
+    """One frame's detections (KITTI format) with one part of their boxes corrected (module docstring).
+
+    location is the bottom centre in the camera frame (x right, y down, z ahead), dimensions are (l, h, w)."""
+    n = len(db)
+    if n == 0:
+        return d
+    new = db.copy()
+    if how == 'scaled':
+        new[:, 3:6] = db[:, 3:6] / np.asarray(ratio)
+    elif iou.shape[1]:
+        j = iou.argmax(1)
+        m = iou[np.arange(n), j] >= 0.3
+        cols = dict(gtsize=[3, 4, 5], gtcentre=[0, 1, 2], gtyaw=[6])[how]
+        new[np.ix_(m, cols)] = gb[np.ix_(j[m], cols)]
+        if how == 'gtyaw':                                   # keep the detection's own direction along the axis
+            flip = np.cos(new[:, 6] - db[:, 6]) < 0
+            new[flip, 6] += np.pi
+    e = new - db
+    d = dict(d)
+    d['dimensions'] = np.asarray(d['dimensions'], float) + e[:, [3, 5, 4]]
+    d['location'] = np.asarray(d['location'], float) + np.stack([-e[:, 1], -e[:, 2] + e[:, 5] / 2, e[:, 0]], 1)
+    d['rotation_y'] = np.asarray(d['rotation_y'], float) - e[:, 6]
+    return d
+
+
+HOWS = ['metric', 'scaled', 'gtsize', 'gtcentre', 'gtyaw']
+
+
+def _boxes_row(task):
+    target, row, seed = task
+    vs = views(target, row, seed)
+    ratio = residuals(vs)['metric']['size_ratio']
+    res = {}
+    for how in HOWS:
+        dts = [v[1] if how == 'metric' else edit_boxes(v[1], v[3], v[2], v[6], how, ratio) for v in vs]
+        res[how] = ap_of([v[0] for v in vs], dts)
+        print(target, row, seed, how, res[how], flush=True)
+    return dict(target=target, row=row, seed=seed, ap=res, ratio=ratio)
+
+
+def cmd_boxes(a):
+    import multiprocessing as mp
+    with mp.get_context('spawn').Pool(a.workers, initializer=_init, initargs=(a.target, a.out)) as pool:
+        out = pool.map(_boxes_row, [(a.target, r, s) for r, s in sorted(JOBS)], chunksize=1)
+    json.dump(out, open(Path(a.out) / ('%s_boxes.json' % a.target), 'w'), indent=1)
+    d = {(r['row'], r['seed']): r for r in out}
+    for iou in ('bev07', '3d07', 'bev05'):
+        print('\n  %s %s\n  %-9s | %-13s %-13s %-13s | EQ - A1 (666 / 667)      | R - EQ (666 / 667)' % (a.target, iou, 'boxes', 'A1', 'EQ', 'R'))
+        for how in HOWS:
+            g = lambda r, s: d[(r, s)]['ap'][how][iou]  # noqa: E731
+            eq, re = [[g(x, s) - g(y, s) for s in (666, 667)] for x, y in (('EQ', 'A1'), ('R', 'EQ'))]
+            print('  %-9s | %s | %+6.2f (%+6.2f / %+6.2f) | %+6.2f (%+6.2f / %+6.2f)' % (
+                how, ' '.join('%6.2f/%6.2f' % (g(r, 666), g(r, 667)) for r in ('A1', 'EQ', 'R')), np.mean(eq), *eq, np.mean(re), *re))
+
+
 def _score_row(task):
     target, row, seed = task
     vs = views(target, row, seed)
@@ -381,12 +441,12 @@ def cmd_read(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest='cmd', required=True)
-    for c in ('count', 'score'):
+    for c in ('count', 'score', 'boxes'):
         q = s.add_parser(c); q.add_argument('target', choices=['kitti', 'waymo']); q.add_argument('out'); q.add_argument('--workers', type=int, default=6)
     s.add_parser('read').add_argument('out')
     a = p.parse_args()
     Path(a.out).mkdir(parents=True, exist_ok=True)
-    dict(count=cmd_count, score=cmd_score, read=cmd_read)[a.cmd](a)
+    dict(count=cmd_count, score=cmd_score, boxes=cmd_boxes, read=cmd_read)[a.cmd](a)
 
 
 if __name__ == '__main__':

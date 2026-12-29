@@ -65,3 +65,23 @@ def test_bins_partition_the_metric_cars():
 def test_parse_reads_the_moderate_column():
     t = 'Car AP_R40@0.70, 0.70, 0.70:\nbbox AP:1, 2, 3\nbev  AP:4.5, 5.5, 6\n3d   AP:7, 8, 9\nCar AP_R40@0.70, 0.50, 0.50:\nbbox AP:1, 2, 3\nbev  AP:14, 15, 16\n3d   AP:17, 18, 19\n'
     assert m.parse(t) == {'bev07': 5.5, '3d07': 8.0, 'bev05': 15.0, '3d05': 18.0}
+
+
+def test_edit_boxes_matches_a_box_converted_from_scratch():
+    """The incremental edit in the camera frame equals the conversion of the edited LiDAR box; an untouched part stays."""
+    db = np.array([[10.0, 3.0, -0.8, 4.8, 2.1, 1.8, 0.1], [30.0, -5.0, -0.9, 4.6, 2.0, 1.7, 3.0], [50.0, 0, 0, 4, 2, 1.5, 0]])
+    gb = np.array([[10.2, 3.1, -0.9, 4.0, 1.7, 1.5, 0.12], [30.1, -5.1, -1.0, 4.1, 1.6, 1.5, 0.05]])
+    iou = np.array([[0.7, 0.0], [0.0, 0.6], [0.0, 0.0]])
+    d = anno(db, ['Car'] * 3, [0.9, 0.8, 0.7])
+    for how, cols in (('gtsize', [3, 4, 5]), ('gtcentre', [0, 1, 2]), ('gtyaw', [6])):
+        want = db.copy(); want[np.ix_([0, 1], cols)] = gb[:, cols]
+        if how == 'gtyaw':
+            want[1, 6] = 0.05 + np.pi                       # the detection faced the other way
+        got, ref = m.edit_boxes(d, db, gb, iou, how), anno(want, ['Car'] * 3, [0.9, 0.8, 0.7])
+        for k in ('location', 'dimensions', 'rotation_y'):
+            assert np.allclose(got[k], ref[k]), (how, k)
+    r = [1.1, 1.2, 1.05]
+    want = db.copy(); want[:, 3:6] /= r
+    got, ref = m.edit_boxes(d, db, gb, iou, 'scaled', r), anno(want, ['Car'] * 3, [0.9, 0.8, 0.7])
+    assert all(np.allclose(got[k], ref[k]) for k in ('location', 'dimensions', 'rotation_y'))
+    assert np.allclose(d['dimensions'], db[:, [3, 5, 4]]), 'the input stays as it was'
