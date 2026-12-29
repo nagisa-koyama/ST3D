@@ -302,23 +302,34 @@ def _gpu_batch(ds, idx, seed=0):
 @gpu
 @data
 def test_gpu_segmentation_path_is_spunets():
-    """Same weights: the joint model's class scores equal SpUNet's, in training under autocast and in evaluation."""
+    """Same weights: the joint model's class scores equal SpUNet's, in training under autocast and in evaluation. The GPU
+    adds in no fixed order, so two passes of SpUNet itself differ (by up to 0.12 in half precision): that is the measure."""
     import train_seg
     ours, _ = _train()
     _, b = _gpu_batch(ours, (0, 2000))
     torch.manual_seed(666)
     ref, m = train_seg.build_model(_cfg(), 17).cuda(), _model().cuda()
+    own = m.state_dict()
+    assert all(torch.equal(v, own[k]) for k, v in ref.state_dict().items())
+    far = lambda p, q: float((p.float() - q.float()).abs().max())                                         # noqa: E731
     ref.train(), m.train()
-    with torch.autocast('cuda'):
-        x, y = ref(b), m(b, detect=True)
-    assert torch.allclose(x.float(), y['logits'].float(), atol=1e-3) and torch.isfinite(y['det'])
-    ref.eval(), m.eval()
-    with torch.no_grad():
-        assert torch.allclose(ref(b), m(b), atol=1e-3)
-        out = m(b, detect=True)
-    assert len(out['boxes']) == 2 and set(out['boxes'][0]) == {'pred_boxes', 'pred_scores', 'pred_labels'}
+    for half in (False, True):                 # full precision is the strict comparison; half precision is what the rows run
+        with torch.autocast('cuda', enabled=half):
+            x, y = [ref(b) for _ in range(4)], m(b, detect=True)
+        noise, diff = max(far(x[0], v) for v in x[1:]), min(far(v, y['logits']) for v in x)
+        print('training, half precision %s: SpUNet against itself %.2g, the joint model against SpUNet %.2g' % (half, noise, diff))
+        assert diff <= max(2 * noise, 1e-3) and (half or noise < 0.05) and torch.isfinite(y['det'])
     y['det'].backward()
     assert all((p.grad is not None) == (not n.startswith(('up.', 'dec.', 'final.'))) for n, p in m.named_parameters())
+    m.load_state_dict(ref.state_dict(), strict=False)               # the same number of updates of the running statistics
+    ref.eval(), m.eval()
+    with torch.no_grad():
+        x = [ref(b) for _ in range(4)]
+        noise, diff = max(far(x[0], v) for v in x[1:]), min(far(v, m(b)) for v in x)
+        print('evaluation: SpUNet against itself %.2g, the joint model against SpUNet %.2g' % (noise, diff))
+        assert diff <= max(2 * noise, 1e-3) and noise < 0.05
+        out = m(b, detect=True)
+    assert len(out['boxes']) == 2 and set(out['boxes'][0]) == {'pred_boxes', 'pred_scores', 'pred_labels'}
 
 
 @gpu
@@ -365,8 +376,12 @@ def test_gpu_two_frames_are_learned_and_decoded_where_they_are():
         near = d.min(1)
         ok = near.values < 0.3
         hit, total = hit + int(ok.sum()), total + int(inside.sum())
-        errs.append((q[near.indices[ok], :3] - world[inside][ok]).numpy())
-    errs = np.concatenate(errs)
-    print('loss %.1f -> %.2f; %d of %d cars; mean error %s m; shifts %s'
-          % (first, last, hit, total, errs.mean(0).round(3), raw['bev_shift'].tolist()))
-    assert total > 10 and hit / total > 0.8 and np.abs(errs.mean(0)).max() < 0.1
+        errs.append((q[near.indices[ok], :3] - world[inside][ok]).numpy().mean(0))
+    errs = np.stack(errs)
+    print('loss %.1f -> %.2f; %d of %d cars; mean error per frame %s m; shifts %s'
+          % (first, last, hit, total, errs.round(3).tolist(), raw['bev_shift'].tolist()))
+    # per frame, against its own shift: the two frames' shifts differ by 0.2 / 0.7 / 0.4 m, so a dropped or swapped one shows.
+    # The height of an object varies from run to run (0.02 to 0.11 m over three runs, either sign); x and y do not.
+    assert total > 10 and hit / total > 0.8
+    assert np.abs(errs[:, :2]).max() < 0.1 and np.abs(errs[:, 2]).max() < 0.25
+    assert float((raw['bev_shift'][0] - raw['bev_shift'][1]).abs().min()) > 0.19 and float(raw['bev_shift'].abs().max(0).values[2]) > 0.3

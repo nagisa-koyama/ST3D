@@ -3,6 +3,7 @@
 # segmentation row, the joint row and the detection-only row on ONE node, so the step times compare. The joint row also runs
 # the scoring of both tasks on both sensors. It runs a copy of the worktree taken when the job starts.
 #   cd <worktree>/tools; WANDB_NOTES="..." scripts/submit.sh --nice=100 [...] --wrap="bash analysis/pcseg_mtl_spunet_smoke.sh [batch]"
+# TESTS=gpu runs the GPU tests only (the CPU ones belong to the gate).
 set -euo pipefail
 BATCH=${1:-6}                    # 6 = one GPU's share of the recipe's 12 on two
 SRC=$(git rev-parse --show-toplevel)
@@ -18,7 +19,7 @@ rsync -a --exclude=.git --exclude=/output --exclude=/tools/logs --exclude=__pyca
 REPO=/home/koyama/code/ST3D         # the copy is bound over it, as run_seg.sh does
 RUN=(singularity exec --nv --bind /home/koyama/data/:/storage --bind "$COPY":"$REPO" --bind "$COPY":/root/ST3D)
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
-"${RUN[@]}" --pwd "$REPO" "$SIF" python -m pytest -q -s -p no:cacheprovider tests/test_pcseg_mtl_spunet.py tests/test_pcseg_core.py \
+"${RUN[@]}" --pwd "$REPO" "$SIF" python -m pytest -q -s -p no:cacheprovider tests/test_pcseg_mtl_spunet.py tests/test_pcseg_core.py -k "${TESTS:-test}" \
     | /usr/bin/grep -v 'yaml is loaded'
 COMMON=(--cfg_file cfgs/pcseg/mtl/spunet-p64-smoke.yaml --batch_size "$BATCH" --fix_random_seed)
 echo "=== segmentation row ==="
