@@ -1,0 +1,11 @@
+# experiments_md 20261003_05 §5 item 173, row 1a: DTS's start on N->K at its RELEASED settings with nuScenes intensity / 255.
+# ANALYSIS ONLY (object scaling [0.75, 1.0] is a KITTI size interval). Read at its final epoch, 50.
+#
+# = item 132 A2's start (job 40366: centerpoint-car-official-dts-start-nuscenes2kitti.yaml, WoodwindHu/DTS @ 4aad196) with ONE
+# change: nuScenes intensity 0-255 is divided by 255, so that source and target intensity lie in 0-1, as on W->N (items 132 B2R
+# and 168). The division was fixed 2026-12-29 before any N->K run of this item was scored (the user's choice).
+# Test: tests/test_item173_configs.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item132/centerpoint-car-official-dts-start-nuscenes2kitti.yaml
+
+DATA_CONFIG:
+    INTENSITY_SCALE: 255.0

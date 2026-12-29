@@ -45,6 +45,8 @@ def main():
     ap.add_argument('--dataset_cfg', default=None)
     ap.add_argument('--source_from', default=None,
                     help="the teacher's training config: its resolved DATA_CONFIG is the dataset block (no --dataset_cfg)")
+    ap.add_argument('--source_key', default=None,
+                    help='with --source_from: the block of its DATA_CONFIGS to take (a source of several blocks has no DATA_CONFIG)')
     ap.add_argument('--out', required=True)
     ap.add_argument('--split', choices=['train', 'val'], default='val',
                     help="which split of --dataset_cfg the generator's (training=True) loader reads")
@@ -56,8 +58,10 @@ def main():
     assert (args.dataset_cfg is None) != (args.source_from is None), 'give exactly one of --dataset_cfg, --source_from'
     full = cfg_from_yaml_file(args.cfg_file, EasyDict())
     if args.source_from:
-        ds = cfg_from_yaml_file(args.source_from, EasyDict()).DATA_CONFIG
-        args.dataset_cfg = 'the resolved DATA_CONFIG of %s' % args.source_from
+        src = cfg_from_yaml_file(args.source_from, EasyDict())
+        ds = src.DATA_CONFIGS[args.source_key] if args.source_key else src.DATA_CONFIG
+        args.dataset_cfg = 'the resolved %s of %s' % (
+            'DATA_CONFIGS.' + args.source_key if args.source_key else 'DATA_CONFIG', args.source_from)
     else:
         ds = cfg_from_yaml_file(args.dataset_cfg, EasyDict())
     if args.override:

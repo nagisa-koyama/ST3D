@@ -1,0 +1,10 @@
+# experiments_md 20261003_05 §5 item 173, row 1b: DTS's self-training on N->K at its RELEASED settings, from the LAST epoch (50) of
+# row 1a (--pretrained_model and --pretrained_model_teacher). ANALYSIS ONLY, as its start. Read at its final epoch, 10.
+#
+# = item 132 A2 (jobs 40368 / 40369: centerpoint-car-official-dts-nuscenes2kitti.yaml) with nuScenes intensity / 255. The step
+# trains on KITTI alone, so the key is inert here; it keeps the source block equal to the start's.
+# Test: tests/test_item173_configs.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/item132/centerpoint-car-official-dts-nuscenes2kitti.yaml
+
+DATA_CONFIG:
+    INTENSITY_SCALE: 255.0

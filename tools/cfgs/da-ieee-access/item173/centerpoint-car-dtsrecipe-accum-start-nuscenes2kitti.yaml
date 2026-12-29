@@ -1,0 +1,160 @@
+# experiments_md 20261003_05 §5 item 173, row 2: our accumulation in DTS's RELEASED N->K recipe, the start.
+# ANALYSIS ONLY (object scaling [0.75, 1.0] is a KITTI size interval). Read at its final epoch, 50.
+#
+# From our method (the base, item 105's N->K file at the rule's depths): nuScenes as its two platforms, Boston (n008) 22 and
+# Singapore (n015) 17 frames, object motion compensated, the 200-sweep infos, and at most 150,000 voxels per sample (the limit that sets
+# the depths). It takes the place of DTS's random beam up-sampling (TRAIN_BEAM_UPSAMPLE), which works on one scan.
+# From the recipe (item 132 A2's start, job 40366, and row 1a): Car alone, x y z and intensity with nuScenes / 255, SHIFT_COOR 1.8 /
+# 1.6, 5 points per voxel, object scaling [0.75, 1.0], flip, rotation +-0.3925, world scaling [0.95, 1.05], score floor 0.1, NMS 0.01,
+# 50 epochs, LR 0.003, batch 32 (4 GPUs x 8; BATCH=32 at the launcher). KITTI is read for scoring alone, its block is the recipe's.
+# Test: tests/test_item173_configs.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-accum-procdepth-nuscenes2kitti.yaml
+
+CLASS_NAMES: ['Car']
+
+DATA_CONFIGS:
+    NUSCENES_N015:
+        SHIFT_COOR: [0.0, 0.0, 1.8]
+        INTENSITY_SCALE: 255.0
+
+        DATA_AUGMENTOR:
+            DISABLE_AUG_LIST: ['normalize_object_size']
+            AUG_CONFIG_LIST:
+                - NAME: random_object_scaling
+                  SCALE_UNIFORM_NOISE: [0.75, 1.0]
+
+                - NAME: normalize_object_size
+                  SIZE_RES: [-0.75, -0.34, -0.2]
+
+                - NAME: random_world_flip
+                  ALONG_AXIS_LIST: ['x', 'y']
+
+                - NAME: random_world_rotation
+                  WORLD_ROT_ANGLE: [-0.3925, 0.3925]
+
+                - NAME: random_world_scaling
+                  WORLD_SCALE_RANGE: [0.95, 1.05]
+
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+
+            - NAME: transform_points_to_voxels
+              VOXEL_SIZE: [0.1, 0.1, 0.15]
+              MAX_POINTS_PER_VOXEL: 5
+              MAX_NUMBER_OF_VOXELS: {
+                'train': 150000,
+                'test': 150000
+              }
+
+        POINT_FEATURE_ENCODING: {
+            encoding_type: absolute_coordinates_encoding,
+            used_feature_list: ['x', 'y', 'z', 'intensity'],
+            src_feature_list: ['x', 'y', 'z', 'intensity', 'timestamp'],
+        }
+
+        MAX_SWEEPS: 17
+
+    NUSCENES_N008:
+        SHIFT_COOR: [0.0, 0.0, 1.8]
+        INTENSITY_SCALE: 255.0
+
+        DATA_AUGMENTOR:
+            DISABLE_AUG_LIST: ['normalize_object_size']
+            AUG_CONFIG_LIST:
+                - NAME: random_object_scaling
+                  SCALE_UNIFORM_NOISE: [0.75, 1.0]
+
+                - NAME: normalize_object_size
+                  SIZE_RES: [-0.75, -0.34, -0.2]
+
+                - NAME: random_world_flip
+                  ALONG_AXIS_LIST: ['x', 'y']
+
+                - NAME: random_world_rotation
+                  WORLD_ROT_ANGLE: [-0.3925, 0.3925]
+
+                - NAME: random_world_scaling
+                  WORLD_SCALE_RANGE: [0.95, 1.05]
+
+        DATA_PROCESSOR:
+            - NAME: mask_points_and_boxes_outside_range
+              REMOVE_OUTSIDE_BOXES: True
+
+            - NAME: shuffle_points
+              SHUFFLE_ENABLED: {
+                'train': True,
+                'test': False
+              }
+
+            - NAME: transform_points_to_voxels
+              VOXEL_SIZE: [0.1, 0.1, 0.15]
+              MAX_POINTS_PER_VOXEL: 5
+              MAX_NUMBER_OF_VOXELS: {
+                'train': 150000,
+                'test': 150000
+              }
+
+        POINT_FEATURE_ENCODING: {
+            encoding_type: absolute_coordinates_encoding,
+            used_feature_list: ['x', 'y', 'z', 'intensity'],
+            src_feature_list: ['x', 'y', 'z', 'intensity', 'timestamp'],
+        }
+
+        MAX_SWEEPS: 22
+
+DATA_CONFIG_TAR:
+    SHIFT_COOR: [0.0, 0.0, 1.6]
+
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.15]
+          MAX_POINTS_PER_VOXEL: 5
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 80000,
+            'test': 90000
+          }
+
+    POINT_FEATURE_ENCODING: {
+        encoding_type: absolute_coordinates_encoding,
+        used_feature_list: ['x', 'y', 'z', 'intensity'],
+        src_feature_list: ['x', 'y', 'z', 'intensity'],
+    }
+
+MODEL:
+    DENSE_HEAD:
+        CLASS_NAMES_EACH_HEAD: [
+            ['Car'],
+        ]
+
+        POST_PROCESSING:
+            SCORE_THRESH: 0.1
+            NMS_CONFIG:
+                NMS_THRESH: 0.01
+
+    POST_PROCESSING:
+        SCORE_THRESH: 0.1
+        NMS_CONFIG:
+            NMS_THRESH: 0.01
+
+OPTIMIZATION:
+    NUM_EPOCHS: 50
+    BATCH_SIZE_PER_GPU: 8
+    LR: 0.003
+    NUM_EPOCHS_TO_EVAL: 50
+    DECAY_STEP_LIST: [35, 45]      # as released; adam_onecycle does not read it
