@@ -128,7 +128,18 @@ def build_stats_dataset(cfg, logger=None):
     return PandasetSeg(dict(common, SEQUENCES=d.SPLITS.train), False, logger)
 
 
-def main(argv=None):
+def default_parts():
+    """What main() runs. tools/train_mtl_spunet.py replaces some of these to add a detection head, so its rows share this
+    file's data order, optimisation and schedule. Everything here is the segmentation row's."""
+    from types import SimpleNamespace
+    from pcseg import engine
+    from pcseg.pandaset_seg import collate
+    return SimpleNamespace(build_datasets=build_datasets, collate=collate, build_model=build_model,
+                           train_one_epoch=engine.train_one_epoch, evaluate=engine.evaluate, finish=None,
+                           tag='train_seg', config={})
+
+
+def main(argv=None, parts=None):
     args = parse_args(argv)
     cfg = load_cfg(args.cfg_file, args.set_cfgs)
 
@@ -138,7 +149,7 @@ def main(argv=None):
     from pcdet.utils import common_utils
     from pcseg import engine
     from pcseg.class_map import build_class_map
-    from pcseg.pandaset_seg import collate
+    parts = parts or default_parts()
 
     if args.launcher == 'none':
         world, rank = 1, 0
@@ -164,9 +175,9 @@ def main(argv=None):
         # Checkpoints stay on disk (NFS) and are never uploaded: ~470 MB each with the optimiser state.
         os.environ.setdefault('WANDB_IGNORE_GLOBS', '*.pth,*.pth.tmp')
         if rank == 0:
-            run = wandb.init(config=dict(cfg), project='st3d', name=args.run_name, dir='/storage',
+            run = wandb.init(config=dict(cfg, **parts.config), project='st3d', name=args.run_name, dir='/storage',
                              notes=common_utils.wandb_notes_with_job_id(),
-                             tags=common_utils.wandb_tags(cfg, 'train_seg'))
+                             tags=common_utils.wandb_tags(cfg, parts.tag))
             wandb.config.update(common_utils.wandb_launch_config(world, bs))
             wandb.config.update({'args': vars(args)})
             print('W&B run directory:', wandb.run.dir)
@@ -191,7 +202,7 @@ def main(argv=None):
     # --- data ---
     class_map = build_class_map(cfg.DATA.CLASS_MAP)
     names = class_map.names
-    sets = build_datasets(cfg, logger)
+    sets = parts.build_datasets(cfg, logger)
     if rank == 0:
         dump = engine.target_dump(sets, names, n_frames=int(cfg.get('TARGET_DUMP_FRAMES', 4)))
         engine.write_json(output_dir / 'target_dump.json', dump)
@@ -202,11 +213,11 @@ def main(argv=None):
     else:
         train_sampler = torch.utils.data.RandomSampler(sets['train'])
     train_loader = torch.utils.data.DataLoader(
-        sets['train'], batch_size=bs, sampler=train_sampler, num_workers=workers, collate_fn=collate,
+        sets['train'], batch_size=bs, sampler=train_sampler, num_workers=workers, collate_fn=parts.collate,
         pin_memory=True, drop_last=True, persistent_workers=False)
     val_loader = torch.utils.data.DataLoader(
         sets['val'], batch_size=int(opt.get('EVAL_BATCH_PER_GPU', 4)),
-        sampler=engine.ShardSampler(len(sets['val']), rank, world), num_workers=workers, collate_fn=collate,
+        sampler=engine.ShardSampler(len(sets['val']), rank, world), num_workers=workers, collate_fn=parts.collate,
         pin_memory=True)
     max_iters = opt.get('MAX_ITERS_PER_EPOCH', None)
     iters_per_epoch = len(train_loader) if max_iters is None else min(len(train_loader), int(max_iters))
@@ -214,7 +225,7 @@ def main(argv=None):
                 % (len(sets['train']), iters_per_epoch, epochs, iters_per_epoch * epochs, len(sets['val'])))
 
     # --- model and optimisation ---
-    model = build_model(cfg, class_map.num_classes).to(device)
+    model = parts.build_model(cfg, class_map.num_classes).to(device)
     model, n_sync = engine.convert_sync_bn(model, opt, world)
     if world > 1:
         if n_sync:
@@ -254,9 +265,9 @@ def main(argv=None):
     last_metrics = None
     for epoch in range(start_epoch, epochs):
         t0 = time.time()
-        tr = engine.train_one_epoch(model, train_loader, optimizer, scheduler, scaler, epoch, device, amp=amp,
-                                    clip_grad=opt.get('CLIP_GRAD', None), log_every=int(opt.get('LOG_EVERY', 50)),
-                                    log_fn=log_fn, logger=logger, max_iters=max_iters, global_mean=global_mean)
+        tr = parts.train_one_epoch(model, train_loader, optimizer, scheduler, scaler, epoch, device, amp=amp,
+                                   clip_grad=opt.get('CLIP_GRAD', None), log_every=int(opt.get('LOG_EVERY', 50)),
+                                   log_fn=log_fn, logger=logger, max_iters=max_iters, global_mean=global_mean)
         t_train = time.time() - t0
         peak_gib = torch.cuda.max_memory_allocated(device) / 2 ** 30      # sizes the batch per GPU for S2
         torch.cuda.reset_peak_memory_stats(device)
@@ -268,7 +279,7 @@ def main(argv=None):
         last = epoch == epochs - 1
         if last or (eval_every > 0 and (epoch + 1) % eval_every == 0):
             t1 = time.time()
-            metrics, mats = engine.evaluate(model, val_loader, names, device, shift=shift, cone=cone)  # fp32
+            metrics, mats = parts.evaluate(model, val_loader, names, device, shift=shift, cone=cone)  # fp32
             row['eval_s'] = time.time() - t1
             row['peak_eval_mem_gib'] = torch.cuda.max_memory_allocated(device) / 2 ** 30
             torch.cuda.reset_peak_memory_stats(device)
@@ -298,6 +309,9 @@ def main(argv=None):
                                    scaler, epoch, extra={'cfg_file': args.cfg_file, 'class_names': names})
             engine.prune_checkpoints(ckpt_dir, keep)
     wall = time.time() - t_start
+    if parts.finish is not None:
+        parts.finish(model=model, cfg=cfg, names=names, device=device, output_dir=output_dir, logger=logger, run=run,
+                     workers=workers, cone=cone)
     if world > 1:
         dist.barrier()
     if rank == 0:

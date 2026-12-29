@@ -110,7 +110,8 @@ class SpUNet(nn.Module):
             nn.init.constant_(m.bias, 0)
             nn.init.constant_(m.weight, 1.0)
 
-    def forward(self, batch):
+    def encode(self, batch):
+        """The stem and the four strided stages: [stem, stage 1, .., stage 4], sparse tensors. The last is the bottleneck."""
         grid_coord, feat, offset = batch['grid_coord'], batch['feat'], batch['offset']
         if self.feature_columns is not None:
             feat = feat[:, self.feature_columns].contiguous()
@@ -125,11 +126,17 @@ class SpUNet(nn.Module):
             x = self.down[s](x)
             x = self.enc[s](x)
             skips.append(x)
-        x = skips.pop(-1)
+        return skips
+
+    def decode(self, skips):
+        """Class scores per voxel from encode()'s list, which is left as it was."""
+        x = skips[-1]
         for s in reversed(range(self.num_stages)):
             x = self.up[s](x)
-            skip = skips.pop(-1)
-            x = x.replace_feature(torch.cat((x.features, skip.features), dim=1))
+            x = x.replace_feature(torch.cat((x.features, skips[s].features), dim=1))
             x = self.dec[s](x)
         x = self.final(x)
         return x.features
+
+    def forward(self, batch):
+        return self.decode(self.encode(batch))

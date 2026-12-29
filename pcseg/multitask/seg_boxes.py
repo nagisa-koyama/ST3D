@@ -1,0 +1,168 @@
+"""The segmentation rows' PandaSet samples with ST3D's boxes beside them, for a detection head on SpUNet
+(experiments_md 20261230_02 §5; spunet_det.py).
+
+A sample's points, labels, voxel draw and augmentation are PandasetSeg's own, untouched: the box side only READS what the
+segmentation side did. So a joint row sees, frame by frame, what the segmentation row with the same seed sees.
+  - The boxes are ST3D's (PandasetDataset._get_annotations, class map and zero-point filter as in prepare_data). The filter
+    counts the points of the cloud the network is given, after a factor swap.
+  - They follow the points' rotation, scale and flips, by repeating the sample's draws from the same seed. The jitter moves
+    points only.
+  - The voxel grid starts at each cloud's own minimum, so the cells of the bottleneck (16 voxels, 0.8 m) lie differently
+    in every sample. bev_window says which cell is the detector's first one and by how much (at most half a cell) that cell
+    is off; the boxes are handed over in the detector's frame, and predictions are shifted back (spunet_det.py).
+"""
+import copy
+import logging
+
+import numpy as np
+import torch
+
+from pcdet.ops.roiaware_pool3d.roiaware_pool3d_utils import points_in_boxes_cpu
+from pcdet.utils import box_utils
+
+from .. import IGNORE
+from ..pandaset_seg import PandasetSeg, collate, frame_key
+from .dataset import UNSUPPORTED
+
+STRIDE = 16                                  # SpUNet's four strided stages: voxels per bottleneck cell
+
+
+def bev_window(origin, grid_size, lo):
+    """origin: the voxel index (world / grid_size) of the grid's cell 0. Returns (cell0, shift): bottleneck cell
+    c covers the detector's cell c - cell0, and world = detector frame + shift, |shift| <= half a cell."""
+    lo_vox = np.rint(np.asarray(lo, dtype=np.float64) / grid_size)
+    cell0 = np.rint((lo_vox - origin) / STRIDE)
+    return cell0.astype(np.int64), ((cell0 * STRIDE + origin - lo_vox) * grid_size).astype(np.float32)
+
+
+def grid_origin(sample, grid_size):
+    """The voxel index of the sample's grid cell 0, from its own coordinates (grid_sample does not return it)."""
+    o = np.floor(sample['feat'][:, :3] / np.asarray(grid_size)).astype(np.int64) - sample['grid_coord']
+    if (o != o[0]).any():
+        raise ValueError('%s: grid_coord is not a shifted voxel index of feat' % sample['frame_key'])
+    return o[0]
+
+
+def augment_boxes(boxes, rng, cfg):
+    """pandaset_seg.augment on [N, 7] boxes. `rng` is a fresh generator with the seed the points' call got: the draws
+    are repeated in its order, up to the jitter, which comes last and leaves boxes alone."""
+    boxes = np.array(boxes, dtype=np.float32, copy=True)
+    if cfg.get('ROTATE_Z_PROB', 0) and rng.random() < cfg['ROTATE_Z_PROB']:
+        a = rng.uniform(-1, 1) * np.pi
+        c, s = np.cos(a), np.sin(a)
+        boxes[:, :2] = boxes[:, :2] @ np.array([[c, s], [-s, c]], dtype=np.float32)
+        boxes[:, 6] += a
+    if cfg.get('SCALE', None):
+        boxes[:, :6] *= rng.uniform(*cfg['SCALE'])
+    if cfg.get('FLIP_PROB', 0):
+        if rng.random() < cfg['FLIP_PROB']:
+            boxes[:, 0] = -boxes[:, 0]
+            boxes[:, 6] = np.pi - boxes[:, 6]
+        if rng.random() < cfg['FLIP_PROB']:
+            boxes[:, 1] = -boxes[:, 1]
+            boxes[:, 6] = -boxes[:, 6]
+    boxes[:, 6] -= 2 * np.pi * np.floor(boxes[:, 6] / (2 * np.pi) + 0.5)
+    return boxes
+
+
+def box_dataset(det_cfg, device, training, logger):
+    """ST3D's PandasetDataset for one sensor, from the detection row's config: DATA_CONFIG or DATA_CONFIG_TAR, whichever
+    reads this sensor. Used for its annotations, its class map and its metric; no sample is drawn from it."""
+    from pcdet.datasets.pandaset.pandaset_dataset import PandasetDataset
+    blocks = [det_cfg[k] for k in ('DATA_CONFIG', 'DATA_CONFIG_TAR') if int(det_cfg[k].get('LIDAR_DEVICE', 0)) == device]
+    if len(blocks) != 1:
+        raise ValueError('%d data blocks of the detection config read device %d' % (len(blocks), device))
+    block = copy.deepcopy(blocks[0])
+    present = [k for k in UNSUPPORTED + ('IGNORE_OTHER_CLASSES',) if block.get(k, None)]
+    if present or (block.get('MAX_SWEEPS', 1) or 1) > 1:
+        raise ValueError('boxes for one unmodified frame per sample; unsupported: %s' % (present or 'MAX_SWEEPS > 1'))
+    return PandasetDataset(dataset_cfg=block, class_names=list(det_cfg.CLASS_NAMES), training=training,
+                           logger=logger or logging.getLogger(__name__), model_ontology=det_cfg.get('ONTOLOGY', None))
+
+
+class PandasetSegBoxes(PandasetSeg):
+    """boxes: a box_dataset of the same sensor and split. Training samples gain gt_boxes [M, 8] in the detector's frame.
+    Evaluation reads EVERY frame of the split, as the detection rows do: a sequence without point labels gets IGNORE on
+    every point, so the segmentation score is that of the labelled sequences."""
+
+    def __init__(self, cfg, training, boxes, logger=None):
+        super().__init__(cfg, training, logger)
+        self.boxes = boxes
+        shift = np.asarray(boxes.dataset_cfg.get('SHIFT_COOR', None) or [0.0, 0.0, 0.0], dtype=np.float32)
+        if boxes.training != training or not np.array_equal(shift, self.shift):
+            raise ValueError('the boxes are read with SHIFT_COOR %s, training %s; the points with %s, %s'
+                             % (shift, boxes.training, self.shift, training))
+        self.range = np.asarray(boxes.point_cloud_range, dtype=np.float32)
+        self.infos = {(i['sequence'], int(i['frame_idx'])): i for i in boxes.pandaset_infos}
+        self.labelled = set(self.sequences)
+        if not training:
+            if self.factor_ops is not None or self.render is not None:
+                raise ValueError('boxes are scored on the recorded cloud, not on a perturbed one')
+            wanted = set(cfg['SEQUENCES'])                     # the whole split, or a smoke's part of it
+            boxes.pandaset_infos = [i for i in boxes.pandaset_infos if i['sequence'] in wanted]
+            if {i['sequence'] for i in boxes.pandaset_infos} != wanted:
+                raise ValueError('sequences without boxes: %s' % sorted(wanted - {i['sequence'] for i in boxes.pandaset_infos}))
+            self.frames = [(i['sequence'], int(i['frame_idx'])) for i in boxes.pandaset_infos]   # the metric's order
+        missing = [f for f in self.frames if f not in self.infos]
+        if missing:
+            raise ValueError('%d frames without boxes, e.g. %s' % (len(missing), missing[:3]))
+        self._coord = None
+
+    def load(self, index):
+        seq, frame = self.frames[index]
+        if seq in self.labelled:
+            out = super().load(index)
+        else:
+            info = self.infos[(seq, frame)]
+            points = self.boxes._get_lidar_points(info, self.boxes._get_pose(info))
+            out = (points[:, :3] + self.shift, points[:, 3:4], np.full(len(points), IGNORE, dtype=np.int64),
+                   frame_key(seq, frame))
+        self._coord = out[0]                 # the cloud before augmentation, for the zero-point filter
+        return out
+
+    def frame_boxes(self, index, coord):
+        """[M, 8] x, y, z, dx, dy, dz, heading, class (1-based) of one frame, before augmentation: prepare_data's steps up
+        to the augmentor and its class selection."""
+        ds = self.boxes
+        info = self.infos[self.frames[index]]
+        boxes, names, _ = ds._get_annotations(info, ds._get_pose(info))
+        if len(boxes) == 0:
+            return np.zeros((0, 8), dtype=np.float32)
+        boxes[:, :3] += self.shift
+        names = [ds.map_ontology_dataset_to_model[n] for n in names]
+        n = points_in_boxes_cpu(torch.from_numpy(np.ascontiguousarray(coord[:, :3], dtype=np.float32)),
+                                torch.from_numpy(boxes[:, :7])).numpy().sum(axis=1)
+        label = np.array([ds.class_names.index(x) + 1 if x in ds.class_names else 0 for x in names], dtype=np.float32)
+        keep = (n >= ds.dataset_cfg.get('MIN_POINTS_OF_GT', 1)) & (label > 0)
+        return np.concatenate([boxes, label[:, None]], axis=1)[keep]
+
+    def __getitem__(self, index):
+        if self.training:                    # look at the seed the points are about to draw, and put it back
+            state = np.random.get_state()
+            seed = np.random.randint(0, 2 ** 31 - 1)
+            np.random.set_state(state)
+        sample = super().__getitem__(index)
+        sample['bev_cell0'], sample['bev_shift'] = bev_window(grid_origin(sample, self.grid_size), self.grid_size,
+                                                              self.range[:3])
+        if self.training:
+            boxes = self.frame_boxes(index, self._coord)
+            if self.aug is not None:
+                boxes[:, :7] = augment_boxes(boxes[:, :7], np.random.default_rng(seed), self.aug)
+            if len(boxes):
+                boxes = boxes[box_utils.mask_boxes_outside_range_numpy(boxes, self.range, min_num_corners=1)]
+            boxes[:, :3] -= sample['bev_shift']
+            sample['gt_boxes'] = boxes.astype(np.float32)
+        return sample
+
+
+def collate_boxes(samples):
+    out = collate(samples)
+    if 'bev_cell0' in samples[0]:            # the in-run segmentation evaluation reads plain PandasetSeg samples
+        out['bev_cell0'] = torch.as_tensor(np.stack([s['bev_cell0'] for s in samples]))
+        out['bev_shift'] = torch.as_tensor(np.stack([s['bev_shift'] for s in samples]))
+    if 'gt_boxes' in samples[0]:             # zero rows pad: label 0 is background to CenterHead
+        gt = np.zeros((len(samples), max(1, max(len(s['gt_boxes']) for s in samples)), 8), dtype=np.float32)
+        for k, s in enumerate(samples):
+            gt[k, :len(s['gt_boxes'])] = s['gt_boxes']
+        out['gt_boxes'] = torch.as_tensor(gt)
+    return out

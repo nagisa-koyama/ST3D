@@ -1,0 +1,17 @@
+# Smoke of the SpUNet multi-task rows (analysis/pcseg_mtl_spunet_smoke.sh): spunet-pandaset64-xyz.yaml for 150 steps on all 45
+# train sequences, so the step time is the row's, scored on one val sequence. Its numbers mean nothing.
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64-xyz.yaml
+
+DATA:
+  SPLITS:
+    val: ['097']
+  EXPECT_SEQUENCES: {train: 45, val: 1}
+
+OPTIMIZATION:
+  BATCH_SIZE: 6
+  NUM_EPOCHS: 1
+  MAX_ITERS_PER_EPOCH: 150
+  LOG_EVERY: 10
+
+EVAL:
+  EVERY: 0

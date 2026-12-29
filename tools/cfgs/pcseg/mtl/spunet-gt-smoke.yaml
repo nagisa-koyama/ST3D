@@ -1,0 +1,7 @@
+# The other sensor of spunet-p64-smoke.yaml: only its DATA block is read (--score), on one val sequence.
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandasetgt-xyz.yaml
+
+DATA:
+  SPLITS:
+    val: ['097']
+  EXPECT_SEQUENCES: {train: 45, val: 1}

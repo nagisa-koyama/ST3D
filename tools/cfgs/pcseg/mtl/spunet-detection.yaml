@@ -1,0 +1,11 @@
+# The detection side of the SpUNet multi-task rows (experiments_md episodes/20261230_02 §5; tools/train_mtl_spunet.py). A row is
+# a segmentation config plus this block, so what the joint row changes is this file and nothing else:
+#   ENTRY=train_mtl_spunet.py BATCH=12 ... scripts/run_seg.sh cfgs/pcseg/spunet-pandaset64-xyz.yaml [tag] [run_name] --task joint
+# Boxes, classes, BEV backbone, CenterHead, its loss weights and its post-processing are the detection row's, read from CFG.
+# The optimisation is the segmentation row's, so the detection side differs from CenterPoint's recipe in the schedule, the
+# optimiser and the augmentation (no object scaling), and trains on the 45 sequences with point labels.
+DETECTION:
+  CFG: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
+  WEIGHT: 1.0                       # as SEG_WEIGHT of the CenterPoint rows; fixed before any result
+  GRADIENT: sum                     # sum, or pcgrad: on the shared encoder only (pcseg/multitask/grads.py)
+  MEASURE_EVERY: 50                 # steps between measurements of the two gradients under the sum
