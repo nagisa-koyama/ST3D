@@ -1,0 +1,12 @@
+# nuScenes' keyframes with both labels, points and boxes, for the multi-task rows whose source is nuScenes (experiments_md
+# episodes/20261230_02 §5.2; tools/train_mtl_spunet.py). G0's recipe and frames; what differs is the frame the network sees:
+# - AXES: PandaSet's (x forward, y left), so that a model can be scored on PandaSet. The boxes are turned with the points.
+# - SHIFT_COOR z: the detection family's nuScenes value (da_nuscenes_dataset.yaml), as the PandaSet configs take theirs: the
+#   ground lies near z = 0, inside the detection range, and the boxes are those of detection's rows. The scorings of a PandaSet
+#   model on nuScenes (target-nuscenes-as-pandaset64.yaml) use 1.807, rule G for Pandar64 alone.
+# CLASS_MAP is lidarseg's 16 classes; a model to be scored on PandaSet's points needs a shared table (20261230_02 §3, open).
+_BASE_CONFIG_: cfgs/pcseg/spunet-nuscenes.yaml
+
+DATA:
+  AXES: x_forward
+  SHIFT_COOR: [0.0, 0.0, 1.75]

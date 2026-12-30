@@ -35,24 +35,42 @@ def load_detection(path):
     from pcdet.config import cfg_from_yaml_file
     d = cfg_from_yaml_file(path, EasyDict()).DETECTION
     d.ROW = cfg_from_yaml_file(d.CFG, EasyDict())
+    # DETECTION.BOXES: where the boxes of another data set are read. The head stays that of CFG.
+    d.BOX_ROWS = {name: cfg_from_yaml_file(p, EasyDict()) for name, p in d.get('BOXES', {}).items()}
+    for name, row in d.BOX_ROWS.items():
+        for k in ('CLASS_NAMES', 'ONTOLOGY', 'MODEL'):
+            if row[k] != d.ROW[k]:
+                raise ValueError('%s: %s of the box config differs from that of the head' % (name, k))
     return d
 
 
 def check_data(cfg):
     d = cfg.DATA
-    if d.NAME != 'PandasetSeg':
-        raise ValueError('boxes come from PandaSet only, not from %s' % d.NAME)
+    if d.NAME not in ('PandasetSeg', 'NuScenesSeg'):
+        raise ValueError('boxes come from PandaSet and nuScenes only, not from %s' % d.NAME)
     if d.get('EVAL_PERTURB', None) is not None:
         raise ValueError('EVAL_PERTURB: boxes are scored on the recorded cloud')
 
 
+def with_boxes(det, name, cfg, training, logger=None):
+    """The segmentation data set `name` of config `cfg`, with ST3D's boxes beside its samples."""
+    from pcseg.multitask import seg_boxes as sb
+    if name == 'NuScenesSeg':
+        if name not in det.BOX_ROWS:
+            raise ValueError('DETECTION.BOXES names no config that reads the boxes of nuScenes')
+        ds = sb.NuScenesSegBoxes(cfg, training, sb.nuscenes_box_dataset(det.BOX_ROWS[name], training, logger), logger)
+    else:
+        ds = sb.PandasetSegBoxes(cfg, training, sb.box_dataset(det.ROW, int(cfg['LIDAR_DEVICE']), training, logger), logger)
+    if any(abs(a - b) > 1e-4 for a, b in zip(ds.range.tolist(), det.ROW.DATA_CONFIG.POINT_CLOUD_RANGE)):
+        raise ValueError('%s: the boxes are cut to %s, the head covers %s' % (name, ds.range, det.ROW.DATA_CONFIG.POINT_CLOUD_RANGE))
+    return ds
+
+
 def build_datasets(det, task, cfg, logger=None):
     """The segmentation row's datasets, the training one with boxes. The in-run evaluation stays the segmentation row's."""
-    from pcseg.multitask.seg_boxes import PandasetSegBoxes, box_dataset
     check_data(cfg)
     sets = train_seg.build_datasets(cfg, logger)
-    seg = sets['train']
-    sets['train'] = PandasetSegBoxes(seg.cfg, True, box_dataset(det.ROW, seg.device, True, logger), logger)
+    sets['train'] = with_boxes(det, cfg.DATA.NAME, sets['train'].cfg, True, logger)
     if logger is not None:
         from pcseg.multitask.spunet_det import boxes_dump
         for row in boxes_dump(sets['train'], n_frames=int(cfg.get('TARGET_DUMP_FRAMES', 4))):
@@ -61,12 +79,8 @@ def build_datasets(det, task, cfg, logger=None):
 
 
 def scoring_set(det, cfg, logger=None):
-    from pcseg.multitask.seg_boxes import PandasetSegBoxes, box_dataset
     check_data(cfg)
-    d = cfg.DATA
-    c = {k: d[k] for k in ('ROOT', 'LIDAR_DEVICE', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
-    return PandasetSegBoxes(dict(c, SEQUENCES=d.SPLITS.val), False, box_dataset(det.ROW, int(d.LIDAR_DEVICE), False, logger),
-                            logger)
+    return with_boxes(det, cfg.DATA.NAME, train_seg.build_datasets(cfg)['val'].cfg, False, logger)
 
 
 def build_model(det, task, cfg, num_classes):
@@ -123,7 +137,7 @@ def make_parts(own, det):
                   int(cfg.OPTIMIZATION.get('EVAL_BATCH_PER_GPU', 4)), cone)
     parts.finish = finish
     parts.tag = 'train_mtl_spunet'
-    parts.config = {'TASK': own.task, 'DETECTION': {k: v for k, v in det.items() if k != 'ROW'}, 'SCORE': own.score}
+    parts.config = {'TASK': own.task, 'DETECTION': {k: v for k, v in det.items() if k not in ('ROW', 'BOX_ROWS')}, 'SCORE': own.score}
     return parts
 
 

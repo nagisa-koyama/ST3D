@@ -220,8 +220,16 @@ def no_evaluation(model, loader, class_names, device, shift=None, cone=None):
     return out, mats
 
 
+def box_annos(ds, frame_keys, predictions):
+    """The metric's records of a batch: ST3D's own, from boxes in the axes of its annotations."""
+    p = [dict(x, pred_boxes=ds.to_box_frame(x['pred_boxes'])) for x in predictions]
+    return ds.boxes.generate_prediction_dicts({'frame_id': frame_keys}, p, ds.boxes.class_names)
+
+
 def box_metrics(boxes, annos, cone):
     """{'all': .., 'cone': ..} of (text, AP dict). A config that asks for the cone itself (PandarGT) has no 'all'."""
+    if not hasattr(boxes, 'pandaset_infos'):                             # nuScenes' metric cuts no cone
+        return {'all': boxes.evaluation(annos, boxes.class_names, eval_metric='kitti')}
     cfg, own = boxes.dataset_cfg, bool(boxes.dataset_cfg.get('EVAL_FOV_FILTER', False))
     if own:
         return {'cone': boxes.evaluation(annos, boxes.class_names, eval_metric='kitti')}
@@ -234,8 +242,8 @@ def box_metrics(boxes, annos, cone):
 
 @torch.no_grad()
 def score(model, loader, class_names, device, out_dir, logger, cone=(60.0, 0.0)):
-    """Both tasks on the val split (a PandasetSegBoxes in eval mode). Points: engine.evaluate's matrices, on the labelled
-    sequences. Boxes: PandasetDataset.evaluation on every frame (box_metrics). Writes metrics.json and result.pkl on rank 0."""
+    """Both tasks on the val split (a PandasetSegBoxes or NuScenesSegBoxes in eval mode). Points: engine.evaluate's matrices, on
+    the labelled sequences. Boxes: ST3D's evaluation of the data set on every frame (box_metrics). Writes metrics.json and result.pkl on rank 0."""
     import pickle
     from ..engine import write_json
     rank, world = rank_world()
@@ -255,7 +263,7 @@ def score(model, loader, class_names, device, out_dir, logger, cone=(60.0, 0.0))
             mats['point'].update(pt, seg)
             m = cone_mask(batch['origin_coord'].numpy()[:, :2] - ds.shift[:2], *cone)
             mats['cone'].update(pt[m], seg[m])
-        annos += ds.boxes.generate_prediction_dicts({'frame_id': batch['frame_key']}, out['boxes'], ds.boxes.class_names)
+        annos += box_annos(ds, batch['frame_key'], out['boxes'])
     metrics = {}
     if joint:
         summed = {k: all_reduce_sum(torch.as_tensor(m.mat, device=device)).cpu().numpy() for k, m in mats.items()}
@@ -268,7 +276,7 @@ def score(model, loader, class_names, device, out_dir, logger, cone=(60.0, 0.0))
         annos = [a for p in parts for a in p]
     if rank != 0:
         return metrics
-    order = {'%s/%02d' % f: k for k, f in enumerate(ds.frames)}
+    order = {f: k for k, f in enumerate(ds.keys())}
     annos.sort(key=lambda a: order[a['frame_id']])
     if [a['frame_id'] for a in annos] != list(order):
         raise RuntimeError('%d predictions for %d frames' % (len(annos), len(order)))

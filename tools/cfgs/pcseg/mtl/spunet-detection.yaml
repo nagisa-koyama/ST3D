@@ -6,6 +6,8 @@
 # optimiser and the augmentation (no object scaling), and trains on the 45 sequences with point labels.
 DETECTION:
   CFG: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
+  BOXES:                            # a segmentation config of another data set reads its boxes here; same classes, same head
+    NuScenesSeg: cfgs/da-ieee-access/centerpoint-sourceonly-pandaset.yaml      # its DATA_CONFIG_TAR, da_nuscenes_dataset.yaml
   WEIGHT: 1.0                       # as SEG_WEIGHT of the CenterPoint rows; fixed before any result
   GRADIENT: sum                     # sum, or pcgrad: on the shared encoder only (pcseg/multitask/grads.py)
   MEASURE_EVERY: 50                 # steps between measurements of the two gradients under the sum
