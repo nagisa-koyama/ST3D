@@ -73,7 +73,10 @@ def parse_config():
     # in this repo appears to have run successfully against this torch version before.
     parser.add_argument('--local_rank', type=int, default=int(os.environ.get('LOCAL_RANK', 0)),
                         help='local rank for distributed training')
-    parser.add_argument('--max_ckpt_save_num', type=int, default=100, help='max number of saved checkpoint')
+    # Above every NUM_EPOCHS, so that no epoch is deleted from local disk: W&B holds only the last one (--wandb_upload_all_ckpts).
+    parser.add_argument('--max_ckpt_save_num', type=int, default=1000, help='max number of saved checkpoint')
+    parser.add_argument('--wandb_upload_all_ckpts', action='store_true', default=False,
+                        help='upload every epoch to W&B; by default only the last one, the others stay on local disk')
     parser.add_argument('--merge_all_iters_to_one_epoch', action='store_true', default=False, help='')
     parser.add_argument('--set', dest='set_cfgs', default=None, nargs=argparse.REMAINDER,
                         help='set extra config keys if needed')
@@ -143,7 +146,7 @@ def main():
         common_utils.set_random_seed(args.seed)
 
     if cfg.LOCAL_RANK == 0:
-        wandb.init(config=vars(cfg), project="st3d", name=args.run_name, dir="/storage", notes=common_utils.wandb_notes_with_job_id(), tags=common_utils.wandb_tags(cfg, 'train'))
+        wandb.init(config=vars(cfg), project="st3d", name=args.run_name, dir="/storage", settings=common_utils.wandb_ckpt_settings(args.epochs, args.ckpt_save_interval, args.wandb_upload_all_ckpts), notes=common_utils.wandb_notes_with_job_id(), tags=common_utils.wandb_tags(cfg, 'train'))
         wandb.config.update(common_utils.wandb_launch_config(total_gpus, args.batch_size))
         print("W&B run directory:", wandb.run.dir)
 
@@ -607,12 +610,6 @@ def main():
         ema_model=None,
         **train_func_kwargs
     )
-
-    # Exclude pth files from wandb upload.
-    # TODO: Make this work.
-    # pth_list = glob.glob(str(cfg.ROOT_DIR / '**/*.pth'), recursive=True)
-    # pth_list_str = ','.join(pth_list)
-    # os.environ['WANDB_IGNORE_GLOBS'] = pth_list_str
 
     # Ensure all ranks finished training before starting evaluation.
     if dist_train:

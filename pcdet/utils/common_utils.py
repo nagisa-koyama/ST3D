@@ -138,6 +138,20 @@ def wandb_launch_config(total_gpus, batch_size_per_gpu):
     }
 
 
+def wandb_ckpt_settings(epochs, ckpt_save_interval=1, upload_all=False):
+    """wandb.Settings that keep every checkpoint but the last one of the run off the W&B server.
+
+    The files stay in the run directory. The run directory is wandb's own, so wandb uploads what is in it at the
+    end whether or not `wandb.save` was called; only `ignore_globs` stops that. The last epoch that is saved is
+    known before training, so the others are listed by name. A run that dies early uploads no checkpoint.
+    """
+    import wandb
+    if upload_all:
+        return wandb.Settings()
+    last = epochs // ckpt_save_interval * ckpt_save_interval
+    return wandb.Settings(ignore_globs=['ckpt/checkpoint_epoch_%d.pth' % e for e in range(1, epochs + 1) if e != last])
+
+
 def wandb_tags(cfg, entry_point, cfg_file=None):
     """W&B tags: config family (cfgs/<family>/...), config name, and the entry point that ran it.
 
