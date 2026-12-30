@@ -102,3 +102,12 @@ def test_cars_are_matched_by_frame_and_place_and_need_points_in_every_view():
     assert len(common) == 2                                       # the car at x = 8 has 2 points in S
     for v in 'SRT':
         assert cars[v][rows[v]][:, 0].tolist() == [0, 3] and np.allclose(cars[v][rows[v]][:, 2], 5.0)
+
+
+def test_frame_ids_of_a_tensor_numpy_cannot_read():
+    """Smoke 45163 died on np.asarray of the indices once they were on the GPU; a tensor with grad fails there the same way."""
+    t = torch.tensor([3.0, 17.0], requires_grad=True)
+    with pytest.raises(Exception):
+        np.asarray(t)
+    assert A.frame_ids({'item179_index': t}).tolist() == [3, 17]
+    assert A.frame_ids({'item179_index': np.array([5, 9])}).tolist() == [5, 9]

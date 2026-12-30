@@ -245,6 +245,12 @@ def clone_batch(batch):
     return {k: (v.clone() if torch.is_tensor(v) else v) for k, v in batch.items()}
 
 
+def frame_ids(batch):
+    """The frame indices of a batch, also after load_data_to_gpu has moved them (np.asarray fails on such a tensor)."""
+    v = batch['item179_index']
+    return np.array(v.tolist() if torch.is_tensor(v) else list(v), dtype=np.int64)
+
+
 def distinct_points_in(points, boxes):
     return in_boxes(torch.unique(points, dim=0), boxes, 0.0, 0.0).sum(1)
 
@@ -279,7 +285,7 @@ def run_model(name, args, rates, logger):
         cars, acts, glob = [], {}, {}
         for batch in loader_of(val[v], args.frames, args.batch, args.workers):
             load_data_to_gpu(batch)
-            frames = np.asarray(batch['item179_index'])
+            frames = frame_ids(batch)
             boxes = [g[(g[:, 7] == 1) & (g[:, 3] > 0)] for g in batch['gt_boxes']]
             pts = batch['points']
             for b in range(batch['batch_size']):

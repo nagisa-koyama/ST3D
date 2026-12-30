@@ -5,6 +5,8 @@ Every number is a comparison inside ONE detector: the same cars in two clouds. F
     sd_c  = standard deviation over cars of the activation on the cloud the detector was trained on.
 `level` = root mean square of d_c over the channels: how far the height of the activations on cars moved.
 `pair`  = root mean square of the per-car differences over cars and channels, over sqrt(2): 1 = as different as another car.
+`median` = median of |d_c| over the channels, beside `level`: a few channels that hardly vary over the cars can dominate a mean
+square (added after smoke 45170, no verdict reads it).
 `remains` = level with re-estimated statistics (AdaBN) / level as trained.
 
     python analysis/item179_read.py [--dir /storage/item179] [--min_points 5]
@@ -74,7 +76,7 @@ def read_model(path, min_points=5):
             for s in ('stored', 'own'):
                 x, y, sd = act[(a, s)][ok], act[(b, s)][ok], act[(home, s)][ok].std(0)
                 d = channel_shift(x, y, sd)
-                e[s] = dict(level=level(d), pair=pair_distance(x, y, sd), higher=float(np.nanmean(d >= HIGH)),
+                e[s] = dict(level=level(d), median=float(np.nanmedian(np.abs(d))), pair=pair_distance(x, y, sd), higher=float(np.nanmean(d >= HIGH)),
                             lower=float(np.nanmean(d <= -HIGH)), top10=concentration(d))
             e['remains'] = e['own']['level'] / max(e['stored']['level'], 1e-12)
             r['%s-%s' % (a, b)] = e
@@ -84,16 +86,18 @@ def read_model(path, min_points=5):
 
 def table(res, pair):
     lines = ['%s  (home %s, %d cars)  %s' % (res['model'], res['home'], res['cars'], pair),
-             '  layer          cars loc(S/R/T)            level: trained AdaBN remains | pair: trained AdaBN | >=+0.5 / <=-0.5 sd under AdaBN | top10']
+             '  layer          cars loc(S/R/T)            level: trained AdaBN remains | pair: trained AdaBN | >=+0.5 / <=-0.5 sd under AdaBN | top10 | median: trained AdaBN']
     for name, r in res['layers'].items():
         e, l = r[pair], r['locations']
-        lines.append('  %-12s %5d %6.1f /%6.1f /%6.1f   %6.2f %6.2f  %5.2f%s | %5.2f %5.2f | %4.0f%% / %4.0f%% | %4.0f%%' % (
+        lines.append('  %-12s %5d %6.1f /%6.1f /%6.1f   %6.2f %6.2f  %5.2f%s | %5.2f %5.2f | %4.0f%% / %4.0f%% | %4.0f%% | %5.2f %5.2f' % (
             name, r['cars'], l['S'], l['R'], l['T'], e['stored']['level'], e['own']['level'], e['remains'],
             ' ' if e['stored']['level'] >= FLOOR else '*', e['stored']['pair'], e['own']['pair'], 100 * e['own']['higher'],
-            100 * e['own']['lower'], 100 * e['own']['top10']))
+            100 * e['own']['lower'], 100 * e['own']['top10'], e['stored']['median'], e['own']['median']))
     s = [r[pair]['stored']['level'] for r in res['layers'].values()]
     o = [r[pair]['own']['level'] for r in res['layers'].values()]
-    lines.append('  mean over layers: level %.3f -> %.3f, remains %.3f' % (np.mean(s), np.mean(o), np.mean(o) / np.mean(s)))
+    m = [np.mean([r[pair][k]['median'] for r in res['layers'].values()]) for k in ('stored', 'own')]
+    lines.append('  mean over layers: level %.3f -> %.3f, remains %.3f  (median %.3f -> %.3f, %.3f)'
+                 % (np.mean(s), np.mean(o), np.mean(o) / np.mean(s), m[0], m[1], m[1] / m[0]))
     return '\n'.join(lines)
 
 
