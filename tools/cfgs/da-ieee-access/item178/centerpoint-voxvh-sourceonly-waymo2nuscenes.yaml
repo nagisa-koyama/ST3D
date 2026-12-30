@@ -1,0 +1,38 @@
+# Item 178 (experiments_md T05 §5 item 178; the user, 2026-12-30: the difference from source-only is the voxel alone; height only, x and
+# y only, both; W->N, one seed). ANALYSIS: a sensitivity test on a development pair. Detector (a), Waymo as recorded.
+# Training and scoring on nuScenes val.
+# ONE change from centerpoint-sourceonly-waymo (reference 31624, seed 666, 2 GPUs x 3): larger voxels in height, x and y.
+# The first two stages of the 3D backbone get stage 3's cell size in the changed direction (0.60 m in height, 0.40 m in x and y).
+# STAGE_STRIDES takes out the matching strides, so stages 3 and 4, the 256 BEV channels, the 0.40 m heat map and the parameter count
+# stay. FEATURE_MAP_STRIDE counts voxels, so it follows x and y. The sizes are fixed before any run; no target label.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml
+
+DATA_CONFIG:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {'train': True, 'test': False}
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.4, 0.4, 0.6]
+          MAX_POINTS_PER_VOXEL: 160
+          MAX_NUMBER_OF_VOXELS: {'train': 150000, 'test': 150000}
+
+DATA_CONFIG_TAR:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {'train': True, 'test': False}
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.4, 0.4, 0.6]
+          MAX_POINTS_PER_VOXEL: 160
+          MAX_NUMBER_OF_VOXELS: {'train': 150000, 'test': 150000}
+
+MODEL:
+    BACKBONE_3D:
+        NAME: VoxelResBackBone8x
+        STAGE_STRIDES: [[1, 1, 1], [1, 1, 1], [2, 2, 2]]
+    DENSE_HEAD:
+        TARGET_ASSIGNER_CONFIG:
+            FEATURE_MAP_STRIDE: 1

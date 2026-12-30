@@ -1,7 +1,7 @@
 """Item 178 (experiments_md T05 item 178): checks of the larger early-stage voxels before the trainings.
 
-    python analysis/item178_check.py voxels [n_frames]   CPU: voxels per frame and points lost at several point limits
-    python analysis/item178_check.py model               1 GPU: stage shapes, same targets as the reference, training steps
+    python analysis/item178_check.py voxels <a|c> [n_frames]   CPU: voxels per frame and points lost at several point limits
+    python analysis/item178_check.py model <a|b|c>             1 GPU: stage shapes, same targets as the reference, training steps
 
 The random-downsampling row is left out of `voxels`: its density matching is measured by train.py, so a loader built here gives
 the cloud before the thinning. It has the density of the scan-pattern row by construction.
@@ -17,8 +17,8 @@ from pcdet.config import cfg_from_yaml_file  # noqa: E402
 from pcdet.datasets import build_dataloader  # noqa: E402
 from pcdet.utils import common_utils  # noqa: E402
 
-REF = {'c': 'centerpoint-ringpattern-waymo2nuscenes', 'b': 'centerpoint-global-toponly-recount-latcount-waymo2nuscenes'}
-NAME = {'c': 'ringpattern', 'b': 'latcount'}
+REF = {'a': 'centerpoint-sourceonly-waymo', 'c': 'centerpoint-ringpattern-waymo2nuscenes', 'b': 'centerpoint-global-toponly-recount-latcount-waymo2nuscenes'}
+NAME = {'a': 'sourceonly', 'c': 'ringpattern', 'b': 'latcount'}
 SIZES = {'base': (0.1, 0.1, 0.15), 'v': (0.1, 0.1, 0.60), 'h': (0.4, 0.4, 0.15), 'vh': (0.4, 0.4, 0.60)}
 LIMITS = (10, 20, 40, 80, 160, 640)
 
@@ -39,8 +39,8 @@ def points_per_voxel(points, size, lo):
     return np.unique(ijk[:, 0] * 10 ** 7 + ijk[:, 1] * 10 ** 3 + ijk[:, 2], return_counts=True)[1]
 
 
-def check_voxels(n):
-    cfg = load(REF['c'])
+def check_voxels(n, arm):
+    cfg = load(REF[arm])
     for key, training in (('DATA_CONFIG', True), ('DATA_CONFIG_TAR', False)):
         ds = dataset(cfg, key, training)
         lo, res = np.array(ds.point_cloud_range[:3]), {v: [] for v in SIZES}
@@ -51,15 +51,15 @@ def check_voxels(n):
         for v, r in res.items():
             c = np.concatenate(r)
             lost = ', '.join(f'{m}: {np.maximum(c - m, 0).sum() / c.sum():.3%}' for m in LIMITS)
-            print(f'{key} {v:4s} frames {len(r)}, points {c.sum() / len(r):.0f}, voxels {len(c) / len(r):.0f} (max {max(map(len, r))}), '
+            print(f'{arm} {key} {v:4s} frames {len(r)}, points {c.sum() / len(r):.0f}, voxels {len(c) / len(r):.0f} (max {max(map(len, r))}), '
                   f'points per voxel {c.mean():.2f} (max {c.max()}); points lost by limit {lost}', flush=True)
 
 
-def check_model():
+def check_model(arms):
     import torch
     from pcdet.models import build_network, load_data_to_gpu
     out, heat = {}, {}
-    for arm in REF:
+    for arm in arms:
         for tag in SIZES:
             cfg = load(REF[arm] if tag == 'base' else f'item178/centerpoint-vox{tag}-{NAME[arm]}-waymo2nuscenes')
             ds = dataset(cfg, 'DATA_CONFIG', True)
@@ -95,4 +95,6 @@ def check_model():
 
 
 if __name__ == '__main__':
-    check_voxels(int(sys.argv[2]) if len(sys.argv) > 2 else 60) if sys.argv[1] == 'voxels' else check_model()
+    what, arm = sys.argv[1:3]
+    assert arm in REF and arm + what != 'bvoxels', arm
+    check_voxels(int(sys.argv[3]) if len(sys.argv) > 3 else 60, arm) if what == 'voxels' else check_model([arm])
