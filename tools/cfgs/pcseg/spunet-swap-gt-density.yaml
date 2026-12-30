@@ -1,0 +1,15 @@
+# Factor swap on PandaSet-GT, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# density: each point is kept with nuScenes' rate of its planar range bin, both counted in the 60 deg cone. Block of
+# item73/centerpoint-item73-c1-density.yaml.
+#   mIoU(spunet-pandasetgt) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-GT val.
+# The network reads x, y, z, INTENSITY, as every factor-swap row since 2026-12-30 (user; 20261230_01 §6a). The swap is
+# that of spunet-swap-gt-density-xyz.yaml: a kept point keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandasetgt.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DETECTION:
+      RANGE_KEEP:
+        EDGES: [0, 10, 20, 30, 40, 50, 60, 70, 1000]
+        RATE: [0.4397, 0.0343, 0.0231, 0.0161, 0.0122, 0.0096, 0.0103, 0.0072]

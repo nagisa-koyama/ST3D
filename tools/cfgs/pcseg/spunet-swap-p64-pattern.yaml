@@ -1,0 +1,13 @@
+# Factor swap on PandaSet-64, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# scan pattern: thinned to nuScenes' channels and azimuth step. Block of spunet-p1-n1-nuslat-xyz.yaml (20261227_02), the
+# values of detection's centerpoint-ringpattern-pandaset2nuscenes.yaml. Its cost is taken against spunet-swap-p64-count.yaml.
+#   mIoU(spunet-swap-p64-count) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-64 val.
+# The network reads x, y, z, INTENSITY, as every factor-swap row since 2026-12-30 (user; 20261230_01 §6a). A kept point
+# keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64.yaml
+
+DATA:
+  FACTOR_SWAP:
+    RING: {MODE: pattern, LABEL_CACHE: /home/koyama/data/pandaset_rings/v1, SPACING_DEG: 1.33, AZ_RES_DEG: 0.332,
+           TARGET_FOV_DEG: [-30.67, 10.67]}

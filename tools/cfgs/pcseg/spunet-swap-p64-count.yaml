@@ -1,0 +1,14 @@
+# Factor swap on PandaSet-64, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# the same-density control of spunet-swap-p64-pattern.yaml: the channels outside nuScenes' vertical field of view go, then
+# points at random down to that row's density per range bin. Block of spunet-p1-n1d-nuslat-density-xyz.yaml (20261227_02).
+#   mIoU(spunet-pandaset64) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-64 val.
+# The network reads x, y, z, INTENSITY, as every factor-swap row since 2026-12-30 (user; 20261230_01 §6a). A kept point
+# keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64.yaml
+
+DATA:
+  FACTOR_SWAP:
+    RING: {MODE: fov_cut, LABEL_CACHE: /home/koyama/data/pandaset_rings/v1, SPACING_DEG: 1.33,
+           TARGET_FOV_DEG: [-30.67, 10.67]}
+    DENSITY: {RATES: /home/koyama/data/pcseg/factor_stats/n1d_density_rate_pandar64_to_nuslat.json}

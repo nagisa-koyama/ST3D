@@ -1,0 +1,15 @@
+# Factor swap on PandaSet-64, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# mounting pitch: the points pitched about the sensor by nuScenes' forward ground slope minus PandaSet's, one of two angles a
+# frame. Block of factorswap-pandaset/centerpoint-factorswap-pandaset-r5-pitch.yaml.
+#   mIoU(spunet-pandaset64) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-64 val.
+# The network reads x, y, z, INTENSITY, as every factor-swap row since 2026-12-30 (user; 20261230_01 §6a). The swap is
+# that of spunet-swap-p64-pitch-xyz.yaml: a kept point keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DETECTION:
+      PITCH_DEG: [2.02, 1.08]
+      PITCH_PROB: [0.5579, 0.4421]
+      PIVOT: [0.0, 0.0, 1.88]

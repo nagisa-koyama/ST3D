@@ -1,0 +1,27 @@
+# Factor swap on PandaSet-GT, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# missing returns: the darkest returns that a nuScenes-like sensor would lose, per range bin and height class. Block of
+# item73/centerpoint-item73-r11-reflection.yaml.
+#   mIoU(spunet-pandasetgt) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-GT val.
+# The network reads x, y, z, INTENSITY, as every factor-swap row since 2026-12-30 (user; 20261230_01 §6a). The swap is
+# that of spunet-swap-gt-missing-xyz.yaml: a kept point keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandasetgt.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DETECTION:
+      REFLECTION_DROP:
+        MODE: threshold
+        E:
+          ground: [0.0029221599921803666, 0.024518303001442997, 0.0167437281417166, 0.03577446846977654,
+                   0.04063344475504731, 0.0, 0.0]
+          above: [0.033028606706458394, 0.06228371591918784, 0.05000658033033411, 0.026983088700294245,
+                  0.033634542558285706, 0.07953338317420915, 0.0]
+        T:
+          ground: [0.0, 0.047058823529411764, 0.00784313725490196, 0.0, 0.0, null, null]
+          above: [0.0, 0.00392156862745098, 0.00392156862745098, 0.0, 0.0, 0.0, null]
+        Q:
+          ground: [0.09026848511094715, 0.8237865631405041, 0.4875593760089826, 0.8682182962612932, 0.3228223731189186,
+                   null, null]
+          above: [0.9258955074393096, 0.6686958008543095, 0.16897981783868588, 0.4818012895104043, 0.41784245992795865,
+                  0.6849803238085659, null]

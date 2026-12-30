@@ -1,0 +1,25 @@
+# Factor swap on PandaSet-64, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261230_01).
+# density: the channels outside nuScenes' vertical field of view go (RING fov_cut), then a point is kept with nuScenes' rate
+# of its planar range bin. The rates are those of detection's row centerpoint-global-fovcut-recount-pandaset2nuscenes.yaml
+# (28041 / 28280), recomputed by T05 item 133 (/home/koyama/data/item133/V/p_C1.json) and capped at 1; beyond 75 m the last
+# rate holds. Detection redraws at every load, this row draws once per frame.
+#   mIoU(spunet-pandaset64) - mIoU(this row) at the same seed, on the UNPERTURBED PandaSet-64 val.
+# The network reads x, y, z, INTENSITY, as every factor-swap row since 2026-12-30 (user; 20261230_01 §6a). The swap is
+# that of spunet-swap-p64-density-xyz.yaml: a kept point keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64.yaml
+
+DATA:
+  FACTOR_SWAP:
+    RING: {MODE: fov_cut, LABEL_CACHE: /home/koyama/data/pandaset_rings/v1, SPACING_DEG: 1.33,
+           TARGET_FOV_DEG: [-30.67, 10.67]}
+    DETECTION:
+      RANGE_KEEP:
+        EDGES: [0, 1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12, 13.5, 15, 16.5, 18, 19.5, 21, 22.5, 24, 25.5, 27, 28.5, 30, 31.5, 33,
+                34.5, 36, 37.5, 39, 40.5, 42, 43.5, 45, 46.5, 48, 49.5, 51, 52.5, 54, 55.5, 57, 58.5, 60, 61.5, 63, 64.5,
+                66, 67.5, 69, 70.5, 72, 73.5, 75]
+        RATE: [1.000000, 1.000000, 1.000000, 1.000000, 0.906823, 0.438356, 0.238463, 0.190138, 0.163763, 0.142659,
+               0.138219, 0.128658, 0.118085, 0.105210, 0.100925, 0.094824, 0.090041, 0.093083, 0.093231, 0.091733,
+               0.092213, 0.092106, 0.095758, 0.093569, 0.093741, 0.096937, 0.094999, 0.093297, 0.095015, 0.095215,
+               0.097893, 0.095878, 0.091488, 0.088639, 0.090822, 0.090713, 0.091202, 0.092510, 0.091432, 0.092985,
+               0.087731, 0.082473, 0.077655, 0.077040, 0.075496, 0.073534, 0.068721, 0.066498, 0.061075, 0.041066]

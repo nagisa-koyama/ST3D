@@ -6,6 +6,8 @@ experiments_md episodes/20261230_01; bug_prevention_checklist rules 1, 4, 5, 8).
 - The labels stay with their points, IGNORE included, and numpy's global RNG is not used.
 - Identity settings give the base row's samples on the same frames. The val set never sees the swap.
 - A pitched row's boxes are detection's pitched boxes (the joint rows).
+- The rows that read intensity (every factor-swap row since 2026-12-30) train on the clouds of the x, y, z rows checked
+  above, differ from the 4-channel oracle in the swap only, and give the network each kept point's recorded intensity.
 """
 import copy
 import functools
@@ -41,6 +43,11 @@ ROWS = {      # row: (base, device, detection's row)
     'swap-gt-pitch-xyz': ('pandasetgt-xyz', 1, A + 'item73/centerpoint-item73-r5-pitch.yaml'),
     'swap-gt-intensity': ('pandasetgt', 1, A + 'item73/centerpoint-item73-imap.yaml'),
 }
+RAW = {       # the row that reads intensity: (its base = the 4-channel oracle, device, the x, y, z row with the same swap)
+    **{'swap-%s-%s' % (m, f): (b, d, 'swap-%s-%s-xyz' % (m, f)) for m, b, d, fs in (
+        ('p64', 'pandaset64', 0, ('density', 'missing', 'pitch')),
+        ('gt', 'pandasetgt', 1, ('pattern', 'count', 'density', 'missing', 'pitch'))) for f in fs},
+    'swap-p64-pattern': ('pandaset64', 0, 'p1-n1-nuslat-xyz'), 'swap-p64-count': ('pandaset64', 0, 'p1-n1d-nuslat-density-xyz')}
 data = pytest.mark.skipif(not os.path.isdir(ROOT), reason='PandaSet absent')
 
 
@@ -109,6 +116,28 @@ def test_row_is_its_base_plus_detections_block(monkeypatch, name):
     for x in (a, b):
         x.pop('TAG', None), x.pop('_BASE_CONFIG_', None)
     assert dict(a) == dict(b)
+
+
+@pytest.mark.parametrize('name', sorted(RAW))
+def test_row_with_intensity_is_the_oracle_plus_the_checked_swap(monkeypatch, name):
+    import train_seg
+    base, device, twin = RAW[name]
+    a, b, x = (copy.deepcopy(_row(n)) for n in (name, base, twin))
+    assert a.MODEL.IN_CHANNELS == 4 and 'FEATURE_COLUMNS' not in a.MODEL and x.MODEL.IN_CHANNELS == 3
+    monkeypatch.setattr(ps_mod, 'PandasetSeg', _Recorder)
+    ours, theirs = train_seg.build_datasets(a), train_seg.build_datasets(x)
+    assert int(a.DATA.LIDAR_DEVICE) == device and 'FACTOR_OPS' not in ours['val'].cfg and 'EVAL_PERTURB' not in a.DATA
+    for k in ('train', 'val'):                                     # the clouds of the x, y, z row, on both splits
+        assert _plain(ours[k].cfg) == _plain(theirs[k].cfg)
+    assert _plain(ours['train'].cfg['FACTOR_OPS']) == _plain(a.DATA.pop('FACTOR_SWAP')) != {}
+    for c in (a, b):
+        c.pop('TAG', None), c.pop('_BASE_CONFIG_', None)
+    assert dict(a) == dict(b)
+
+
+def test_every_swap_config_is_checked_here():
+    have = {f[len('spunet-'):-len('.yaml')] for f in os.listdir(os.path.join(TOOLS, 'cfgs/pcseg')) if f.startswith('spunet-swap-')}
+    assert have == set(ROWS) | set(RAW)
 
 
 @pytest.mark.parametrize('spec,device', [
@@ -226,13 +255,33 @@ def test_training_points_are_detections(cached_reader, name):
 
 
 @data
-@pytest.mark.parametrize('name', sorted(ROWS))
+@pytest.mark.parametrize('name', sorted(RAW))
+def test_a_kept_point_keeps_its_recorded_intensity(cached_reader, name):
+    """What the 4-channel network reads: column 3 of the training sample is the intensity recorded at that point."""
+    ds, idxs = _set(RAW[name][1], _plain(_row(name).DATA.FACTOR_SWAP))
+    for i in idxs[::4]:
+        pts = _cached(*ds.frames[i], RAW[name][1])[0]
+        coord, strength, _, _ = ds.load(i)
+        if 'pitch' in name:
+            assert np.array_equal(strength[:, 0], pts[:, 3])                          # every point, in the recorded order
+            coord = pts[:, :3] + SHIFT
+        else:
+            assert 0 < len(coord) < len(pts)
+        recorded = set(map(tuple, np.concatenate([pts[:, :3] + SHIFT, pts[:, 3:4]], 1).tolist()))
+        assert set(map(tuple, np.concatenate([coord, strength], 1).tolist())) <= recorded
+        feat = ds[i]['feat']
+        assert feat.shape[1] == 4 and feat.dtype == np.float32 and set(feat[:, 3].tolist()) <= set(pts[:, 3].tolist())
+        assert len(np.unique(feat[:, 3])) > 10
+
+
+@data
+@pytest.mark.parametrize('name', sorted(ROWS) + ['swap-p64-count', 'swap-p64-pattern'])
 def test_rows_reach_the_spawned_loader_workers(name):
     """The training loader's workers are spawned, so the data set is pickled with its operators (45019 died there: a lambda)."""
     import torch
-    ds, idxs = _set(ROWS[name][1], _plain(_row(name).DATA.FACTOR_SWAP))
+    ds, idxs = _set({**ROWS, **RAW}[name][1], _plain(_row(name).DATA.FACTOR_SWAP))
     again = pickle.loads(pickle.dumps(ds))
-    assert again.factor_ops.describe() == ds.factor_ops.describe() and 'DETECTION' in ds.factor_ops.describe()
+    assert again.factor_ops.describe() == ds.factor_ops.describe() and ('DETECTION' in ds.factor_ops.describe()) == (name in ROWS)
     for x, y in zip(ds.load(idxs[0])[:3], again.load(idxs[0])[:3]):
         assert np.array_equal(x, y)
     if name.endswith('gt-pitch-xyz'):                       # one row through real workers; they share nothing with this process
