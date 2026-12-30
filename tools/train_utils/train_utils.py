@@ -12,6 +12,18 @@ from pcdet.utils import distill_utils
 
 import wandb
 
+
+def grad_accumulation_group(cur_it, total_it, steps):
+    """(size, first, last) of the group that iteration `cur_it` of an epoch belongs to, for OPTIMIZATION.GRAD_ACCUM_STEPS.
+
+    Groups do not cross an epoch, so a checkpoint never loses a half-filled one. The last group of an epoch can be
+    smaller, and `size` is then its real size, so that the averaged gradient keeps its scale.
+    """
+    start = cur_it - cur_it % steps
+    size = min(steps, total_it - start)
+    return size, cur_it == start, cur_it == start + size - 1
+
+
 def train_one_epoch(model, optimizer, train_loaders, model_func, lr_scheduler, accumulated_iter, optim_cfg,
                     rank, tbar, total_it_each_epochs, dataloader_iters, tb_log=None, leave_pbar=False, epoch_id=None,
                     model_teacher=None, distill_cfg=None):
@@ -41,6 +53,14 @@ def train_one_epoch(model, optimizer, train_loaders, model_func, lr_scheduler, a
     print("total_it_each_epochs_aggregated:", total_it_each_epochs_aggregated)
     if rank == 0:
         pbar = tqdm.tqdm(total=total_it_each_epochs_aggregated, leave=leave_pbar, desc='train', dynamic_ncols=True)
+
+    # Opt-in (absent = 1 = one update per batch). With N, the gradients of N successive batches are averaged before one
+    # clipped update, so N x (total batch) frames count per update while BatchNorm still sees one GPU's batch, as on N
+    # times as many GPUs without SyncBN. The LR schedule keeps running per batch over the same number of frames.
+    accum_steps = int(optim_cfg.get('GRAD_ACCUM_STEPS', 1))
+    assert accum_steps >= 1, 'GRAD_ACCUM_STEPS must be at least 1, got %d' % accum_steps
+    assert accum_steps == 1 or not optim_cfg.get('BACKWARD_TOGETHER', None), \
+        'GRAD_ACCUM_STEPS and BACKWARD_TOGETHER both decide when the weights are updated: use one'
 
     loss_total = None
     draw_scene = True
@@ -147,11 +167,14 @@ def train_one_epoch(model, optimizer, train_loaders, model_func, lr_scheduler, a
                 if disp_dict is not None:
                     disp_dict.update({'loss total': loss_total.item(), 'lr': cur_lr})
         else:
-            optimizer.zero_grad()
+            group_size, group_first, group_last = grad_accumulation_group(cur_it, total_it_each_epochs_aggregated, accum_steps)
+            if group_first:
+                optimizer.zero_grad()
             loss_total = loss
-            loss_total.backward()
-            clip_grad_norm_(model.parameters(), optim_cfg.GRAD_NORM_CLIP)
-            optimizer.step()
+            (loss_total / group_size if group_size > 1 else loss_total).backward()
+            if group_last:
+                clip_grad_norm_(model.parameters(), optim_cfg.GRAD_NORM_CLIP)
+                optimizer.step()
             if disp_dict is not None:
                 disp_dict.update({'loss ' + dataset_ontology: loss.item(), 'lr': cur_lr})
 

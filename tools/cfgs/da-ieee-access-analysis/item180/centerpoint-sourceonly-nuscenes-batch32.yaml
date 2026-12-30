@@ -1,0 +1,11 @@
+# Item 180 (experiments_md T05 §5 item 180; the user, 2026-12-30: how far do our oracles depend on the batch of the public recipe).
+# ANALYSIS: an oracle, trained on nuScenes labels. It chooses no setting of a method.
+# ONE change from centerpoint-sourceonly-nuscenes (25743 / 31818 / 32207, total batch 6): OpenPCDet's batch of its nuScenes
+# CenterPoint, 8 GPUs x 4 frames = 32 per update at LR 0.003, BatchNorm over the 4 frames of one GPU (no SyncBN). Here 2 GPUs x 4
+# frames x 4 accumulated batches. Same 20 epochs and frames, so 880 updates per epoch instead of 4,689.
+# Launch: BATCH=8, 2 GPUs, no --sync_bn, run_sourceonly_2gpu.sh. train.py only (adaptive_train.py does not read GRAD_ACCUM_STEPS).
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-nuscenes.yaml
+
+OPTIMIZATION:
+    BATCH_SIZE_PER_GPU: 4
+    GRAD_ACCUM_STEPS: 4

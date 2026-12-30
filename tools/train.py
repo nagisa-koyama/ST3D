@@ -182,6 +182,9 @@ def main():
     logger.info('global batch size: %d (%d per GPU x %d GPU%s)'
                 % (total_gpus * args.batch_size, args.batch_size, total_gpus,
                    '' if total_gpus == 1 else 's'))
+    if cfg.OPTIMIZATION.get('GRAD_ACCUM_STEPS', 1) > 1:
+        logger.info('GRAD_ACCUM_STEPS %d: %d frames per weight update' % (
+            cfg.OPTIMIZATION.GRAD_ACCUM_STEPS, total_gpus * args.batch_size * cfg.OPTIMIZATION.GRAD_ACCUM_STEPS))
     for key, val in vars(args).items():
         logger.info('{:16} {}'.format(key, val))
     log_config_to_file(cfg, logger=logger)
