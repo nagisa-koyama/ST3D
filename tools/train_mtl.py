@@ -175,6 +175,10 @@ def main(argv=None):
         raise ValueError('total batch %d is not divisible by %d ranks' % (args.batch_size, world))
     if world > 1 and cfg.MODEL.get('SEG_ONLY', False):
         raise ValueError('MODEL.SEG_ONLY on one GPU: DDP would wait for the frozen detector\'s gradients')
+    if world > 1 and not args.sync_bn and not args.eval_only:
+        raise ValueError('--sync_bn missing at %d ranks: BatchNorm statistics would come from %d frames per GPU, not from '
+                         'the global batch of %d, and the row would not compare with a one-GPU row'
+                         % (world, args.batch_size // world, args.batch_size))
     bs = args.batch_size // world
     opt = cfg.OPTIMIZATION
     epochs = int(opt.NUM_EPOCHS) if args.epochs is None else args.epochs

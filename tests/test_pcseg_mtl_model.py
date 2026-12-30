@@ -94,6 +94,29 @@ def test_check_cfg_refuses(edit, msg):
         train_mtl.check_cfg(c, 'x')
 
 
+class _PastTheChecks(Exception):
+    pass
+
+
+@pytest.mark.parametrize('world,flags,refused', [
+    (2, [], True), (2, ['--sync_bn'], False), (1, [], False), (2, ['--eval_only', '--ckpt', 'x.pth'], False)])
+def test_two_rank_training_without_sync_bn_is_refused(monkeypatch, world, flags, refused):
+    """BatchNorm statistics of 3 frames per GPU instead of the global 6 (the detection rows before 2026-11-28; user
+    2026-12-30). main() must stop before the W&B run is created; the other layouts reach wandb.init."""
+    import wandb
+    from pcdet.utils import common_utils
+
+    def init(*a, **k):
+        raise _PastTheChecks
+    monkeypatch.setattr(wandb, 'init', init)
+    monkeypatch.setattr(common_utils, 'init_dist_pytorch', lambda *a, **k: (world, 0))
+    monkeypatch.chdir(ROOT / 'tools')
+    argv = ['--cfg_file', 'cfgs/pcseg/mtl/p64-gt-joint-xyz.yaml', '--batch_size', '6'] + flags
+    argv += ['--launcher', 'pytorch'] if world > 1 else []
+    with pytest.raises(ValueError if refused else _PastTheChecks, match='sync_bn' if refused else None):
+        train_mtl.main(argv)
+
+
 @gpu
 def test_gpu_same_seed_same_detector_and_same_random_state():
     """The joint row starts from the detection-only row's weights, which are ST3D's CenterPoint's, and leaves the
