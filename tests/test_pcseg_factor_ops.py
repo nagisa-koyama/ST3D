@@ -108,7 +108,7 @@ def test_spec_rejects_unknown_empty_and_null_blocks(spec):
 
 def test_operators_never_receive_labels():
     import inspect
-    assert list(inspect.signature(fo.FactorOps.__call__).parameters) == ['self', 'coord', 'intensity', 'key']
+    assert list(inspect.signature(fo.FactorOps.__call__).parameters) == ['self', 'coord', 'intensity', 'key', 'draw']   # draw: an int
 
 
 def test_range_bins_and_rings_never_leave_their_tables():

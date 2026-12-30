@@ -87,12 +87,39 @@ def key_seed(key, salt=0):
     return int.from_bytes(hashlib.sha256(('%s|%s' % (key, salt)).encode()).digest()[:8], 'little') >> 1
 
 
+def sample_of(ds, index, draw=None):
+    """One sample. draw (REDRAW only): the seed __getitem__ drew; it is the augmentation's seed and, hashed with the
+    frame key and each operator's salt, the thinning's."""
+    coord, strength, segment, key = ds.load(index) if draw is None else ds.load(index, draw)
+    if ds.training:
+        # A fresh draw per sample and epoch from numpy's global RNG, which torch reseeds in every DataLoader worker
+        # (base_seed + worker_id; tests/test_pcseg_engine.py guards it).
+        rng = np.random.default_rng(np.random.randint(0, 2 ** 31 - 1) if draw is None else draw)
+        if ds.aug is not None:
+            coord = augment(coord, rng, ds.aug)
+    else:
+        rng = np.random.default_rng(key_seed(key))                      # the same voxel draw in every evaluation
+    idx, grid_coord, inverse = grid_sample(coord, ds.grid_size, rng)
+    sample = {
+        'grid_coord': grid_coord,
+        'feat': np.concatenate([coord[idx], strength[idx]], axis=1).astype(np.float32),
+        'segment': segment[idx],
+        'frame_key': key,
+    }
+    if not ds.training:
+        sample['inverse'] = inverse
+        sample['origin_segment'] = segment
+        sample['origin_coord'] = coord
+    return sample
+
+
 class PandasetSeg(torch.utils.data.Dataset):
     """cfg keys: ROOT (dir holding the sequence dirs), SEQUENCES, LIDAR_DEVICE, SHIFT_COOR, CLASS_MAP, GRID_SIZE,
     AUG (training only; None = no augmentation), FACTOR_OPS (optional: a factor-swap block, pcseg/factor_ops.py;
     train_seg.py passes DATA.FACTOR_SWAP to the train set and DATA.EVAL_PERTURB to the val set). A RENDER entry in that
     block (pcseg/render_cache.py) replaces each frame's cloud by its cached re-render first; the block's other
-    operators then act on the rendered cloud."""
+    operators then act on the rendered cloud. REDRAW: True in the block thins anew at every load of a training set; load()
+    then needs the number of the draw, which __getitem__ takes from the sample's augmentation seed."""
 
     def __init__(self, cfg, training, logger=None):
         self.cfg, self.training = cfg, training
@@ -117,6 +144,9 @@ class PandasetSeg(torch.utils.data.Dataset):
         else:
             from .factor_ops import FactorOps
             self.factor_ops = FactorOps(ops, self.device, self.shift)
+        self.redraw = self.factor_ops is not None and self.factor_ops.redraw
+        if self.redraw and (not training or self.render is not None):
+            raise ValueError('REDRAW is for a TRAINING set of recorded frames: an evaluation reads one fixed cloud')
         seqs = list(cfg['SEQUENCES'])
         self.sequences = [s for s in seqs if has_semseg(self.root, s)]
         self.skipped = [s for s in seqs if s not in self.sequences]
@@ -130,8 +160,9 @@ class PandasetSeg(torch.utils.data.Dataset):
                 logger.info('PandasetSeg (%s, device %d): %s'
                             % ('train' if training else 'eval', self.device, self.render.describe()))
             if self.factor_ops is not None:
-                logger.info('PandasetSeg (%s, device %d): factor ops, a fixed frame-keyed counterfactual set: %s'
-                            % ('train' if training else 'eval', self.device, self.factor_ops.describe()))
+                logger.info('PandasetSeg (%s, device %d): factor ops, %s: %s'
+                            % ('train' if training else 'eval', self.device, 'redrawn at every load' if self.redraw else
+                               'a fixed frame-keyed counterfactual set', self.factor_ops.describe()))
 
     def __len__(self):
         return len(self.frames)
@@ -141,8 +172,9 @@ class PandasetSeg(torch.utils.data.Dataset):
             self._poses[seq] = load_poses(self.root, seq)
         return self._poses[seq][frame]
 
-    def load(self, index):
-        """Points (shifted) and model-class labels of one frame, before augmentation and voxelization."""
+    def load(self, index, draw=None):
+        """Points (shifted) and model-class labels of one frame, before augmentation and voxelization. draw: the number of
+        this load's thinning, for a REDRAW block and only then."""
         seq, frame = self.frames[index]
         if self.render is None:
             points, raw, _ = read_frame(self.root, seq, frame, self.device, self.pose(seq, frame))
@@ -156,10 +188,12 @@ class PandasetSeg(torch.utils.data.Dataset):
         coord = points[:, :3] + self.shift
         key = frame_key(seq, frame)
         if self.factor_ops is None:
+            if draw is not None:
+                raise ValueError('%s: a draw without a factor-ops block' % key)
             return coord, points[:, 3:4], self.class_map(raw), key
         # Factor ops (20261116_01 §8.9): a keep index and the transformed intensity of the kept points; the labels
         # follow by the SAME index, here, before augmentation and voxelization. The ops never see a label.
-        idx, intensity = self.factor_ops(coord, points[:, 3], key)
+        idx, intensity = self.factor_ops(coord, points[:, 3], key, draw)
         return self.place(coord[idx], key), intensity[:, None], self.class_map(raw[idx]), key
 
     def place(self, coord, key):
@@ -167,27 +201,13 @@ class PandasetSeg(torch.utils.data.Dataset):
         return self.factor_ops.move(coord, key) if self.factor_ops.moves else coord
 
     def __getitem__(self, index):
-        coord, strength, segment, key = self.load(index)
-        if self.training:
-            # A fresh draw per sample and epoch from numpy's global RNG, which torch reseeds in every DataLoader worker
-            # (base_seed + worker_id; tests/test_pcseg_engine.py guards it).
-            rng = np.random.default_rng(np.random.randint(0, 2 ** 31 - 1))
-            if self.aug is not None:
-                coord = augment(coord, rng, self.aug)
-        else:
-            rng = np.random.default_rng(key_seed(key))                      # the same voxel draw in every evaluation
-        idx, grid_coord, inverse = grid_sample(coord, self.grid_size, rng)
-        sample = {
-            'grid_coord': grid_coord,
-            'feat': np.concatenate([coord[idx], strength[idx]], axis=1).astype(np.float32),
-            'segment': segment[idx],
-            'frame_key': key,
-        }
-        if not self.training:
-            sample['inverse'] = inverse
-            sample['origin_segment'] = segment
-            sample['origin_coord'] = coord
-        return sample
+        # NuScenesSeg and SemanticKittiSeg borrow this function without the class: it may use only load(), training, aug and
+        # grid_size of self. The seed of a REDRAW set comes first, so that the thinning is drawn with it.
+        return sample_of(self, index, int(np.random.randint(0, 2 ** 31 - 1)) if getattr(self, 'redraw', False) else None)
+
+    def sample(self, index, draw):
+        """The sample a REDRAW set gives when __getitem__ draws `draw`."""
+        return sample_of(self, index, draw)
 
 
 def collate(samples):

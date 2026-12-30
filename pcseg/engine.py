@@ -237,15 +237,17 @@ def evaluate(model, loader, class_names, device, shift=(0.0, 0.0, 0.0), cone=Non
 def target_dump(datasets, class_names, n_frames=4):
     """For a few frames of each dataset: per-class POINT counts (after the class map) and VOXEL counts (the labels the
     loss sees), the ignored share, and, for eval samples, how many points get their own label back through the
-    inverse map. Raises if a voxel carries a label its frame's points do not, or a label outside [IGNORE, C)."""
+    inverse map. Raises if a voxel carries a label its frame's points do not, or a label outside [IGNORE, C). A set that
+    redraws its thinning at every load (REDRAW) is read with one draw for the points and the voxels, kept in the row."""
     n = len(class_names)
     out = {}
     for name, ds in datasets.items():
         idxs = np.linspace(0, len(ds) - 1, num=min(n_frames, len(ds))).round().astype(int)
         rows = []
         for i in idxs:
-            _, _, seg, key = ds.load(int(i))
-            s = ds[int(i)]
+            draw = int(np.random.randint(0, 2 ** 31 - 1)) if getattr(ds, 'redraw', False) else None
+            _, _, seg, key = ds.load(int(i)) if draw is None else ds.load(int(i), draw)
+            s = ds[int(i)] if draw is None else ds.sample(int(i), draw)
             vox = np.asarray(s['segment'])
             for arr in (seg, vox):
                 if arr.min() < IGNORE or arr.max() >= n:
@@ -258,6 +260,8 @@ def target_dump(datasets, class_names, n_frames=4):
                    'voxel_counts': {class_names[c]: int((vox == c).sum()) for c in range(n) if (vox == c).any()}}
             if 'inverse' in s:
                 row['inverse_agreement'] = float((vox[s['inverse']] == seg).mean())
+            if draw is not None:
+                row['draw'] = draw
             rows.append(row)
         out[name] = rows
     return out

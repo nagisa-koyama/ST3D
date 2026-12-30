@@ -1,0 +1,8 @@
+# pcseg n1dr: n1d with the points kept by the range-bin rates drawn anew at every load (experiments_md episodes/20261227_02 §10),
+# as detection's sample_points_hist_based draws them. Everything else is n1d's. The same-density control of n1r.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-p1-n1d-nuslat-density-xyz.yaml
+
+DATA:
+  FACTOR_SWAP:
+    REDRAW: True

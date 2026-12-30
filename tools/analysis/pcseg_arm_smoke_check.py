@@ -149,10 +149,11 @@ def render_expectation(base_ds, cache_dir, seq, frame, names):
     return len(xyz), counts(seg, names), inten
 
 
-def density_draw(xyz, shift, rates, key):
+def density_draw(xyz, shift, rates, key, tag=''):
     """(keep mask, rate of each point) of a DENSITY op on ego-frame points, written out from its documentation and not
     through pcseg.factor_ops: planar range about the sensor's origin, uniform bins on [0, max_dist) with the points beyond
-    in the last one, and one uniform draw per point from the sha256 of '<frame key>|factor_ops/density'."""
+    in the last one, and one uniform draw per point from the sha256 of '<frame key>|factor_ops/density'. tag: what a REDRAW
+    load appends to that text, '/draw<number>'."""
     shift = np.asarray(shift, dtype=np.float32)
     coord = np.asarray(xyz, dtype=np.float32)[:, :3] + shift                     # the loader's float32 shift
     x, y = coord[:, 0] - shift[0], coord[:, 1] - shift[1]
@@ -160,11 +161,11 @@ def density_draw(xyz, shift, rates, key):
     n = int(rates['num_bins'])
     b = np.minimum((r / float(rates['max_dist']) * n).astype(np.int64), n - 1)
     p = np.asarray(rates['rate'], dtype=np.float64)[b]
-    seed = int.from_bytes(hashlib.sha256(('%s|factor_ops/density' % key).encode()).digest()[:8], 'little') >> 1
+    seed = int.from_bytes(hashlib.sha256(('%s|factor_ops/density%s' % (key, tag)).encode()).digest()[:8], 'little') >> 1
     return np.random.default_rng(seed).random(len(coord)) < p, p
 
 
-def ring_draw(points, spec, key):
+def ring_draw(points, spec, key, tag=''):
     """Keep mask of a RING op on read_frame's points (ego frame, no SHIFT_COOR), written out from its documentation:
     channels nearest a vertical lattice of SPACING_DEG inside the target's field of view, and of those the first point per
     channel per azimuth bin; phases from the sha256 of '<frame key>|factor_ops/ring'. fov_cut: the channels within half a
@@ -180,7 +181,7 @@ def ring_draw(points, spec, key):
     if spec['MODE'] == 'fov_cut':
         ok = {c for c in range(len(el)) if lo - step / 2 <= el[c] <= hi + step / 2}
         return np.array([c in ok for c in lab])
-    seed = int.from_bytes(hashlib.sha256(('%s|factor_ops/ring' % key).encode()).digest()[:8], 'little') >> 1
+    seed = int.from_bytes(hashlib.sha256(('%s|factor_ops/ring%s' % (key, tag)).encode()).digest()[:8], 'little') >> 1
     pv, ph = np.random.default_rng(seed).random(2)
     lo, hi = max(lo, el.min()), min(hi, el.max())
     ok = {int(np.argmin(np.abs(el - (j + pv) * step))) for j in range(-90, 91) if lo <= (j + pv) * step <= hi}
@@ -196,12 +197,12 @@ def ring_draw(points, spec, key):
     return keep
 
 
-def check_ring(got, points, seg, shift, spec, rates, key, max_diff=1e-3):
+def check_ring(got, points, seg, shift, spec, rates, key, max_diff=1e-3, tag=''):
     """`got` = PandasetSeg.load's output of a RING[ + DENSITY] block against the recorded frame (points, seg) thinned by
     ring_draw and density_draw. Returns (errors, share of kept points that differ)."""
-    keep = ring_draw(points, spec, key)
+    keep = ring_draw(points, spec, key, tag)
     if rates is not None:
-        keep = keep & density_draw(points[:, :3], shift, rates, key)[0]
+        keep = keep & density_draw(points[:, :3], shift, rates, key, tag)[0]
     want = np.flatnonzero(keep)
     full = points[:, :3] + np.asarray(shift, dtype=np.float32)
     coord, strength, segment, _ = got

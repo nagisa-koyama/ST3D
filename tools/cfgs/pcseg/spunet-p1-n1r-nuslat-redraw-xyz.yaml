@@ -1,0 +1,9 @@
+# pcseg n1r: n1 with the lattice phases drawn anew at every load (experiments_md episodes/20261227_02 §10), as detection's loader
+# draws them (RING_PATTERN). Everything else is n1's. Question: does the fixed draw, which leaves the same 17 % of the labelled
+# points in every epoch, explain why the thinned rows score lower on nuScenes?
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-p1-n1-nuslat-xyz.yaml
+
+DATA:
+  FACTOR_SWAP:
+    REDRAW: True

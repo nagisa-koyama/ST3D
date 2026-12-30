@@ -42,6 +42,11 @@ frame's FULL point count, then indexed by the points still kept, so a frame gets
 worker, and one operator's draw does not depend on another's mask. The arm is a fixed counterfactual dataset, not an
 augmentation. numpy's global RNG is never used.
 
+  REDRAW     True: RING `pattern` and DENSITY draw anew at every load, as detection's loader does (episodes/20261227_02 §10).
+             The caller passes a number per load (`draw`), which joins the salt; the dataset takes it from the sample's
+             augmentation seed. Training sets of recorded frames only; no other operator may stand beside it. Absent: the
+             fixed draws above, bit for bit.
+
 Files carry the device they apply to; a file for the other sensor raises. PandaSet's sensors are device ints (0, 1);
 the nuScenes and SemanticKITTI loaders (pair P2, episodes/20261128_01) pass a sensor NAME instead ('nuscenes',
 'semantickitti') and accept INTENSITY only, from a table that carries `from_sensor` / `to_sensor`.
@@ -210,7 +215,7 @@ class _Ring:
         self.shift = shift
         self.sha = sha256_file(RINGS_FILE)
 
-    def keep(self, coord, intensity, key, n0, idx):
+    def keep(self, coord, intensity, key, n0, idx, tag=''):
         rings = rings_module()
         if len(idx) != n0:
             raise ValueError('%s: RING must act first, on the whole recorded frame' % key)
@@ -218,7 +223,7 @@ class _Ring:
         labels = rings.load_cached_labels(self.cache, seq, int(frame), n0)     # raises on another cloud's length
         if self.mode == 'fov_cut':
             return np.isin(labels, rings.channels_in_fov(self.cfg['TARGET_FOV_DEG'], self.cfg['SPACING_DEG']))
-        rng = np.random.default_rng(_key_seed(key, SALTS['RING']))
+        rng = np.random.default_rng(_key_seed(key, SALTS['RING'] + tag))
         return rings.ring_pattern_points(pandaset_ego(coord, self.shift), labels, self.cfg, rng)
 
     def describe(self):
@@ -257,8 +262,8 @@ class _Density:
         self.sha = sha256_file(self.path)
         self.shift = shift
 
-    def keep(self, coord, intensity, key, n0, idx):
-        u = np.random.default_rng(_key_seed(key, SALTS['DENSITY'])).random(n0)[idx]
+    def keep(self, coord, intensity, key, n0, idx, tag=''):
+        u = np.random.default_rng(_key_seed(key, SALTS['DENSITY'] + tag)).random(n0)[idx]
         return density_keep(planar_range(coord, self.shift), self.max_dist, self.rate, u)
 
     def describe(self):
@@ -393,10 +398,15 @@ class FactorOps:
 
     def __init__(self, spec, device, shift):
         spec = dict(spec or {})
+        self.redraw = 'REDRAW' in spec
+        if self.redraw and spec.pop('REDRAW') is not True:
+            raise ValueError('factor ops: REDRAW takes True only (omit the key for the fixed draws)')
         unknown = sorted(set(spec) - set(ORDER))
         if unknown or not spec:
             raise ValueError('factor ops: unknown keys %s (known %s)' % (unknown, list(ORDER)) if unknown
                              else 'factor ops: an empty block (omit the key instead)')
+        if self.redraw and not {k for k in spec if spec[k] is not None} <= {'RING', 'DENSITY'}:
+            raise ValueError('factor ops: REDRAW stands beside RING and DENSITY only, got %s' % sorted(spec))
         if isinstance(device, str):
             if set(k for k in spec if spec[k] is not None) - {'INTENSITY'}:
                 raise ValueError('factor ops for sensor %r: INTENSITY only (P2), got %s' % (device, sorted(spec)))
@@ -412,10 +422,12 @@ class FactorOps:
                 names == ['RING', 'DETECTION'] and self.ops[0][1].mode == 'fov_cut' and
                 self.ops[1][1].arm == 'RANGE_KEEP'):
             raise ValueError('factor ops: DETECTION stands alone or is RANGE_KEEP after RING fov_cut, got %s' % names)
+        if self.redraw and 'DENSITY' not in names and self.ops[0][1].mode != 'pattern':
+            raise ValueError('factor ops: RING fov_cut draws nothing, so REDRAW needs a RING pattern or a DENSITY')
         self.moves = any(hasattr(op, 'move') for _, op in self.ops)      # __call__ leaves the coordinates: see move()
 
     def describe(self):
-        return '; '.join(op.describe() for _, op in self.ops)
+        return '; '.join(op.describe() for _, op in self.ops) + ('; REDRAW at every load' if self.redraw else '')
 
     def move(self, coord, key):
         """The kept points' coordinates after the operators that move points; the input itself when there is none."""
@@ -429,9 +441,13 @@ class FactorOps:
             boxes = op.move_boxes(boxes, key) if hasattr(op, 'move_boxes') else boxes
         return boxes
 
-    def __call__(self, coord, intensity, key):
+    def __call__(self, coord, intensity, key, draw=None):
         """coord [N, 3] (shifted, as load() holds it), intensity [N] -> (idx [M] int64 indices into the input points,
-        intensity [M] of those points). The caller moves every per-point array, the labels included, by idx."""
+        intensity [M] of those points). The caller moves every per-point array, the labels included, by idx.
+        draw: the number of this load, with REDRAW and only then."""
+        if (draw is not None) != self.redraw:
+            raise ValueError('%s: a draw per load goes with REDRAW and only with it (REDRAW %s, draw %r)' % (key, self.redraw, draw))
+        extra = {'tag': '/draw%d' % draw} if self.redraw else {}
         coord = np.asarray(coord)
         if not np.isfinite(coord).all():
             raise ValueError('%s: non-finite coordinates reach the factor ops' % key)
@@ -440,7 +456,7 @@ class FactorOps:
         inten = np.array(intensity, copy=True)
         for name, op in self.ops:
             if hasattr(op, 'keep'):
-                k = op.keep(coord[idx], inten[idx], key, n0, idx)
+                k = op.keep(coord[idx], inten[idx], key, n0, idx, **extra)
                 idx = idx[k]
             elif hasattr(op, 'transform'):
                 inten[idx] = op.transform(coord[idx], inten[idx], key, n0, idx)

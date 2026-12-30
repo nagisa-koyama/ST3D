@@ -175,6 +175,8 @@ class PandasetSegBoxes(_Boxes, PandasetSeg):
     def __init__(self, cfg, training, boxes, logger=None):
         super().__init__(cfg, training, logger)
         self._take(boxes, training)
+        if self.redraw:
+            raise ValueError('REDRAW is not supported with boxes: their points are counted on the fixed cloud')
         self.infos = {(i['sequence'], int(i['frame_idx'])): i for i in boxes.pandaset_infos}
         self.labelled = set(self.sequences)
         if not training:
