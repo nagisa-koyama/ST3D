@@ -66,6 +66,7 @@ class IASSD_Backbone(nn.Module):
                         mlps=mlps,
                         use_xyz=True,
                         dilated_group=sa_config.DILATED_GROUP[k],
+                        pool_method=sa_config.get('POOL_METHOD', 'max_pool'),   # absent = the published max pooling
                         aggregation_mlp=aggregation_mlp,
                         confidence_mlp=confidence_mlp,
                         num_class = self.num_class

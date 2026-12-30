@@ -1,0 +1,9 @@
+# Item 181 (experiments_md 20261003_05 §5 item 181; the paper session's request of 2026-12-31): the scan-pattern run P of item 164
+# on Lyft-64 (43498 / 43400) with ONE change, the pooling over the balls of the four grouped layers (1, 2, 3 and 6): the sum over
+# each group's distinct points in place of the maximum. ANALYSIS row (Lyft-64 TRAIN labels train it, val labels score it).
+# Launched only with this session's user's approval. (tests/test_item181_sum_pool.py)
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item164/iassd-x4-ringpattern-pb-lyft64.yaml
+MODEL:
+    BACKBONE_3D:
+        SA_CONFIG:
+            POOL_METHOD: sum_distinct

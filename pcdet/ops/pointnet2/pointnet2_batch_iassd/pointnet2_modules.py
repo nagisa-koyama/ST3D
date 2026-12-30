@@ -7,6 +7,25 @@ import torch.nn.functional as F
 from . import pointnet2_utils
 
 
+@torch.no_grad()
+def first_occurrence(grouped_xyz):
+    """(B, npoint, nsample) mask of the entries of each group that hold a point for the first time. grouped_xyz: (B, 3, npoint,
+    nsample) relative coordinates. ball_query fills a group that has fewer than nsample points with repeats of its first one, and a
+    fixed point budget pads the cloud with copies; both repeat a point's coordinates exactly."""
+    n = grouped_xyz.shape[-1]
+    same = (grouped_xyz.unsqueeze(-1) == grouped_xyz.unsqueeze(-2)).all(dim=1)        # (B, npoint, nsample, nsample)
+    earlier = torch.ones(n, n, dtype=torch.bool, device=grouped_xyz.device).tril(-1)  # [i, j]: j comes before i
+    return ~(same & earlier).any(dim=-1)
+
+
+def sum_distinct_pool(features, grouped_xyz):
+    """Sum over the DISTINCT points of each group, divided by the constant nsample: (B, C, npoint, nsample) -> (B, C, npoint, 1).
+    So the output grows with the number of points in the ball, up to nsample, as a sparse convolution's does with its occupied
+    cells (experiments_md T05 item 181; the plain sum of all entries would not, see first_occurrence)."""
+    keep = first_occurrence(grouped_xyz).unsqueeze(1).to(features.dtype)
+    return (features * keep).sum(dim=-1, keepdim=True) / features.shape[-1]
+
+
 class _PointnetSAModuleBase(nn.Module):
 
     def __init__(self):
@@ -149,7 +168,7 @@ class PointnetSAModuleMSG_WithSampling(_PointnetSAModuleBase):
         :param nsamples: list of int, number of samples in each ball query
         :param mlps: list of list of int, spec of the pointnet before the global pooling for each scale
         :param use_xyz:
-        :param pool_method: max_pool / avg_pool
+        :param pool_method: max_pool / avg_pool / sum_distinct (opt-in, sum over each group's distinct points)
         :param dilated_group: whether to use dilated group
         :param aggregation_mlp: list of int, spec aggregation mlp
         :param confidence_mlp: list of int, spec confidence mlp
@@ -201,6 +220,8 @@ class PointnetSAModuleMSG_WithSampling(_PointnetSAModuleBase):
             self.mlps.append(nn.Sequential(*shared_mlps))
             out_channels += mlp_spec[-1]
 
+        assert pool_method in ('max_pool', 'avg_pool', 'sum_distinct'), pool_method
+        assert pool_method != 'sum_distinct' or use_xyz, 'sum_distinct reads the relative coordinates of the groups'
         self.pool_method = pool_method
 
         if (aggregation_mlp is not None) and (len(aggregation_mlp) != 0) and (len(self.mlps) > 0):
@@ -359,6 +380,7 @@ class PointnetSAModuleMSG_WithSampling(_PointnetSAModuleBase):
         if len(self.groupers) > 0:
             for i in range(len(self.groupers)):
                 new_features = self.groupers[i](xyz, new_xyz, features)  # (B, C, npoint, nsample)
+                grouped_xyz = new_features[:, :3] if self.pool_method == 'sum_distinct' else None
                 new_features = self.mlps[i](new_features)  # (B, mlp[-1], npoint, nsample)
                 if self.pool_method == 'max_pool':
                     new_features = F.max_pool2d(
@@ -368,6 +390,8 @@ class PointnetSAModuleMSG_WithSampling(_PointnetSAModuleBase):
                     new_features = F.avg_pool2d(
                         new_features, kernel_size=[1, new_features.size(3)]
                     )  # (B, mlp[-1], npoint, 1)
+                elif self.pool_method == 'sum_distinct':
+                    new_features = sum_distinct_pool(new_features, grouped_xyz)  # (B, mlp[-1], npoint, 1)
                 else:
                     raise NotImplementedError
 
