@@ -1,0 +1,38 @@
+# Item 178 (experiments_md T05 §5 item 178; the user, 2026-12-30: voxel resolution varied in height, in x and y, in both; W->N,
+# one seed). ANALYSIS: a sensitivity test on a development pair. Detector (b), random downsampling at the density of (c). Larger voxels in height only.
+# ONE change from centerpoint-global-toponly-recount-latcount-waymo2nuscenes (31823 / 31824): the first two stages of the 3D backbone get stage 3's cell size in
+# the changed direction (0.60 m in height, 0.40 m in x and y). STAGE_STRIDES takes out the matching strides, so stages 3 and 4,
+# the 256 BEV channels, the 0.40 m heat map and the parameter count stay. FEATURE_MAP_STRIDE counts voxels, so it follows x and y.
+# MAX_POINTS_PER_VOXEL is 40 (height), 160 (x and y, both), so at most 0.23 % of the points are lost (reference 0.37 %). The sizes are fixed before any run; no target label.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-global-toponly-recount-latcount-waymo2nuscenes.yaml
+
+DATA_CONFIG:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {'train': True, 'test': False}
+        - NAME: sample_points_hist_based
+          MIN_HIST_BIN_FRACTION: 0.01
+        - NAME: drop_empty_gt_boxes
+          MIN_POINTS: 1
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.6]
+          MAX_POINTS_PER_VOXEL: 40
+          MAX_NUMBER_OF_VOXELS: {'train': 150000, 'test': 150000}
+
+DATA_CONFIG_TAR:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {'train': True, 'test': False}
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.1, 0.1, 0.6]
+          MAX_POINTS_PER_VOXEL: 40
+          MAX_NUMBER_OF_VOXELS: {'train': 150000, 'test': 150000}
+
+MODEL:
+    BACKBONE_3D:
+        NAME: VoxelResBackBone8x
+        STAGE_STRIDES: [[1, 2, 2], [1, 2, 2], [2, 2, 2]]

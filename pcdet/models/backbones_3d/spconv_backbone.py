@@ -177,6 +177,11 @@ class VoxelResBackBone8x(nn.Module):
             nn.ReLU(),
         )
         block = post_act_block
+        # Strides (z, y, x) of conv2, conv3 and conv4 (experiments_md T05 item 178). A voxel k times as large in one
+        # direction, with the first strides of that direction set to 1, gives the early stages larger cells and leaves the
+        # later stages, the BEV channels and the number of parameters as they are. Absent = the standard backbone.
+        s2, s3, s4 = [tuple(s) for s in self.model_cfg.get('STAGE_STRIDES', [[2, 2, 2]] * 3)]
+        self.bev_stride = s2[2] * s3[2] * s4[2]
 
         self.conv1 = spconv.SparseSequential(
             SparseBasicBlock(16, 16, norm_fn=norm_fn, indice_key='res1'),
@@ -185,21 +190,21 @@ class VoxelResBackBone8x(nn.Module):
 
         self.conv2 = spconv.SparseSequential(
             # [1600, 1408, 41] <- [800, 704, 21]
-            block(16, 32, 3, norm_fn=norm_fn, stride=2, padding=1, indice_key='spconv2', conv_type='spconv'),
+            block(16, 32, 3, norm_fn=norm_fn, stride=s2, padding=1, indice_key='spconv2', conv_type='spconv'),
             SparseBasicBlock(32, 32, norm_fn=norm_fn, indice_key='res2'),
             SparseBasicBlock(32, 32, norm_fn=norm_fn, indice_key='res2'),
         )
 
         self.conv3 = spconv.SparseSequential(
             # [800, 704, 21] <- [400, 352, 11]
-            block(32, 64, 3, norm_fn=norm_fn, stride=2, padding=1, indice_key='spconv3', conv_type='spconv'),
+            block(32, 64, 3, norm_fn=norm_fn, stride=s3, padding=1, indice_key='spconv3', conv_type='spconv'),
             SparseBasicBlock(64, 64, norm_fn=norm_fn, indice_key='res3'),
             SparseBasicBlock(64, 64, norm_fn=norm_fn, indice_key='res3'),
         )
 
         self.conv4 = spconv.SparseSequential(
             # [400, 352, 11] <- [200, 176, 5]
-            block(64, 128, 3, norm_fn=norm_fn, stride=2, padding=(0, 1, 1), indice_key='spconv4', conv_type='spconv'),
+            block(64, 128, 3, norm_fn=norm_fn, stride=s4, padding=(0, 1, 1), indice_key='spconv4', conv_type='spconv'),
             SparseBasicBlock(128, 128, norm_fn=norm_fn, indice_key='res4'),
             SparseBasicBlock(128, 128, norm_fn=norm_fn, indice_key='res4'),
         )
@@ -247,7 +252,7 @@ class VoxelResBackBone8x(nn.Module):
 
         batch_dict.update({
             'encoded_spconv_tensor': out,
-            'encoded_spconv_tensor_stride': 8
+            'encoded_spconv_tensor_stride': self.bev_stride
         })
         batch_dict.update({
             'multi_scale_3d_features': {
