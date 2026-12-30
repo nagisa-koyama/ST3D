@@ -111,3 +111,14 @@ def test_frame_ids_of_a_tensor_numpy_cannot_read():
         np.asarray(t)
     assert A.frame_ids({'item179_index': t}).tolist() == [3, 17]
     assert A.frame_ids({'item179_index': np.array([5, 9])}).tolist() == [5, 9]
+
+
+def test_cloud_share_is_one_when_the_cloud_moves_with_the_cars_and_zero_when_it_stays():
+    from analysis.item179_cloud_share import cloud_share
+    rng = np.random.RandomState(0)
+    b, shift, m, sd = rng.rand(50, 4), np.array([1., -2., .5, 0.]), rng.rand(4), np.array([1., 2., .5, 1.])
+    assert np.isclose(cloud_share(b + shift, b, m + shift, m, sd)[0], 1)
+    assert np.isclose(cloud_share(b + shift, b, m, m, sd)[0], 0)
+    assert np.isclose(cloud_share(b + shift, b, m + shift / 4, m, sd)[0], 0.25)
+    dead = cloud_share(np.c_[b + shift, b[:, :1] + 9], np.c_[b, b[:, :1]], np.r_[m + shift, 0], np.r_[m, 0], np.r_[sd, 0])
+    assert np.isclose(dead[0], 1)                               # a channel that does not vary is left out
