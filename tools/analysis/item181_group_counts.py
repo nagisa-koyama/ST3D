@@ -10,7 +10,10 @@ and every group's distinct points are counted where the network forms it, so the
 own. Beside it, for the same cars, the occupied cells per 3 x 3 x 3 window of CenterPoint's sparse stages (its voxel grid).
 Counts are averaged per car over the centres (cells) inside its box, then over the cars that hold some in both clouds.
 
-    python analysis/item181_group_counts.py --out /storage/item181 [--frames 300]
+    python analysis/item181_group_counts.py --out /storage/item181 [--frames 300] [--centres random]
+--centres random replaces the farthest point sampling of layers 1 and 2 by a uniform draw from the DISTINCT points, seeded per
+frame, and writes group_counts_random.json. Layers 3 and 6 then read scores learned under farthest point sampling, so only layer 1,
+which is geometry alone, is exact there.
 """
 import argparse
 import json
@@ -62,6 +65,22 @@ def window_counts(c):
                 i = np.minimum(np.searchsorted(s, q), len(s) - 1)
                 n += s[i] == q
     return n
+
+
+def random_centres(xyz, npoint, seeds):
+    """(B, npoint) int32 indices: per sample a uniform draw without replacement from its distinct points (its first copies), so a
+    point the budget copied is not drawn more often. With fewer distinct points than npoint the rest are repeats, as with D-FPS."""
+    out = []
+    for x, seed in zip(xyz, seeds):
+        _, inv = torch.unique(x, dim=0, return_inverse=True)
+        first = torch.full((int(inv.max()) + 1,), len(x), dtype=torch.long, device=x.device)
+        first = first.scatter_reduce(0, inv, torch.arange(len(x), device=x.device), 'amin')
+        g = torch.Generator().manual_seed(int(seed))
+        order = torch.randperm(len(first), generator=g)
+        if len(first) < npoint:
+            order = torch.cat([order, torch.randint(len(first), (npoint - len(first),), generator=g)])
+        out.append(first[order[:npoint].to(x.device)])
+    return torch.stack(out).int()
 
 
 def car_mean(pos, val, boxes, mxy, mz):
@@ -117,6 +136,7 @@ def main():
     p.add_argument('--frames', type=int, default=300)
     p.add_argument('--batch', type=int, default=4)
     p.add_argument('--workers', type=int, default=6)
+    p.add_argument('--centres', choices=['fps', 'random'], default='fps')
     a = p.parse_args()
     from torch.utils.data import DataLoader
     from pcdet.models import build_network, load_data_to_gpu
@@ -130,7 +150,11 @@ def main():
     idx = strided(len(ds['S']), a.frames)
     model = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=ds['T'])
     model.cuda().eval()
-    count, rec = Counter(model), {}
+    count, rec, seeds = Counter(model), {}, []
+    if a.centres == 'random':       # layers 1 and 2 are the only callers (SAMPLE_METHOD_LIST: D-FPS, D-FPS, ctr_aware, ctr_aware)
+        from pcdet.ops.pointnet2.pointnet2_batch_iassd import pointnet2_utils
+        assert [m[0] for m in cfg.MODEL.BACKBONE_3D.SA_CONFIG.SAMPLE_METHOD_LIST if m] == ['D-FPS'] * 2 + ['ctr_aware'] * 2
+        pointnet2_utils.furthest_point_sample = lambda xyz, n: random_centres(xyz, n, [s * 100000 + n for s in seeds])
     for seed, path in MODELS.items():
         model.load_params_from_file(filename=path, logger=logger, to_cpu=False)
         for v in 'ST':
@@ -138,6 +162,7 @@ def main():
             for batch in DataLoader(view, batch_size=a.batch, shuffle=False, num_workers=a.workers, collate_fn=ds[v].collate_batch):
                 load_data_to_gpu(batch)
                 frames, pts = frame_ids(batch), batch['points']
+                seeds[:] = frames.tolist()
                 model(batch)
                 for b in range(batch['batch_size']):
                     g = batch['gt_boxes'][b]
@@ -189,10 +214,14 @@ def main():
         out['growth'], out['product'] = g, float(np.prod(list(g.values())))
         print('growth on cars per layer (mean of the two radii): %s, product %.2f'
               % (', '.join('%s %.2f' % x for x in g.items()), out['product']))
+        alike = {l: float((np.mean([o['all_T'] / o['all_S'] for o in o_l]) - 1) / (np.mean([o['ratio'] for o in o_l]) - 1))
+                 for l in layers for o_l in [[out[n] for n, _, _ in count.names if n.startswith(l)]]}
+        out['alike'] = alike
+        print('(growth over all centres - 1) / (growth on cars - 1): %s' % ', '.join('%s %.2f' % x for x in alike.items()))
         if seed == 666:
             out['product_stages123'] = float(np.prod([out['stage%d' % s]['ratio'] for s in (1, 2, 3)]))
             print('CenterPoint, stages 1 to 3, product %.2f' % out['product_stages123'])
-    json.dump(res, open(a.out / 'group_counts.json', 'w'), indent=1)
+    json.dump(res, open(a.out / ('group_counts%s.json' % ('_random' if a.centres == 'random' else '')), 'w'), indent=1)
 
 
 if __name__ == '__main__':

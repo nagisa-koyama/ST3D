@@ -10,7 +10,7 @@ from easydict import EasyDict
 TOOLS = Path(__file__).resolve().parents[1] / 'tools'
 sys.path.insert(0, str(TOOLS)); sys.path.insert(0, str(TOOLS.parent))
 import _init_path  # noqa: F401,E402
-from analysis.item181_group_counts import down, window_counts  # noqa: E402
+from analysis.item181_group_counts import down, random_centres, window_counts  # noqa: E402
 from pcdet.config import cfg_from_yaml_file  # noqa: E402
 from pcdet.models.backbones_3d.IASSD_backbone import IASSD_Backbone  # noqa: E402
 from pcdet.ops.pointnet2.pointnet2_batch_iassd.pointnet2_modules import first_occurrence, sum_distinct_pool  # noqa: E402
@@ -117,3 +117,22 @@ def test_stage_cells_and_window_counts_against_brute_force():
     occ = {tuple(v) for v in c}
     want = [sum((v[0] + i, v[1] + j, v[2] + k) in occ for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)) for v in c]
     assert window_counts(c).tolist() == want
+
+
+def test_random_centres_are_distinct_uniform_over_points_and_seeded():
+    base = torch.rand(40, 3, generator=torch.Generator().manual_seed(1))
+    x = torch.cat([base, base[:5].repeat(20, 1)])               # five points copied 20 times by the budget
+    x = x[torch.randperm(len(x), generator=torch.Generator().manual_seed(2))]
+    xyz = torch.stack([x, x])
+    i = random_centres(xyz, 10, [3, 4])
+    assert i.dtype == torch.int32 and i.shape == (2, 10)
+    assert torch.equal(i, random_centres(xyz, 10, [3, 4])) and not torch.equal(i[0], i[1])
+    copied = {tuple(p) for p in base[:5].tolist()}
+    hits = 0
+    for s in range(400):
+        c = x[random_centres(x[None], 10, [s])[0].long()]
+        assert len(torch.unique(c, dim=0)) == 10
+        hits += sum(tuple(p) in copied for p in c.tolist())
+    assert abs(hits / 4000 - 5 / 40) < 0.02                     # drawn as often as the points without copies
+    full = x[random_centres(x[None], 60, [0])[0].long()]        # fewer distinct points than centres: all of them, then repeats
+    assert len(torch.unique(full, dim=0)) == 40
