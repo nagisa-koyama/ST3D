@@ -314,3 +314,5 @@ def save_checkpoint(state, filename='checkpoint'):
     torch.save(state, filename)
     # Save to local storage to reduce wandb strorage usage.
     wandb.save(filename)
+    from pcdet.utils.ckpt_strip import strip_older_epochs
+    strip_older_epochs(os.path.dirname(filename))

@@ -408,6 +408,9 @@ class Detector3DTemplate(nn.Module):
         checkpoint = torch.load(filename, map_location=loc_type)
         epoch = checkpoint.get('epoch', -1)
         it = checkpoint.get('it', 0.0)
+        if optimizer is not None and checkpoint.get('optimizer_stripped', False):
+            raise RuntimeError('%s has no optimizer state (pcdet/utils/ckpt_strip.py): resume from one of the last epochs '
+                               'of the run, or load the weights alone with --pretrained_model' % filename)
 
         self._load_state_dict(checkpoint['model_state'], strict=True)
 
