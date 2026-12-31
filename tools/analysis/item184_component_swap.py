@@ -91,7 +91,7 @@ def dataset(kind, split, rates, logger):
     from analysis.item179_activations import load_cfg
     c = load_cfg(EVAL if kind == 'T' else OWN[kind]); b = copy.deepcopy(c['DATA_CONFIG_TAR' if kind == 'T' else 'DATA_CONFIG'])
     if split == 'train':
-        b.DATA_SPLIT['test'], b.INFO_PATH['test'] = b.DATA_SPLIT['train'], b.INFO_PATH['train']; b.SAMPLED_INTERVAL['test'] = b.SAMPLED_INTERVAL['train']
+        b.DATA_SPLIT['test'] = b.DATA_SPLIT['train']      # Waymo has no INFO_PATH; as adabn_utils.train_split_stats_loader (31,617 frames)
     if kind == 'P':
         b.RING_PATTERN.APPLY_AT_EVAL = True
     ds = DATASETS[b.DATASET](dataset_cfg=b, class_names=c.CLASS_NAMES, root_path=None, training=False, logger=logger, model_ontology=c.get('ONTOLOGY', None))
