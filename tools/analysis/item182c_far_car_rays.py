@@ -143,6 +143,8 @@ def main():
     import _init_path  # noqa: F401
     root = TOOLS.parent / 'data'; jobs = []; far = lambda b: (np.hypot(b[:, 0], b[:, 1]) >= 40) & (np.hypot(b[:, 0], b[:, 1]) < 75)  # noqa: E731
     for i in pickle.load(open(root / 'nuscenes/v1.0-trainval/nuscenes_infos_10sweeps_train.pkl', 'rb'))[::a.nus_stride]:
+        if not len(i['gt_names']):
+            continue
         b = np.asarray(i['gt_boxes'], np.float64).reshape(len(i['gt_names']), -1)[:, :7]; m = (np.asarray(i['gt_names']) == 'car') & far(b)
         if m.any():
             jobs.append(('nus', str(root / 'nuscenes/v1.0-trainval' / i['lidar_path']), None, b[m]))
