@@ -58,12 +58,12 @@ def thin_to(one, acc, shift, pcr, rng):
     rank = np.arange(len(acc)) - start[bn[order]]; return acc[np.sort(order[rank < need[bn[order]]])]
 
 
-def dataset(pair, sweeps, logger):
+def dataset(pair, sweeps, logger, cap=600000):
     """The eval-mode target set of the paper's scoring; with sweeps > 1 it returns R. The voxel cap is raised for both clouds (R fills more voxels)."""
     from pcdet.datasets import __all__ as DATASETS
     from analysis.item179_activations import load_cfg
     c = load_cfg(PAIRS[pair]['cfg']); b = copy.deepcopy(c.DATA_CONFIG_TAR); shift, pcr = list(b.SHIFT_COOR), list(b.POINT_CLOUD_RANGE)
-    vox = [p for p in b.DATA_PROCESSOR if p.NAME == 'transform_points_to_voxels']; assert len(vox) == 1; vox[0].MAX_NUMBER_OF_VOXELS.test = 600000
+    vox = [p for p in b.DATA_PROCESSOR if p.NAME == 'transform_points_to_voxels']; assert len(vox) == 1; vox[0].MAX_NUMBER_OF_VOXELS.test = cap
     b.MAX_SWEEPS = sweeps
     if pair == 'w2n':
         b.DEDUP_SWEEPS = True; b.INFO_PATH.test = ['nuscenes_infos_200sweeps_val.pkl']
