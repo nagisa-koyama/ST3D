@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 
+import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools')); sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,3 +28,12 @@ def test_full_ball_is_unchanged():
 
 def test_arms_and_rows():
     assert ARMS['OT'] == 'OT' and ARMS['TO'] == 'TO' and ARMS['CAP'] == ARMS['N4'] == ARMS['TT'] == 'TT' and set(CKPT) == set(JOB)
+
+
+def test_part_is_read_back_and_refused_for_other_settings(tmp_path):
+    from analysis.item184_component_swap import load_part, save_part
+    f = tmp_path / 'P_667.part.pkl'; assert load_part(f, stride=4) is None
+    save_part(f, dict(same=dict(stride=4), k=50, rec={1: 2})); save_part(f, dict(same=dict(stride=4), k=100, rec={1: 3}))
+    assert load_part(f, stride=4)['k'] == 100 and [x.name for x in tmp_path.iterdir()] == ['P_667.part.pkl']
+    with pytest.raises(AssertionError):
+        load_part(f, stride=2)

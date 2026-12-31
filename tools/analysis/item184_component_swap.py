@@ -17,6 +17,8 @@ Waymo val frame is loaded twice, as recorded (T) and thinned as the detector's o
 
     python analysis/item184_component_swap.py run --out DIR --row P --seed 666 [--stride 4] [--stats 1000]
     python analysis/item184_component_swap.py read --out DIR
+
+`run` saves the statistics and every 50 batches to <row>_<seed>.part.pkl and goes on from there when it is started again.
 """
 import argparse
 import copy
@@ -85,6 +87,18 @@ class Swap:
                 m.npoint_list = n
 
 
+def save_part(path, state):
+    """Written beside and renamed, so that a job cut while writing leaves the previous part."""
+    tmp = path.with_suffix('.tmp'); pickle.dump(state, open(tmp, 'wb')); tmp.replace(path)
+
+
+def load_part(path, **same):
+    """The saved part, or None. It must come from the same run settings."""
+    if not path.exists():
+        return None
+    d = pickle.load(open(path, 'rb')); assert d['same'] == same, 'the part %s belongs to other settings: %s' % (path, d['same']); return d
+
+
 def dataset(kind, split, rates, logger):
     """Eval-mode Waymo set: 'T' the recorded cloud of the paper's scoring, 'P' / 'L' the training block of that detector."""
     from pcdet.datasets import __all__ as DATASETS
@@ -143,7 +157,10 @@ def run(a):
         got = swap(arm, t, o)[0][0]; assert all(torch.equal(x['pred_boxes'], y['pred_boxes']) and torch.equal(x['pred_scores'], y['pred_scores']) for x, y in zip(got, ref)), arm
     n = [torch.unique(c['points'], dim=0).shape[0] / a.batch for c in (t, o)]; inside = torch.unique(torch.cat([t['points'], o['points']]), dim=0).shape[0] / a.batch - n[0]
     logger.info('[item184] identity passed; distinct points per frame: recorded %.0f, own %.0f, own points missing from the recorded cloud %.1f' % (n[0], n[1], inside))
-    if a.stats:
+    part, same = a.out / ('%s_%d.part.pkl' % (a.row, a.seed)), dict(ckpt=CKPT[a.row, a.seed], stride=a.stride, stats=a.stats, batch=a.batch, limit=a.limit); old = load_part(part, **same)
+    if old:
+        stats = old['stats']; logger.info('[item184] goes on from batch %d of %s' % (old['k'], part))
+    if a.stats and not old:
         Tt, ot = dataset('T', 'train', None, logger), dataset(a.row, 'train', rates, logger); cache = []
         for t, o in pairs(Tt, ot, adabn_utils.strided(len(Tt), a.stats)):
             cache.append((t['points'].cpu(), o['points'].cpu(), t['batch_size']))
@@ -165,7 +182,12 @@ def run(a):
             stats['ada_' + arm] = get_stats(model)
         logger.info('[item184] statistics of %d arms, %.0f min' % (len(ARMS), (time.time() - t0) / 60)); del cache
     rec = {(m, arm): {} for m in (['none', 'ada'] if a.stats else ['none']) for arm in ARMS}; cars = {arm: [] for arm in ARMS}
-    for k, (t, o) in enumerate(pairs(T, own, idx)):
+    cpu, start = {k: {n: tuple(x.cpu() for x in v) for n, v in d.items()} for k, d in stats.items()}, 0
+    if old:
+        rec, cars, start = old['rec'], old['cars'], old['k']
+    elif a.stats:
+        save_part(part, dict(same=same, stats=cpu, rec=rec, cars=cars, k=0))
+    for k, (t, o) in enumerate(pairs(T, own, idx[start * a.batch:]), start):
         for m, arm in rec:
             set_stats(model, stats['none' if m == 'none' else 'ada_' + arm]); (pred, _), b = swap(arm, t, o)
             for r in T.generate_prediction_dicts(t, pred, cfg.CLASS_NAMES):
@@ -177,9 +199,11 @@ def run(a):
                         cnt = [in_boxes(b['encoder_xyz'][l][i], g[:, :7], 0.1, 0.1).sum(1).float() for l in (1, 2, 3, 4)]
                         pts = [distinct_points_in(c['points'].view(t['batch_size'], -1, 4)[i, :, 1:4], g[:, :7]).float() for c in (t, o)]
                         cars[arm].append(torch.stack([g[:, :2].norm(dim=1)] + pts + cnt, 1).cpu().numpy())
+        if k % 50 == 49:
+            save_part(part, dict(same=same, stats=cpu, rec=rec, cars=cars, k=k + 1))
         if k % 50 == 0:
             logger.info('[item184] %d/%d frames, %.0f min' % (len(rec['none', 'TT']), len(idx), (time.time() - t0) / 60))
-    pickle.dump({'rec': rec, 'cars': {k: np.concatenate(v) for k, v in cars.items()}}, open(a.out / ('%s_%d.pkl' % (a.row, a.seed)), 'wb')); logger.info('[item184] done')
+    pickle.dump({'rec': rec, 'cars': {k: np.concatenate(v) for k, v in cars.items()}}, open(a.out / ('%s_%d.pkl' % (a.row, a.seed)), 'wb')); part.unlink(missing_ok=True); logger.info('[item184] done')
 
 
 def _stats_forward(model, swap, arm, x):
