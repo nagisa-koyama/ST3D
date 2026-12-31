@@ -27,6 +27,7 @@ from pcdet.models.backbones_2d import BaseBEVBackbone
 from ..engine import all_reduce_sum, cone_mask, metrics_from_matrix, rank_world, to_device, train_loss
 from ..losses_metrics import ConfusionMatrix
 from ..spunet import SpUNet
+from ..waymo_box_types import MARK, check_checkpoint
 from .grads import MODES, two_task_backward
 from .seg_boxes import STRIDE
 
@@ -87,7 +88,9 @@ class BevDetector(nn.Module):
 
 
 class SpUNetDetector(SpUNet):
-    def __init__(self, det_cfg, task, grid_size, **kw):
+    def __init__(self, det_cfg, task, grid_size, box_types=False, **kw):
+        """box_types: trained on Waymo boxes split by point labels (waymo_box_types.py, W->N alone). The state dict then carries MARK,
+        so the checkpoint loads into no other row's model."""
         if task not in TASKS:
             raise ValueError('task %r not in %s' % (task, TASKS))
         super().__init__(**kw)
@@ -95,9 +98,16 @@ class SpUNetDetector(SpUNet):
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(torch.initial_seed())
             self.det = BevDetector(det_cfg, kw['channels'][self.num_stages - 1], grid_size)
+        self.box_types = bool(box_types)
+        if self.box_types:
+            self.register_buffer(MARK, torch.ones((), dtype=torch.uint8))
         if task == 'det':                    # the decoder is built, so the encoder starts from the same weights, never run
             for p in self.parameter_split()[2]:
                 p.requires_grad_(False)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kw):
+        check_checkpoint(prefix + MARK in state_dict, self.box_types)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kw)
 
     def trunk_groups(self):
         g = OrderedDict(stem=list(self.conv_input.parameters()))
@@ -294,7 +304,9 @@ def score(model, loader, class_names, device, out_dir, logger, cone=(60.0, 0.0))
     return metrics
 
 
-RIDERS = {'Cyclist': ('bicyclist',)}         # Waymo and SemanticKITTI label the rider apart from the bicycle
+RIDERS = {'Cyclist': ('bicyclist',), 'bicycle': ('bicyclist',), 'motorcycle': ('motorcyclist',)}    # Waymo and SemanticKITTI label the
+#                                              rider apart from the bicycle
+SAME_NAME = {c: (c,) for c in ('car', 'truck', 'bus', 'motorcycle', 'pedestrian', 'bicycle')}         # a head in nuScenes' vocabulary
 
 
 def boxes_dump(ds, n_frames=4, seed=0):
@@ -303,6 +315,7 @@ def boxes_dump(ds, n_frames=4, seed=0):
     means one of them lost the other. In the cloud's frame, i.e. with the BEV shift taken off again."""
     from pcdet.ops.roiaware_pool3d.roiaware_pool3d_utils import points_in_boxes_cpu
     from .engine import BOX_CLASSES
+    of_box = dict(BOX_CLASSES, **SAME_NAME)
     names, rows, state = ds.class_map.names, [], np.random.get_state()
     np.random.seed(seed)
     for i in np.linspace(0, len(ds) - 1, num=min(n_frames, len(ds))).round().astype(int):
@@ -316,8 +329,10 @@ def boxes_dump(ds, n_frames=4, seed=0):
                 xyz = torch.from_numpy(np.ascontiguousarray(s['feat'][:, :3]))
                 m = points_in_boxes_cpu(xyz, torch.from_numpy(b)).numpy().any(0) & (s['segment'] >= 0)
                 riders = [x for x in RIDERS.get(c, ()) if x in names]    # a class of its own in some vocabularies
-                ok = np.isin(s['segment'], [names.index(x) for x in list(BOX_CLASSES[c]) + riders])
+                ok = np.isin(s['segment'], [names.index(x) for x in list(of_box[c]) + riders])
                 row[c].update(labelled_voxels=int(m.sum()), matching=int((m & ok).sum()))
+        if (s['gt_boxes'][:, 7] < 0).any():
+            row['ignored'] = int((s['gt_boxes'][:, 7] < 0).sum())
         rows.append(row)
     np.random.set_state(state)
     return rows

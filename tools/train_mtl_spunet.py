@@ -52,16 +52,33 @@ def check_data(cfg):
         raise ValueError('EVAL_PERTURB: boxes are scored on the recorded cloud')
 
 
+def check_box_types(det, cfg=None, scored=()):
+    """DETECTION.BOX_TYPES {PAIR, FILE}, absent by default: Waymo's Vehicle boxes split by its point labels, for W->N and nothing else
+    (pcseg/waymo_box_types.py). Raises for any other training set or scored set. True if the row uses them."""
+    t = det.get('BOX_TYPES', None)
+    if t is None:
+        return False
+    from pcseg import waymo_box_types as wt
+    d = None if cfg is None else cfg.DATA
+    wt.check_pair(t.get('PAIR', None), wt.SOURCE if d is None else d.NAME, wt.SPLIT, True, scored,
+                  None if d is None else d.get('FACTOR_SWAP', None))
+    return True
+
+
 def with_boxes(det, name, cfg, training, logger=None):
     """The segmentation data set `name` of config `cfg`, with ST3D's boxes beside its samples."""
     from pcseg.multitask import seg_boxes as sb
+    types = None
+    if check_box_types(det) and (training or name != 'NuScenesSeg'):          # W->N's target is scored as in any other row
+        from pcseg.waymo_box_types import BoxTypes
+        types = BoxTypes(det.BOX_TYPES.FILE, det.BOX_TYPES.PAIR, name, cfg.get('SPLIT', None), training, cfg.get('FACTOR_OPS', None))
     if name in ('NuScenesSeg', 'WaymoSeg') and name not in det.BOX_ROWS:
         raise ValueError('DETECTION.BOXES names no config that reads the boxes of %s' % {'NuScenesSeg': 'nuScenes', 'WaymoSeg': 'Waymo'}[name])
     if name == 'NuScenesSeg':
         ds = sb.NuScenesSegBoxes(cfg, training, sb.nuscenes_box_dataset(det.BOX_ROWS[name], training, logger), logger)
     elif name == 'WaymoSeg':
         box_file = det.WAYMO_BOX_FILE % cfg['SPLIT']
-        ds = sb.WaymoSegBoxes(cfg, training, sb.waymo_box_dataset(det.BOX_ROWS[name], training, logger, box_file), logger)
+        ds = sb.WaymoSegBoxes(cfg, training, sb.waymo_box_dataset(det.BOX_ROWS[name], training, logger, box_file, types), logger, types)
     else:
         ds = sb.PandasetSegBoxes(cfg, training, sb.box_dataset(det.ROW, int(cfg['LIDAR_DEVICE']), training, logger), logger)
     if any(abs(a - b) > 1e-4 for a, b in zip(ds.range.tolist(), det.ROW.DATA_CONFIG.POINT_CLOUD_RANGE)):
@@ -72,6 +89,7 @@ def with_boxes(det, name, cfg, training, logger=None):
 def build_datasets(det, task, cfg, logger=None):
     """The segmentation row's datasets, the training one with boxes. The in-run evaluation stays the segmentation row's."""
     check_data(cfg)
+    check_box_types(det, cfg)
     sets = train_seg.build_datasets(cfg, logger)
     sets['train'] = with_boxes(det, cfg.DATA.NAME, sets['train'].cfg, True, logger)
     if logger is not None:
@@ -92,7 +110,8 @@ def build_model(det, task, cfg, num_classes):
     if m.NAME != 'SpUNet':
         raise ValueError('unknown MODEL.NAME %s' % m.NAME)
     return SpUNetDetector(det.ROW, task, float(cfg.DATA.GRID_SIZE), in_channels=int(m.IN_CHANNELS), num_classes=num_classes,
-                          channels=tuple(m.CHANNELS), layers=tuple(m.LAYERS), feature_columns=m.get('FEATURE_COLUMNS', None))
+                          channels=tuple(m.CHANNELS), layers=tuple(m.LAYERS), feature_columns=m.get('FEATURE_COLUMNS', None),
+                          box_types=check_box_types(det, cfg))
 
 
 def score_all(det, cfgs, model, names, device, output_dir, logger, run, workers, batch, cone):
@@ -113,13 +132,16 @@ def score_all(det, cfgs, model, names, device, output_dir, logger, run, workers,
             run.summary.update({'score/%s/%s' % (name, k): v for k, v in m.items() if isinstance(v, (int, float))})
 
 
-def score_cfgs(cfg, paths):
-    out = {cfg.TAG: cfg}
+def score_cfgs(det, cfg, paths):
+    """The config's own val split and those of --score. With BOX_TYPES the own one is left out: Waymo's val boxes have no types, and
+    reading them from its labels is what check_box_types refuses."""
+    out = {} if check_box_types(det, cfg) else {cfg.TAG: cfg}
     for p in paths:
         c = train_seg.load_cfg(p)
         if c.DATA.GRID_SIZE != cfg.DATA.GRID_SIZE:
             raise ValueError('%s: GRID_SIZE %s, the network was trained at %s' % (p, c.DATA.GRID_SIZE, cfg.DATA.GRID_SIZE))
         out[c.TAG] = c
+    check_box_types(det, cfg, [c.DATA.NAME for c in out.values()])
     return out
 
 
@@ -135,8 +157,11 @@ def make_parts(own, det):
     if own.task == 'det':
         parts.evaluate = spunet_det.no_evaluation
 
+    if check_box_types(det):                 # before the first step, not after the last
+        check_box_types(det, None, [train_seg.load_cfg(p).DATA.NAME for p in own.score])
+
     def finish(model, cfg, names, device, output_dir, logger, run, workers, cone):
-        score_all(det, score_cfgs(cfg, own.score), model, names, device, output_dir, logger, run, workers,
+        score_all(det, score_cfgs(det, cfg, own.score), model, names, device, output_dir, logger, run, workers,
                   int(cfg.OPTIMIZATION.get('EVAL_BATCH_PER_GPU', 4)), cone)
     parts.finish = finish
     parts.tag = 'train_mtl_spunet'
@@ -160,7 +185,7 @@ def eval_only(own, det, rest):
     model = build_model(det, own.task, cfg, len(names)).to(device)
     logger.info('%s after %d epochs' % (args.ckpt, engine.load_checkpoint(args.ckpt, model) + 1))
     cone = cfg.get('EVAL', {}).get('CONE', None)
-    score_all(det, score_cfgs(cfg, own.score), model, names, device, out, logger, None, args.workers or 8,
+    score_all(det, score_cfgs(det, cfg, own.score), model, names, device, out, logger, None, args.workers or 8,
               int(cfg.OPTIMIZATION.get('EVAL_BATCH_PER_GPU', 4)),
               None if cone is None else (float(cone.FOV_DEG), float(cone.get('HEADING_DEG', 0.0))))
 

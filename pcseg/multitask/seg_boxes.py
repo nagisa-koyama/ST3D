@@ -21,12 +21,13 @@ import numpy as np
 import torch
 
 from pcdet.ops.roiaware_pool3d.roiaware_pool3d_utils import points_in_boxes_cpu
-from pcdet.utils import box_utils
+from pcdet.utils import box_utils, common_utils
 
 from .. import IGNORE
 from ..nuscenes_seg import NuScenesSeg
 from ..pandaset_seg import PandasetSeg, collate, frame_key
 from ..waymo_seg import WaymoSeg, frame_key as waymo_key
+from ..waymo_box_types import NAMED, PAIR, check_pair
 from .dataset import UNSUPPORTED
 
 STRIDE = 16                                  # SpUNet's four strided stages: voxels per bottleneck cell
@@ -101,9 +102,11 @@ WAYMO_UNSUPPORTED = UNSUPPORTED + (
     'EVAL_FACTOR_SWAP', 'INFO_WITH_FAKELIDAR', 'FOV_POINTS_ONLY', 'DTS_VIEWS')
 
 
-def waymo_box_dataset(det_cfg, training, logger, box_file):
+def waymo_box_dataset(det_cfg, training, logger, box_file, types=None):
     """box_dataset for Waymo: the block of a detection config that reads it, on the frames with point labels alone. box_file:
-    of tools/analysis/pcseg_waymo_boxes.py for this split; the configs' SAMPLED_INTERVAL would skip half of them."""
+    of tools/analysis/pcseg_waymo_boxes.py for this split; the configs' SAMPLED_INTERVAL would skip half of them.
+    types: waymo_box_types.BoxTypes, W->N's training set only: the head then names Vehicle's types, which no class map of ST3D reaches
+    from Waymo (it is one name to one name), so the data set is built with the names that it does reach."""
     import pickle
     from pcdet.datasets.waymo.waymo_dataset import WaymoDataset
 
@@ -114,8 +117,13 @@ def waymo_box_dataset(det_cfg, training, logger, box_file):
             self._compensate, self._compensate_classes, self._sweep_infos, self._frame_index = False, None, [], {}
 
     block = _one_block(det_cfg, lambda b: b.DATASET == 'WaymoDataset', 'Waymo', WAYMO_UNSUPPORTED)
-    ds = LabelledFrames(dataset_cfg=block, class_names=list(det_cfg.CLASS_NAMES), training=training,
+    names = list(det_cfg.CLASS_NAMES)
+    if types is not None:
+        types.check_classes(names, det_cfg.get('ONTOLOGY', None))
+    reached = [n for n in names if types is None or n == 'car' or n not in NAMED]
+    ds = LabelledFrames(dataset_cfg=block, class_names=reached, training=training,
                         logger=logger or logging.getLogger(__name__), model_ontology=det_cfg.get('ONTOLOGY', None))
+    ds.class_names = names
     ds.__class__ = WaymoDataset                          # a class made in a function cannot be sent to a spawned worker
     return ds
 
@@ -156,6 +164,12 @@ class _Boxes:
         """Predicted boxes in the axes of ST3D's annotations, SHIFT_COOR still on (generate_prediction_dicts takes it off)."""
         return boxes
 
+    def box_labels(self, index, names):
+        """[M] 1-based class of each annotated box, 0 = no class of this row; negative = an ignore region to CenterHead."""
+        ds = self.boxes
+        names = [ds.map_ontology_dataset_to_model[n] for n in names]
+        return np.array([ds.class_names.index(x) + 1 if x in ds.class_names else 0 for x in names], dtype=np.float32)
+
     def frame_boxes(self, index, coord):
         """[M, 8] x, y, z, dx, dy, dz, heading, class (1-based) of one frame, before augmentation: prepare_data's steps up
         to the augmentor and its class selection."""
@@ -164,11 +178,10 @@ class _Boxes:
         if len(boxes) == 0:
             return np.zeros((0, 8), dtype=np.float32)
         boxes[:, :3] += self.shift
-        names = [ds.map_ontology_dataset_to_model[n] for n in names]
+        label = self.box_labels(index, names)
         n = points_in_boxes_cpu(torch.from_numpy(np.ascontiguousarray(coord[:, :3], dtype=np.float32)),
                                 torch.from_numpy(boxes[:, :7])).numpy().sum(axis=1)
-        label = np.array([ds.class_names.index(x) + 1 if x in ds.class_names else 0 for x in names], dtype=np.float32)
-        keep = (n >= ds.dataset_cfg.get('MIN_POINTS_OF_GT', 1)) & (label > 0)
+        keep = (n >= ds.dataset_cfg.get('MIN_POINTS_OF_GT', 1)) & (label != 0)
         boxes = np.concatenate([boxes, label[:, None]], axis=1)[keep]
         if self.factor_ops is not None and self.factor_ops.moves:
             boxes = self.factor_ops.move_boxes(boxes, self.keys([index])[0])
@@ -288,10 +301,15 @@ class WaymoSegBoxes(_Boxes, WaymoSeg):
     """boxes: a waymo_box_dataset of the same split. The frames are the segmentation row's, about every fifth from the first
     labelled one; the detection paper's rows train on every second frame and are scored on another fifth, so AP values of the two
     are not on the same frames. The points are detection's cloud (LIDARS all). The zero-point filter counts them, as for the
-    other data sets here; detection's own rows filter by Waymo's stored count, which includes second returns."""
+    other data sets here; detection's own rows filter by Waymo's stored count, which includes second returns.
+    types: waymo_box_types.BoxTypes, for W->N alone: a Vehicle box gets the type its object has in the point labels, and is an ignore
+    region where that is not settled."""
 
-    def __init__(self, cfg, training, boxes, logger=None):
+    def __init__(self, cfg, training, boxes, logger=None, types=None):
         super().__init__(cfg, training, logger)
+        if types is not None:
+            check_pair(PAIR, 'WaymoSeg', cfg['SPLIT'], training, swap=cfg.get('FACTOR_OPS', None))
+        self.types = types
         if self.lidars != 'all':
             raise ValueError('boxes need LIDARS all: they were annotated, and detection is scored, on the five LiDARs')
         if self.cone is not None and not training:
@@ -303,6 +321,12 @@ class WaymoSegBoxes(_Boxes, WaymoSeg):
             raise ValueError('%d frames without boxes, e.g. %s; %d box records of %d frames'
                              % (len(missing), missing[:3], len(boxes.infos), len(infos)))
         boxes.infos = [infos[f] for f in self.frames]                         # the metric's frames and order: ours
+        if types is not None:                                                  # every frame now, not one of them hours into a run
+            self.type_names = [types.of(s, f, i['annos']['name'])[i['annos']['name'] != 'unknown']
+                               for (s, f), i in zip(self.frames, boxes.infos)]
+            self.types = types.path
+            if logger is not None:
+                logger.info('WaymoSegBoxes: %s only, Vehicle boxes by the point labels of %s: %s' % (PAIR, types.path, self.type_counts()))
 
     def keys(self, indices=None):
         return [waymo_key(*self.frames[i]) for i in (range(len(self.frames)) if indices is None else indices)]
@@ -316,6 +340,22 @@ class WaymoSegBoxes(_Boxes, WaymoSeg):
         annos = self.boxes.infos[index]['annos']
         known = annos['name'] != 'unknown'
         return annos['gt_boxes_lidar'][known].astype(np.float32), annos['name'][known]
+
+    def type_counts(self):
+        names, n = np.unique(np.concatenate([np.array(['ignore' if x is None else x for x in t], dtype=object) for t in self.type_names]).astype(str),
+                             return_counts=True)
+        return {str(k): int(v) for k, v in zip(names, n) if k}
+
+    def box_labels(self, index, names):
+        if self.types is None:
+            return super().box_labels(index, names)
+        ds, out = self.boxes, np.zeros(len(names), dtype=np.float32)
+        typed = self.type_names[index]
+        other = np.flatnonzero(typed == '')                                    # Pedestrian, Cyclist: the class map's
+        out[other] = super().box_labels(index, [names[k] for k in other])
+        for k in np.flatnonzero(typed != ''):
+            out[k] = common_utils.IGNORE_CLASS_LABEL if typed[k] is None else ds.class_names.index(typed[k]) + 1
+        return out
 
 
 def collate_boxes(samples):
