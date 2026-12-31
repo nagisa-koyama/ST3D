@@ -8,7 +8,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools')); sys.path.insert(0, str(ROOT))
 import _init_path  # noqa: F401,E402
-from analysis.item186_teacher_input_bound import OFFSETS, Clouds, density_ratio, thin_to_rate  # noqa: E402
+from analysis.item186_teacher_input_bound import OFFSETS, Clouds, density_ratio, same_detections, thin_to_rate  # noqa: E402
 from pcdet.datasets.motion_compensation import boxes_to_frame  # noqa: E402
 
 
@@ -49,3 +49,11 @@ def test_density_ratio(tmp_path):
     import pickle
     h = np.arange(1, 16) * 1.0; pickle.dump({'n008': [({'waymo': {22: {'V1a': 4 * h}}}, {})], 'n015': [({'waymo': {17: {'V1a': 2 * h}}}, {})]}, open(tmp_path / 'nuscenes.pkl', 'wb'))
     pickle.dump({'waymo': [{'V1a': h}]}, open(tmp_path / 'targets.pkl', 'wb')); q = density_ratio((0.5, 0.5), str(tmp_path) + '/'); assert np.allclose(q, 3.0) and len(q) == 72
+
+
+def test_stored_detections_are_compared():
+    import pytest
+    a = {'f': (None, np.array([0.9, 0.4, 0.05]))}; assert same_detections(a, {'f': (None, np.array([0.4002, 0.9]))}) < 0.001
+    for other in ([0.9, 0.3], [0.9], [0.9, 0.4, 0.3]):
+        with pytest.raises(AssertionError):
+            same_detections(a, {'f': (None, np.array(other))})

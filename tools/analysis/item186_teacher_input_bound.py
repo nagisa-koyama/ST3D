@@ -144,17 +144,34 @@ def run(a):
                 for x, d in zip(ARMS, arms):
                     for q in c.ds.generate_prediction_dicts(d, m(dict(d))[0], cfg.CLASS_NAMES):
                         w = q['name'] == 'Car'; st['rec'][s, x][q['frame_id']] = (q['boxes_lidar'][w].astype(np.float32), q['score'][w].astype(np.float32))
+            if k == 9:
+                for s in DET:
+                    logger.info('[item186] seed %d: S gives the stored detections on %d frames, largest score difference %.4f' % (s, len(st['gt']), same_detections(st['rec'][s, 'S'], saved(s, set(st['gt'])))))
             if k % 50 == 49:
                 st['k'] = k + 1; save_part(part, st); logger.info('[item186] %d/%d frames, %.0f min' % (len(st['gt']), total, (time.time() - t0) / 60))
     pickle.dump(st, open(a.out / 'run.pkl', 'wb')); part.unlink(missing_ok=True); logger.info('[item186] done, %d frames, %.0f min' % (len(st['gt']), (time.time() - t0) / 60))
+
+
+def saved(s, keep):
+    _, p = DET[s]; return {r['frame_id']: (r['boxes_lidar'][r['name'] == 'Car'].astype(np.float32), r['score'][r['name'] == 'Car']) for r in pickle.load(open(TOOLS.parent / 'output' / p, 'rb')) if r['frame_id'] in keep}
+
+
+def same_detections(new, old, tol=0.01):
+    """Largest difference of the sorted scores above 0.1; raises when arm S does not give the stored detections."""
+    worst = 0.0
+    for f, (_, q) in new.items():
+        a, b = [np.sort(x[x > 0.1])[::-1] for x in (q, old[f][1])]; n = min(len(a), len(b)); rest = np.concatenate([a[n:], b[n:]])
+        worst = max([worst, float(np.abs(a[:n] - b[:n]).max(initial=0)), float(rest.max(initial=0.1) - 0.1)])
+    assert worst < tol, 'arm S differs from the stored detections: score difference %.3f' % worst
+    return worst
 
 
 def read(a):
     import item182_waymo_gap_by_car as I
     import waymo_target_residual as W
     d = pickle.load(open(a.out / 'run.pkl', 'rb')); gt, rec = d['gt'], dict(d['rec']); fids = list(gt); keep = set(fids); cars, vox = np.concatenate(d['cars']), np.array(d['vox'])
-    for s, (_, p) in DET.items():
-        rec[s, 'saved'] = {r['frame_id']: (r['boxes_lidar'][r['name'] == 'Car'].astype(np.float32), r['score'][r['name'] == 'Car']) for r in pickle.load(open(TOOLS.parent / 'output' / p, 'rb')) if r['frame_id'] in keep}
+    for s in DET:
+        rec[s, 'saved'] = saved(s, keep)
     r, speed = [np.concatenate(x) for x in ([np.hypot(gt[f][0][:, 0], gt[f][0][:, 1]) for f in fids], [gt[f][1] for f in fids])]; ego = np.concatenate([[gt[f][2]] * len(gt[f][0]) for f in fids]); n = len(r)
     G = {'all': r >= 0, '0-20 m': r < 20, '20-35 m': (r >= 20) & (r < 35), '35-50 m': (r >= 35) & (r < 50), '50+ m': r >= 50, 'standing': speed <= MOVING, 'moving': speed > MOVING, 'speed unknown': np.isnan(speed),
          'sensor < 1 m': ego < 1, 'sensor 1-5 m': (ego >= 1) & (ego < 5), 'sensor >= 5 m': ego >= 5}
