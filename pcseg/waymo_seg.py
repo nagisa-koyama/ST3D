@@ -11,6 +11,9 @@ memory/repo/pair_roles.md, episodes/20261231_02 §4.13).
 - FRONT_CONE (optional; the source of W->P_f, whose target covers the front 60 degrees): {FOV_DEG, HEADING_DEG}, the
   evaluation's cone (engine.cone_mask) about the TOP LiDAR's own x, y. Points and labels are cut by the same mask, in training
   and in evaluation.
+- FACTOR_OPS (optional, absent by default; LIDARS top only): the factor swaps of N->W, pcseg/factor_ops.py for sensor 'waymo_top'.
+  Every thinned cloud of detection's Waymo rows is the TOP LiDAR alone, and only its points have labels, so the swap rows and their
+  oracle all read LIDARS top and the four short-range LiDARs are no part of a difference (episodes/20261231_05).
 """
 import json
 import os
@@ -25,6 +28,7 @@ from .pandaset_seg import PandasetSeg
 
 TOP_XYZ = (1.43, 0.0, 2.184)      # the TOP extrinsic's translation, the same in all 1,000 segments (test_pcseg_waymo.py)
 INDEX_VERSION = 1
+SENSOR = 'waymo_top'              # the factor-ops sensor name (pcseg/factor_ops.py)
 
 
 def frame_key(segment, frame):
@@ -37,9 +41,9 @@ def _label_file(label_root, segment, frame):
     return os.path.join(label_root, segment, '%04d.npz' % frame)
 
 
-def read_points(root, label_root, segment, frame, lidars):
-    """([N, 4] float32 x, y, z, tanh(intensity); [N] int64 row of each point in the stored cloud). Label-free: of the label
-    file only the two point counts are read."""
+def read_stored(root, label_root, segment, frame, lidars):
+    """[n, 6] the stored cloud as it is, or its first block, the TOP LiDAR's. Label-free: of the label file only the two point
+    counts are read."""
     cloud = np.load(os.path.join(root, segment, '%04d.npy' % frame))
     with np.load(_label_file(label_root, segment, frame)) as z:
         n_top, n_file = (int(v) for v in z['n'])
@@ -49,10 +53,19 @@ def read_points(root, label_root, segment, frame, lidars):
         cloud = cloud[:n_top]
     elif lidars != 'all':
         raise ValueError('LIDARS %r: top or all' % (lidars,))
+    return cloud
+
+
+def points_of(cloud):
+    """([N, 4] float32 x, y, z, tanh(intensity); [N] int64 row of each point in the stored cloud)."""
     keep = np.flatnonzero(cloud[:, 5] == -1)                                   # get_lidar's no-label-zone filter
     points = cloud[keep, :4]
     points[:, 3] = np.tanh(points[:, 3])
     return points, keep
+
+
+def read_points(root, label_root, segment, frame, lidars):
+    return points_of(read_stored(root, label_root, segment, frame, lidars))
 
 
 def read_labels(label_root, segment, frame):
@@ -74,8 +87,8 @@ def load_index(path, split):
 
 class WaymoSeg(torch.utils.data.Dataset):
     """cfg keys: ROOT (waymo_processed_data), LABEL_ROOT, INDEX, SPLIT ('train' / 'val'), LIDARS, SHIFT_COOR, CLASS_MAP,
-    GRID_SIZE, AUG (training only; None = no augmentation), FRONT_CONE (optional), FRAME_STEP (optional: every k-th labelled
-    frame of a segment) and SEGMENTS (optional: only these, for smokes; names absent from the split go to `skipped`)."""
+    GRID_SIZE, AUG (training only; None = no augmentation), FRONT_CONE, FACTOR_OPS, FRAME_STEP (every k-th labelled frame of a
+    segment) and SEGMENTS (only these, for smokes; names absent from the split go to `skipped`), the last four optional."""
 
     def __init__(self, cfg, training, logger=None):
         self.cfg, self.training = cfg, training
@@ -88,9 +101,18 @@ class WaymoSeg(torch.utils.data.Dataset):
         self.class_map = build_class_map(cfg['CLASS_MAP'])
         self.grid_size = float(cfg['GRID_SIZE'])
         self.aug = cfg.get('AUG', None) if training else None
-        if cfg.get('FACTOR_OPS', None):
-            raise NotImplementedError('WaymoSeg has no factor operators')
-        self.factor_ops = None                                                 # what the joint reader asks for
+        ops = cfg.get('FACTOR_OPS', None)
+        if ops is None:
+            self.factor_ops = None
+        else:
+            if self.lidars != 'top' or cfg.get('FRONT_CONE', None) is not None:
+                raise ValueError('FACTOR_OPS on Waymo needs LIDARS top and no FRONT_CONE, got %s, %s'
+                                 % (self.lidars, cfg.get('FRONT_CONE', None)))
+            from .factor_ops import FactorOps
+            self.factor_ops = FactorOps(dict(ops), SENSOR, self.shift)
+        self.redraw = self.factor_ops is not None and self.factor_ops.redraw
+        if self.redraw and not training:
+            raise ValueError('REDRAW is for a TRAINING set: an evaluation reads one fixed cloud')
         cone = cfg.get('FRONT_CONE', None)
         self.cone = None if cone is None else (float(cone['FOV_DEG']), float(cone.get('HEADING_DEG', 0.0)))
         step = int(cfg.get('FRAME_STEP', 1) or 1)
@@ -105,14 +127,20 @@ class WaymoSeg(torch.utils.data.Dataset):
             logger.info('WaymoSeg (%s, split %s): %d segments, %d labelled frames (every %d), LiDARs %s, front cone %s, shift %s'
                         % ('train' if training else 'eval', cfg['SPLIT'], len(self.sequences), len(self.frames), step,
                            self.lidars, self.cone, self.shift.tolist()))
+            if self.factor_ops is not None:
+                logger.info('WaymoSeg (%s): factor ops, %s: %s'
+                            % ('train' if training else 'eval', 'redrawn at every load' if self.redraw else
+                               'a fixed frame-keyed counterfactual set', self.factor_ops.describe()))
 
     def __len__(self):
         return len(self.frames)
 
-    def load(self, index):
-        """Points (shifted) and model-class labels of one frame, before augmentation and voxelization."""
+    def load(self, index, draw=None):
+        """Points (shifted) and model-class labels of one frame, before augmentation and voxelization. draw: the number of
+        this load's thinning, for a REDRAW block and only then."""
         segment, frame = self.frames[index]
-        points, rows = read_points(self.root, self.label_root, segment, frame, self.lidars)
+        cloud = read_stored(self.root, self.label_root, segment, frame, self.lidars)
+        points, rows = points_of(cloud)
         top = self.class_map(read_labels(self.label_root, segment, frame))
         label = np.full(len(points), IGNORE, dtype=np.int64)
         has = rows < len(top)                                                  # the TOP LiDAR's points come first
@@ -120,7 +148,15 @@ class WaymoSeg(torch.utils.data.Dataset):
         if self.cone is not None:
             keep = cone_mask(points[:, :2] - np.asarray(TOP_XYZ[:2], dtype=np.float32), *self.cone)
             points, label = points[keep], label[keep]
-        return points[:, :3] + self.shift, points[:, 3:4], label, frame_key(segment, frame)
+        coord, key = points[:, :3] + self.shift, frame_key(segment, frame)
+        if self.factor_ops is None:
+            if draw is not None:
+                raise ValueError('%s: a draw without a factor-ops block' % key)
+            return coord, points[:, 3:4], label, key
+        # The labels follow the points by the same index; the operators never see one.
+        stored = (cloud[:, :3], rows, segment) if self.factor_ops.reads_stored else None
+        idx, intensity = self.factor_ops(coord, points[:, 3], key, draw, stored)
+        return coord[idx], intensity[:, None], label[idx], key
 
     # Augmentation, voxelization and the sample format are PandasetSeg's, as for NuScenesSeg.
     __getitem__ = PandasetSeg.__getitem__

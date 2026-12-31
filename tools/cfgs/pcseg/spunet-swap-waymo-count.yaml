@@ -1,0 +1,11 @@
+# Factor swap on Waymo's TOP LiDAR, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261231_05).
+# the same-density control of spunet-swap-waymo-pattern.yaml: points at random down to that row's count per 1.5 m range bin
+# (tools/analysis/pcseg_waymo_swap_tables.py). No channel is cut first: the TOP LiDAR's -17.6 .. +2.4 deg lie inside nuScenes' field.
+#   mIoU(spunet-waymo-top) - mIoU(this row) at the same seed, on the UNPERTURBED Waymo val (TOP LiDAR).
+# The network reads x, y, z, intensity; a kept point keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo-top.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DENSITY: {RATES: /home/koyama/data/pcseg/factor_stats/waymo_count_rate_top_to_nuslat.json}

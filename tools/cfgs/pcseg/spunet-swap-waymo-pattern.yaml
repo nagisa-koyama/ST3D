@@ -1,0 +1,13 @@
+# Factor swap on Waymo's TOP LiDAR, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261231_05).
+# scan pattern: the rows nearest a 1.33 deg lattice and one point per row per 0.332 deg, detection's RING_PATTERN block
+# (centerpoint-ringpattern-waymo2nuscenes.yaml, 27807 / 27840) by its own functions. Its cost is taken against
+# spunet-swap-waymo-count.yaml:
+#   mIoU(spunet-swap-waymo-count) - mIoU(this row) at the same seed, on the UNPERTURBED Waymo val (TOP LiDAR).
+# Detection draws the two phases at every load, this row once per frame (the N->P_s rows' choice; REDRAW: True gives the other).
+# The network reads x, y, z, intensity; a kept point keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo-top.yaml
+
+DATA:
+  FACTOR_SWAP:
+    RING: {MODE: pattern, TOP_CALIB: /home/koyama/data/waymo_top_calib/top_calib.pkl, SPACING_DEG: 1.33, AZ_RES_DEG: 0.332}

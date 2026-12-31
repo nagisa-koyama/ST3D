@@ -117,10 +117,14 @@ def build_datasets(cfg, logger=None):
             val_cfg['FACTOR_OPS'] = dict(d.EVAL_PERTURB)
         sets = {'train': SemanticKittiSeg(train_cfg, True, logger), 'val': SemanticKittiSeg(val_cfg, False, logger)}
     elif d.NAME in ('WaymoSeg', 'Kitti360Seg'):
-        # Data sets of the next paper's pairs (experiments_md memory/repo/pair_roles.md); neither has factor operators.
-        if d.get('FACTOR_SWAP', None) is not None or d.get('EVAL_PERTURB', None) is not None:
-            raise ValueError('%s has no factor operators' % d.NAME)
+        # Data sets of the next paper's pairs (experiments_md memory/repo/pair_roles.md). Waymo's TOP LiDAR has factor
+        # operators (episodes/20261231_05), routed as for PandaSet; KITTI-360 has none.
         cls, train_cfg, val_cfg = _pair_data(d)
+        for block, c in (('FACTOR_SWAP', train_cfg), ('EVAL_PERTURB', val_cfg)):
+            if d.get(block, None) is not None:
+                if d.NAME != 'WaymoSeg':
+                    raise ValueError('%s has no factor operators' % d.NAME)
+                c['FACTOR_OPS'] = dict(d[block])
         sets = {'train': cls(dict(train_cfg, AUG=d.get('AUG', None)), True, logger), 'val': cls(val_cfg, False, logger)}
     else:
         raise ValueError('unknown DATA.NAME %s' % d.NAME)

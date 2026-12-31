@@ -105,11 +105,10 @@ def test_semantickitti_19_is_the_official_learning_map():
     assert raw(ids).tolist() == list(range(34)) and raw.names[25] == 'other-object'
 
 
-def test_the_development_split_of_semantickitti_leaves_the_published_val_alone():
-    from pcseg.semantickitti_seg import SPLITS, SPLITS_DEV
-    assert sorted(SPLITS_DEV['train'] + SPLITS_DEV['val']) == SPLITS['train'] and SPLITS['val'] == ['08']
-    c = _load('target-semantickitti-dev-as-nuscenes')
-    assert {k: list(v) for k, v in c.DATA.SPLITS.items()} == SPLITS_DEV
+def test_semantickitti_as_a_target_has_the_official_splits():
+    from pcseg.semantickitti_seg import SPLITS
+    c = _load('target-semantickitti-as-nuscenes')
+    assert {k: list(v) for k, v in c.DATA.SPLITS.items()} == SPLITS and SPLITS['val'] == ['08']
 
 
 # --- extraction ---------------------------------------------------------------------------------------------------------
@@ -249,7 +248,7 @@ def test_reader_cuts_the_front_cone_about_the_sensor(tmp_path):
         assert 0 < m.sum() < len(a) and np.array_equal(b, a[m]) and np.array_equal(lb, la[m])
 
 
-@pytest.mark.parametrize('over, err', [({'LIDARS': 'side'}, ValueError), ({'FACTOR_OPS': {'CONE': {}}}, NotImplementedError),
+@pytest.mark.parametrize('over, err', [({'LIDARS': 'side'}, ValueError), ({'FACTOR_OPS': {'CONE': {}}}, ValueError),
                                        ({'FRAME_STEP': -1}, ValueError)])
 def test_reader_refuses(tmp_path, over, err):
     with pytest.raises(err):
@@ -329,7 +328,7 @@ def test_target_heights_are_rule_g():
     if os.path.isfile(path):
         h = json.load(open(path))
         assert h['S_src'] == src.SHIFT_COOR[2] and abs(h['g_src'] + h['S_src'] - h['g_tgt'] - h['rule_G']) < 1e-9
-        assert _load('target-semantickitti-dev-as-nuscenes').DATA.SHIFT_COOR == [0.0, 0.0, round(h['rule_G'], 3)]
+        assert _load('target-semantickitti-as-nuscenes').DATA.SHIFT_COOR == [0.0, 0.0, round(h['rule_G'], 3)]
 
 
 # --- real data ----------------------------------------------------------------------------------------------------------
@@ -402,19 +401,19 @@ def test_the_training_script_builds_waymo_and_its_statistics_set():
     assert stats.frames == sets['train'].frames and not stats.training
     s = sets['train'][0]
     assert s['feat'].shape[1] == 4 and set(np.unique(s['segment'])) <= set(range(-1, 22))
-    c.DATA.FACTOR_SWAP = {'CONE': {}}
-    with pytest.raises(ValueError, match='no factor operators'):
+    c.DATA.FACTOR_SWAP = {'CONE': {}}                                          # the five LiDARs take no operator
+    with pytest.raises(ValueError, match='LIDARS top'):
         train_seg.build_datasets(c)
 
 
 def test_the_statistics_set_of_semantickitti_reads_the_adaptation_sequences():
     import train_seg
-    c = _load('target-semantickitti-dev-as-nuscenes')
+    c = _load('target-semantickitti-as-nuscenes')
     if not os.path.isdir(c.DATA.ROOT):
         pytest.skip('SemanticKITTI absent')
     stats, sets = train_seg.build_stats_dataset(c), train_seg.build_datasets(c)
-    assert stats.sequences == ['00', '02', '03', '04', '05', '06', '10'] and not stats.training
-    assert sets['val'].sequences == ['01', '07', '09'] and len(sets['val']) == 3793 and len(stats) == 19130 - 3793
+    assert '08' not in stats.sequences and len(stats.sequences) == 10 and not stats.training
+    assert sets['val'].sequences == ['08'] and len(sets['val']) == 4071 and len(stats) == 19130
 
 
 # --- points and boxes together ------------------------------------------------------------------------------------------

@@ -108,7 +108,8 @@ def test_spec_rejects_unknown_empty_and_null_blocks(spec):
 
 def test_operators_never_receive_labels():
     import inspect
-    assert list(inspect.signature(fo.FactorOps.__call__).parameters) == ['self', 'coord', 'intensity', 'key', 'draw']   # draw: an int
+    # draw: an int; stored: Waymo's (coordinates of the whole TOP block, row numbers, segment name), pinned in test_pcseg_waymo_swaps.py
+    assert list(inspect.signature(fo.FactorOps.__call__).parameters) == ['self', 'coord', 'intensity', 'key', 'draw', 'stored']
 
 
 def test_range_bins_and_rings_never_leave_their_tables():

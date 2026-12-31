@@ -1,0 +1,10 @@
+# Factor swap on Waymo's TOP LiDAR, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261231_05).
+# intensity values: mapped onto nuScenes' distribution per range ring, detection's map (item 72, 37522 / 37678) with the Waymo side
+# measured on the TOP LiDAR alone (tools/analysis/pcseg_waymo_swap_tables.py).
+#   mIoU(spunet-waymo-top) - mIoU(this row) at the same seed, on the UNPERTURBED Waymo val (TOP LiDAR).
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo-top.yaml
+
+DATA:
+  FACTOR_SWAP:
+    INTENSITY: {TABLE: /home/koyama/data/pcseg/factor_stats/waymo_intensity_top_to_nuscenes_rings.npz}

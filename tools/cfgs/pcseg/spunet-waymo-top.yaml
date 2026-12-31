@@ -1,0 +1,9 @@
+# Waymo's TOP LiDAR alone, trained on its own labels: the reference (oracle) of the N->W factor swaps in segmentation (experiments_md
+# episodes/20261231_05). spunet-waymo.yaml with one change, LIDARS top, in training and in scoring.
+# Why top: only the TOP LiDAR has point labels, detection's thinned Waymo rows keep it alone, and nuScenes has one roof LiDAR. With the
+# four short-range LiDARs in the reference, every thinned row would also remove them, a second change.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo.yaml
+
+DATA:
+  LIDARS: top

@@ -50,6 +50,13 @@ augmentation. numpy's global RNG is never used.
 Files carry the device they apply to; a file for the other sensor raises. PandaSet's sensors are device ints (0, 1);
 the nuScenes and SemanticKITTI loaders (pair P2, episodes/20261128_01) pass a sensor NAME instead ('nuscenes',
 'semantickitti') and accept INTENSITY only, from a table that carries `from_sensor` / `to_sensor`.
+
+Waymo's TOP LiDAR (sensor 'waymo_top', the swaps of N->W; experiments_md episodes/20261231_05) takes three operators:
+  RING       {MODE: pattern, TOP_CALIB, SPACING_DEG, AZ_RES_DEG}: detection's RING_PATTERN on a Waymo cloud, by detection's own
+             functions (pcdet/datasets/waymo/waymo_rings.py): the laser rows come from the STORED order of the whole TOP block,
+             no-label-zone points included, so the reader passes that block (`stored`) beside the points it kept.
+  DENSITY    as above, from a rate file with `apply_to_sensor`; it carries both the same-count control and nuScenes' density.
+  INTENSITY  as above, from a table with `from_sensor`.
 """
 import functools
 import hashlib
@@ -231,6 +238,43 @@ class _Ring:
                                                          self.sha[:12])
 
 
+@functools.lru_cache(maxsize=2)
+def _top_calib(path):
+    import pickle
+    with open(path, 'rb') as f:
+        return pickle.load(f)
+
+
+class _WaymoRing:
+    KEYS = {'MODE', 'TOP_CALIB', 'SPACING_DEG', 'AZ_RES_DEG'}
+
+    def __init__(self, spec, device, shift):
+        spec = dict(spec)
+        self.mode = spec.get('MODE')
+        if self.mode != 'pattern' or set(spec) != self.KEYS:
+            raise ValueError('RING on %s: MODE pattern with keys %s, got %s' % (device, sorted(self.KEYS), spec))
+        self.calib = str(spec['TOP_CALIB'])
+        self.spacing = float(spec['SPACING_DEG'])
+        self.az = None if spec['AZ_RES_DEG'] is None else float(spec['AZ_RES_DEG'])
+        self.sha = sha256_file(self.calib)
+
+    def keep(self, coord, intensity, key, n0, idx, tag='', stored=None):
+        from pcdet.datasets.waymo import waymo_rings
+        if stored is None or len(idx) != n0:
+            raise ValueError('%s: RING on Waymo acts first and needs the stored TOP block' % key)
+        xyz, rows, segment = stored                      # the whole block, and the row of each point the reader kept
+        if len(rows) != n0 or (n0 and not 0 <= rows.min() <= rows.max() < len(xyz)):
+            raise ValueError('%s: %d rows for %d points of a stored block of %d' % (key, len(rows), n0, len(xyz)))
+        calib = _top_calib(self.calib)[segment]
+        beam, col, _, inclinations, _ = waymo_rings.top_beam_ids(xyz, calib['extrinsic'], calib['inclinations'])
+        rng = np.random.default_rng(_key_seed(key, SALTS['RING'] + tag))
+        return waymo_rings.ring_pattern_mask(beam, col, inclinations, self.spacing, self.az, rng.random(), rng.random())[0][rows]
+
+    def describe(self):
+        return 'RING pattern on the TOP LiDAR: spacing %g deg, azimuth step %s deg, calibration %s (sha256 %s)' % (
+            self.spacing, self.az, self.calib, self.sha[:12])
+
+
 class _Cone:
     def __init__(self, spec, device, shift):
         self.fov = float(spec['FOV_DEG'])
@@ -251,9 +295,9 @@ class _Density:
             d = json.load(f)
         if d.get('kind') != 'pcseg_density_rate':
             raise ValueError('%s is not a pcseg density-rate file' % self.path)
-        if int(d['apply_to_device']) != device:
-            raise ValueError('%s thins device %d, but the dataset reads device %d'
-                             % (self.path, int(d['apply_to_device']), device))
+        to = d['apply_to_sensor'] if 'apply_to_sensor' in d else int(d['apply_to_device'])
+        if to != device:
+            raise ValueError('%s thins device %s, but the dataset reads device %s' % (self.path, to, device))
         self.max_dist = float(d['max_dist'])
         self.rate = np.asarray(d['rate'], dtype=np.float64)
         if len(self.rate) != int(d['num_bins']) or not np.all((self.rate >= 0) & (self.rate <= 1)):
@@ -391,6 +435,8 @@ def _detection(spec, device, shift):
 
 
 _BUILD = {'RING': _Ring, 'CONE': _Cone, 'DENSITY': _Density, 'INTENSITY': _Intensity, 'DETECTION': _detection}
+SENSOR_OPS = {'nuscenes': {'INTENSITY': _Intensity}, 'semantickitti': {'INTENSITY': _Intensity},      # P2
+              'waymo_top': {'RING': _WaymoRing, 'DENSITY': _Density, 'INTENSITY': _Intensity}}
 
 
 class FactorOps:
@@ -407,14 +453,18 @@ class FactorOps:
                              else 'factor ops: an empty block (omit the key instead)')
         if self.redraw and not {k for k in spec if spec[k] is not None} <= {'RING', 'DENSITY'}:
             raise ValueError('factor ops: REDRAW stands beside RING and DENSITY only, got %s' % sorted(spec))
+        build = _BUILD
         if isinstance(device, str):
-            if set(k for k in spec if spec[k] is not None) - {'INTENSITY'}:
-                raise ValueError('factor ops for sensor %r: INTENSITY only (P2), got %s' % (device, sorted(spec)))
+            build = SENSOR_OPS.get(device, {})
+            if set(k for k in spec if spec[k] is not None) - set(build):
+                raise ValueError('factor ops for sensor %r: %s only, got %s' % (device, sorted(build), sorted(spec)))
+            if device == 'waymo_top' and sum(spec[k] is not None for k in spec) != 1:
+                raise ValueError('factor ops for sensor %r: one operator, got %s' % (device, sorted(spec)))
             self.device = device
         else:
             self.device = int(device)
         self.shift = np.asarray(shift, dtype=np.float32)
-        self.ops = [(k, _BUILD[k](spec[k], self.device, self.shift)) for k in ORDER if spec.get(k) is not None]
+        self.ops = [(k, build[k](spec[k], self.device, self.shift)) for k in ORDER if spec.get(k) is not None]
         if not self.ops:
             raise ValueError('factor ops: every operator is null')
         names = [k for k, _ in self.ops]
@@ -425,6 +475,7 @@ class FactorOps:
         if self.redraw and 'DENSITY' not in names and self.ops[0][1].mode != 'pattern':
             raise ValueError('factor ops: RING fov_cut draws nothing, so REDRAW needs a RING pattern or a DENSITY')
         self.moves = any(hasattr(op, 'move') for _, op in self.ops)      # __call__ leaves the coordinates: see move()
+        self.reads_stored = any(isinstance(op, _WaymoRing) for _, op in self.ops)
 
     def describe(self):
         return '; '.join(op.describe() for _, op in self.ops) + ('; REDRAW at every load' if self.redraw else '')
@@ -441,13 +492,18 @@ class FactorOps:
             boxes = op.move_boxes(boxes, key) if hasattr(op, 'move_boxes') else boxes
         return boxes
 
-    def __call__(self, coord, intensity, key, draw=None):
+    def __call__(self, coord, intensity, key, draw=None, stored=None):
         """coord [N, 3] (shifted, as load() holds it), intensity [N] -> (idx [M] int64 indices into the input points,
         intensity [M] of those points). The caller moves every per-point array, the labels included, by idx.
-        draw: the number of this load, with REDRAW and only then."""
+        draw: the number of this load, with REDRAW and only then. stored: (the whole stored TOP block [n, 3], the row of
+        each input point in it, the segment), for a Waymo RING and only then."""
+        if (stored is not None) != self.reads_stored:
+            raise ValueError('%s: the stored block goes with a Waymo RING and only with it' % key)
         if (draw is not None) != self.redraw:
             raise ValueError('%s: a draw per load goes with REDRAW and only with it (REDRAW %s, draw %r)' % (key, self.redraw, draw))
         extra = {'tag': '/draw%d' % draw} if self.redraw else {}
+        if stored is not None:                                           # such a block holds the RING alone
+            extra['stored'] = stored
         coord = np.asarray(coord)
         if not np.isfinite(coord).all():
             raise ValueError('%s: non-finite coordinates reach the factor ops' % key)

@@ -6,8 +6,7 @@ SemanticKITTIDataset convention (pointcept/datasets/semantic_kitti.py, get_data)
 - labels: dataset/sequences/<seq>/labels/<frame>.label, one uint32 per point; the semantic id is the low 16 bits
   (`label & 0xFFFF`), mapped with a class map that raises on an undeclared id. A label count different from the point
   count raises.
-- splits: the official ones, train 00-07, 09, 10 and val 08 (SemanticKITTI's semantic-kitti.yaml); SPLITS_DEV for the
-  development of methods.
+- splits: the official ones, train 00-07, 09, 10 and val 08 (SemanticKITTI's semantic-kitti.yaml).
 - FACTOR_OPS (optional, absent by default): an INTENSITY block of pcseg/factor_ops.py for sensor 'semantickitti'. It
   transforms the remission only, keyed by the frame key; points and labels are unchanged.
 """
@@ -22,11 +21,6 @@ from .pandaset_seg import PandasetSeg
 SENSOR = 'semantickitti'      # the factor-ops sensor name (pcseg/factor_ops.py)
 INTENSITY_STEP = 0.01         # stored remission step (20261128_01 §2; CPU 1 checks every frame)
 SPLITS = {'train': ['00', '01', '02', '03', '04', '05', '06', '07', '09', '10'], 'val': ['08']}
-# The development pair N->SK (experiments_md memory/repo/pair_roles.md): methods are scored on held-out TRAINING sequences, and
-# sequence 08 once, after the method is fixed. 01, 07, 09: 3,793 scans (08 has 4,071), every one of the 19 classes present and,
-# motorcyclist aside (it occurs in 00, 01 and 02 only), 11 to 37 % of each class's points (episodes/20261231_03). An adaptation
-# reads the clouds of the other seven.
-SPLITS_DEV = {'train': ['00', '02', '03', '04', '05', '06', '10'], 'val': ['01', '07', '09']}
 
 
 def frame_key(seq, frame):

@@ -1,0 +1,11 @@
+# Factor swap on Waymo's TOP LiDAR, nuScenes' value of one factor in the TRAINING clouds (experiments_md episodes/20261231_05).
+# density: a point is kept with nuScenes' rate of its 1.5 m range bin, the rates of detection's TOP-only density row
+# (centerpoint-global-toponly-recount-waymo2nuscenes.yaml, 27850 / 28278), recomputed by T05 item 133 and capped at 1.
+#   mIoU(spunet-waymo-top) - mIoU(this row) at the same seed, on the UNPERTURBED Waymo val (TOP LiDAR).
+# The network reads x, y, z, intensity; a kept point keeps its recorded intensity.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo-top.yaml
+
+DATA:
+  FACTOR_SWAP:
+    DENSITY: {RATES: /home/koyama/data/pcseg/factor_stats/waymo_density_rate_top_to_nuscenes.json}
