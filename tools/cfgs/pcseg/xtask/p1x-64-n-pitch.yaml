@@ -1,0 +1,11 @@
+# Detection twin of cfgs/pcseg/spunet-swap-p64-pitch.yaml (experiments_md episodes/20261231_04): Pandar64's detector trained on
+# the same points, frame by frame, as that segmentation row. The swap: nuScenes' sensor pitch, points and boxes.
+# p1x-64 - this = its cost. ANALYSIS: target labels train it.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-64.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        DETECTION:
+            PITCH_DEG: [2.02, 1.08]
+            PITCH_PROB: [0.5579, 0.4421]
+            PIVOT: [0.0, 0.0, 1.88]

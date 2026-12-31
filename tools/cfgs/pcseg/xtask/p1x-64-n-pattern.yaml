@@ -1,0 +1,9 @@
+# Detection twin of cfgs/pcseg/spunet-swap-p64-pattern.yaml (experiments_md episodes/20261231_04): Pandar64's detector trained on
+# the same points, frame by frame, as that segmentation row. The swap: nuScenes' scan pattern (32 beams, azimuth step included).
+# p1x-64-n-count - this = the cost of the scan pattern. ANALYSIS: target labels train it.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-64.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        RING: {MODE: pattern, LABEL_CACHE: /home/koyama/data/pandaset_rings/v1, SPACING_DEG: 1.33, AZ_RES_DEG: 0.332,
+               TARGET_FOV_DEG: [-30.67, 10.67]}

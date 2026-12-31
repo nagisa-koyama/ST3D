@@ -1,0 +1,11 @@
+# Detection twin of cfgs/pcseg/spunet-swap-p64-count.yaml (experiments_md episodes/20261231_04): Pandar64's detector trained on
+# the same points, frame by frame, as that segmentation row. The swap: the same-density control of the scan pattern (nuScenes'
+# vertical field of view, then random thinning to the pattern row's density).
+# p1x-64 - this = the cost of the density it removes. ANALYSIS: target labels train it.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-64.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        RING: {MODE: fov_cut, LABEL_CACHE: /home/koyama/data/pandaset_rings/v1, SPACING_DEG: 1.33,
+               TARGET_FOV_DEG: [-30.67, 10.67]}
+        DENSITY: {RATES: /home/koyama/data/pcseg/factor_stats/n1d_density_rate_pandar64_to_nuslat.json}

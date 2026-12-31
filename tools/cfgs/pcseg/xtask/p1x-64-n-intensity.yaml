@@ -1,0 +1,10 @@
+# Detection twin of cfgs/pcseg/spunet-swap-p64-intensity.yaml (experiments_md episodes/20261231_04): Pandar64's detector trained on
+# the same points, frame by frame, as that segmentation row. The swap: nuScenes' intensity values.
+# p1x-64 - this = its cost. ANALYSIS: target labels train it.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-64.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        DETECTION:
+          INTENSITY_MAP:
+              TABLES: /home/koyama/data/intensity_tables/nuscenes2pandaspin_rings.npz

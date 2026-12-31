@@ -1,0 +1,9 @@
+# Detection twin of spunet-p1-b0d-identity-density.yaml: b0's render thinned at random to b1's density, the same points frame by
+# frame (experiments_md episodes/20261231_04). ANALYSIS: target labels train it. b0 - this = density inside the render
+# pipeline; this - b1 = the scan pattern at one density.
+_BASE_CONFIG_: cfgs/pcseg/xtask/p1x-gt.yaml
+
+DATA_CONFIG:
+    FACTOR_SWAP:
+        RENDER: {CACHE: /home/koyama/data/pcseg/render_cache/v1/gt_on_gtrays}
+        DENSITY: {RATES: /home/koyama/data/pcseg/factor_stats/b0d_density_rate_gtrays_to_p64ring.json}

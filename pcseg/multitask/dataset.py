@@ -13,6 +13,8 @@ Dataset config, beside ST3D's keys:
                                           same frame-keyed draws, so a frame's points equal the segmentation row's. The
                                           points go before the zero-point GT filter, which therefore counts the swapped
                                           cloud: a box the swap empties leaves the frame's training targets.
+                                          RING and DETECTION (nuScenes' values, 20261230_01) likewise; DETECTION PITCH_DEG
+                                          moves the points and the boxes together, after SHIFT_COOR. REDRAW is refused.
   FACTOR_SWAP_EVAL: True                  also in eval mode: the SOURCE's val set in the input the row was trained on
                                           (tools/analysis/pcseg_mtl_eval.py); absent everywhere else
   TRAIN_ONLY_LABELLED / EVAL_ONLY_LABELLED: True
@@ -191,9 +193,9 @@ class PandasetMultiTask(PandasetDataset):
         swap = dataset_cfg.get('FACTOR_SWAP', None) if training or dataset_cfg.get('FACTOR_SWAP_EVAL', False) else None
         swap = None if swap is None else dict(swap)
         if swap is not None:
-            unknown = sorted(set(swap) - {'CONE', 'DENSITY', 'INTENSITY', 'RENDER'})
+            unknown = sorted(set(swap) - {'CONE', 'DENSITY', 'INTENSITY', 'RENDER', 'RING', 'DETECTION'})
             if unknown or not any(swap.get(k) is not None for k in swap):
-                raise ValueError('PandasetMultiTask: FACTOR_SWAP takes CONE, DENSITY, INTENSITY, RENDER; got %s'
+                raise ValueError('PandasetMultiTask: FACTOR_SWAP takes CONE, DENSITY, INTENSITY, RENDER, RING, DETECTION; got %s'
                                  % sorted(swap))
         render = None if swap is None else swap.pop('RENDER', None)
         self.render = None
@@ -205,9 +207,11 @@ class PandasetMultiTask(PandasetDataset):
             self.render = RenderCache(render, self.device)
         swap = None if swap is None or not any(v is not None for v in swap.values()) else swap
         self.factor_ops = None if swap is None else FactorOps(swap, self.device, self.shift)
-        if swap is not None and swap.get('INTENSITY') is not None and \
+        if self.factor_ops is not None and self.factor_ops.moves and not training:
+            raise ValueError('FACTOR_SWAP_EVAL: a swap that moves the points would be scored against boxes that did not move')
+        if swap is not None and (swap.get('INTENSITY') is not None or 'INTENSITY_MAP' in (swap.get('DETECTION') or {})) and \
                 'intensity' not in self.point_feature_encoder.used_feature_list:
-            raise ValueError('FACTOR_SWAP.INTENSITY is set but the network does not read intensity: the row would be '
+            raise ValueError('the swap maps the intensity but the network does not read intensity: the row would be '
                              'the x, y, z row under another name')
         self._seg_poses = {}
         seg = dataset_cfg.get('SEG', None)
@@ -280,6 +284,11 @@ class PandasetMultiTask(PandasetDataset):
         return np.concatenate([points, label[:, None].astype(np.float32)], axis=1)
 
     def prepare_data(self, data_dict):
+        if self.factor_ops is not None and self.factor_ops.moves:
+            # Where detection's rows apply TRAIN_FACTOR_SWAP: points and boxes both shifted, before anything counts points.
+            key = frame_key('%03d' % int(data_dict['sequence']), int(data_dict['frame_id']))
+            data_dict['points'][:, :3] = self.factor_ops.move(data_dict['points'][:, :3], key)
+            data_dict['gt_boxes'] = self.factor_ops.move_boxes(data_dict['gt_boxes'], key)
         out = super().prepare_data(data_dict)
         if self.class_map is None:
             return out

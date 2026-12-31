@@ -21,7 +21,12 @@ ARMS = {'p1x-gt-a1-density': ('p1x-gt', 'spunet-p1-a1-density'),
         'p1x-64-a3-cone': ('p1x-64', 'spunet-p1-a3-cone'),
         'p1x-64-a4-intensity': ('p1x-64', 'spunet-p1-a4-intensity'),
         'p1x-gt-b0-identity': ('p1x-gt', 'spunet-p1-b0-identity'),
-        'p1x-gt-b1-lines': ('p1x-gt-b0-identity', 'spunet-p1-b1-lines')}
+        'p1x-gt-b1-lines': ('p1x-gt-b0-identity', 'spunet-p1-b1-lines'),
+        'p1x-gt-b0d-density': ('p1x-gt-b0-identity', 'spunet-p1-b0d-identity-density'),
+        # nuScenes' values on Pandar64 (20261231_04)
+        **{'p1x-64-n-' + f: ('p1x-64', 'spunet-swap-p64-' + f)
+           for f in ('pattern', 'count', 'density', 'intensity', 'missing', 'pitch')}}
+PITCHED = 'p1x-64-n-pitch'
 
 
 class _Log:
@@ -134,7 +139,104 @@ def test_the_detector_reads_the_segmentation_rows_points(arm):
             p = ds._get_lidar_points(info, ds._get_pose(info))
             coord, inten, _, _ = seg.load(seg.frames.index((s, f)))
             assert p.shape[1] == 4 and len(p) == len(coord), (s, f)
-            assert np.array_equal(p[:, :3] + ds.shift, coord) and np.array_equal(p[:, 3], inten[:, 0]), (s, f)
+            assert np.array_equal(p[:, 3], inten[:, 0]), (s, f)
+            if arm != PITCHED:                     # moved with its boxes in prepare_data: the next test
+                assert np.array_equal(p[:, :3] + ds.shift, coord), (s, f)
+
+
+def _plain_samples(name, edit=None):
+    cfg = _cfg(name)
+    cfg.DATA_CONFIG.DATA_AUGMENTOR.AUG_CONFIG_LIST = []
+    if edit:
+        edit(cfg)
+    return _dataset(cfg), cfg
+
+
+def _rows(x, places=5):
+    return set(map(tuple, np.round(np.asarray(x, dtype=np.float64), places).tolist()))
+
+
+def test_the_pitched_row_moves_points_and_boxes_as_detections_row():
+    """The sample the detector gets (augmentation off): its points are the segmentation row's, its boxes are the ones that
+    detection's own pitch row hands its detector, class by class. A loader that moved the points alone fails."""
+    from easydict import EasyDict
+    from pcdet.config import cfg_from_yaml_file
+    from pcdet.datasets.pandaset.pandaset_dataset import PandasetDataset
+    from pcseg.pandaset_seg import PandasetSeg
+    ours, cfg = _plain_samples(PITCHED)
+    ref, _ = _plain_samples('p1x-64')
+    det = EasyDict()
+    _in_tools(lambda: cfg_from_yaml_file(
+        'cfgs/da-ieee-access-analysis/factorswap-pandaset/centerpoint-factorswap-pandaset-r5-pitch.yaml', det))
+    det.DATA_CONFIG.DATA_AUGMENTOR.AUG_CONFIG_LIST = []
+    theirs = _in_tools(lambda: PandasetDataset(dataset_cfg=det.DATA_CONFIG, class_names=det.CLASS_NAMES, training=True,
+                                               root_path=DATA, logger=_Log(), model_ontology=det.get('ONTOLOGY', None)))
+    for i in theirs.pandaset_infos:
+        for k in ('lidar_path', 'cuboids_path'):
+            i[k] = i[k].replace('/root/ST3D/data/pandaset', DATA)
+    where = {(i['sequence'], int(i['frame_idx'])): n for n, i in enumerate(theirs.pandaset_infos)}
+    seg = PandasetSeg({'ROOT': DATA + '/dataset', 'SEQUENCES': sorted({i['sequence'] for i in ours.pandaset_infos}),
+                       'LIDAR_DEVICE': 0, 'SHIFT_COOR': list(cfg.DATA_CONFIG.SHIFT_COOR), 'CLASS_MAP': 'pandaset_scalr17',
+                       'GRID_SIZE': 0.05, 'FACTOR_OPS': dict(cfg.DATA_CONFIG.FACTOR_SWAP)}, True)
+    moved = boxes = 0
+    for i in np.linspace(0, len(ours) - 1, num=12).round().astype(int).tolist():
+        f = (ours.pandaset_infos[i]['sequence'], int(ours.pandaset_infos[i]['frame_idx']))
+        a, b, t = ours[i], ref[i], theirs[where[f]]
+        coord = seg.load(seg.frames.index(f))[0]
+        got = a['points'][:, :3]
+        assert _rows(got) <= _rows(coord), f       # the sample's points are the ones inside the range
+        lo, hi = np.asarray(cfg.DATA_CONFIG.POINT_CLOUD_RANGE[:3]), np.asarray(cfg.DATA_CONFIG.POINT_CLOUD_RANGE[3:])
+        assert abs(((coord[:, :2] >= lo[:2]) & (coord[:, :2] <= hi[:2])).all(1).sum() - len(got)) <= 5, f
+        assert _rows(a['gt_boxes'], 4) == _rows(t['gt_boxes'], 4), f
+        moved += len(_rows(a['gt_boxes'], 4) - _rows(b['gt_boxes'], 4))
+        boxes += len(a['gt_boxes'])
+    assert boxes > 100 and moved > 0.9 * boxes
+
+
+def test_a_pitch_of_zero_changes_no_training_sample():
+    """bug_prevention_checklist rule 8 for the move in prepare_data: 42 augmented frames against the base. The rotation's
+    arithmetic is float64 about the pivot, so the coordinates agree to rounding."""
+    ref = _dataset(_cfg('p1x-64'))
+    cfg = _cfg(PITCHED)
+    cfg.DATA_CONFIG.FACTOR_SWAP = {'DETECTION': {'PITCH_DEG': 0.0, 'PIVOT': [0.0, 0.0, 1.88]}}
+    ours = _dataset(cfg)
+    for i in np.linspace(0, len(ref) - 1, num=42).round().astype(int).tolist():
+        np.random.seed(1000 + i)
+        a = ours[i]
+        np.random.seed(1000 + i)
+        b = ref[i]
+        assert a['gt_boxes'].shape == b['gt_boxes'].shape and np.array_equal(a['gt_boxes'][:, 7], b['gt_boxes'][:, 7]), i
+        assert np.abs(a['gt_boxes'] - b['gt_boxes']).max(initial=0) < 2e-4, i
+        assert abs(len(a['points']) - len(b['points'])) <= 3, i       # a point on the range's edge
+
+
+def test_the_validation_set_never_sees_a_swap():
+    for name in sorted(ARMS):
+        cfg = _cfg(name)
+        assert cfg.DATA_CONFIG_TAR.get('FACTOR_SWAP', None) is None and not cfg.DATA_CONFIG_TAR.get('FACTOR_SWAP_EVAL', False)
+        val = _dataset(cfg, 'DATA_CONFIG_TAR', training=False)
+        assert val.factor_ops is None and val.render is None
+
+
+def test_a_moved_cloud_is_not_scored_against_unmoved_boxes():
+    cfg = _cfg(PITCHED)
+    cfg.DATA_CONFIG.FACTOR_SWAP_EVAL = True
+    with pytest.raises(ValueError, match='did not move'):
+        _dataset(cfg, training=False)
+
+
+def test_a_redraw_is_refused():
+    cfg = _cfg('p1x-64-n-pattern')
+    cfg.DATA_CONFIG.FACTOR_SWAP.REDRAW = True
+    with pytest.raises(ValueError, match='FACTOR_SWAP takes'):
+        _dataset(cfg)
+
+
+def test_nuscenes_intensity_needs_a_network_that_reads_it():
+    cfg = _cfg('p1x-64-n-intensity')
+    cfg.DATA_CONFIG.POINT_FEATURE_ENCODING.used_feature_list = ['x', 'y', 'z']
+    with pytest.raises(ValueError, match='does not read intensity'):
+        _dataset(cfg)
 
 
 def test_the_training_set_is_the_labelled_sequences():
@@ -157,7 +259,7 @@ def test_a_render_needs_the_labelled_sequences():
 def test_unknown_swap_keys_are_refused():
     cfg = _cfg('p1x-64')
     cfg.DATA_CONFIG.FACTOR_SWAP = {'RANGE': {'MAX': 50.0}}
-    with pytest.raises(ValueError, match='CONE, DENSITY, INTENSITY, RENDER'):
+    with pytest.raises(ValueError, match='CONE, DENSITY, INTENSITY, RENDER, RING, DETECTION'):
         _dataset(cfg)
 
 
@@ -176,7 +278,8 @@ def test_the_identity_cone_changes_no_training_sample():
             assert np.array_equal(a[k], b[k]), '%s frame %d' % (k, i)
 
 
-@pytest.mark.parametrize('arm', ['p1x-64-a3-cone', 'p1x-gt-a1-density', 'p1x-gt-b1-lines'])
+@pytest.mark.parametrize('arm', ['p1x-64-a3-cone', 'p1x-gt-a1-density', 'p1x-gt-b1-lines', 'p1x-64-n-pattern', 'p1x-64-n-count',
+                                 'p1x-64-n-density', 'p1x-64-n-missing'])
 def test_a_box_the_swap_empties_leaves_the_training_targets(arm):
     """Target dump (rule 4), augmentation off so the boxes can be matched: the swapped sample's boxes are the reference
     sample's boxes that still hold a point of the swapped cloud."""
