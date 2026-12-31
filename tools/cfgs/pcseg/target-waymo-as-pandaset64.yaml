@@ -1,0 +1,10 @@
+# Waymo's clouds as a model trained on PandaSet's Pandar64 reads them (P_s->W, EVALUATION; experiments_md episodes/20261231_03), for
+# tools/score_cross.py --target_cfg. NOT TO BE SCORED before the method, its class tables and its rules are committed
+# (memory/repo/pair_roles.md). Not a training config: MODEL and OPTIMIZATION come from the base and are not read.
+# - The source is Pandar64 as in spunet-pandaset64.yaml (x forward, z + 0.30).
+# - SHIFT_COOR z: rule G, g_src + S_src - g_tgt = -0.307 + 0.30 + 0.021, TRAIN clouds only; computed once.
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo.yaml
+
+DATA:
+  SHIFT_COOR: [0.0, 0.0, 0.014]
+  CLASS_MAP: waymo_raw23

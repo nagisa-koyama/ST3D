@@ -8,6 +8,8 @@ DETECTION:
   CFG: cfgs/da-ieee-access/centerpoint-pandaset-spin2flash.yaml
   BOXES:                            # a segmentation config of another data set reads its boxes here; same classes, same head
     NuScenesSeg: cfgs/da-ieee-access/centerpoint-sourceonly-pandaset.yaml      # its DATA_CONFIG_TAR, da_nuscenes_dataset.yaml
+    WaymoSeg: cfgs/da-ieee-access/centerpoint-sourceonly-waymo.yaml              # its DATA_CONFIG, da_waymo_dataset.yaml
+  WAYMO_BOX_FILE: /home/koyama/data/pcseg/waymo_labels/boxes_v1_%s.pkl           # labelled frames only (pcseg_waymo_boxes.py)
   WEIGHT: 1.0                       # as SEG_WEIGHT of the CenterPoint rows; fixed before any result
   GRADIENT: sum                     # sum, or pcgrad: on the shared encoder only (pcseg/multitask/grads.py)
   MEASURE_EVERY: 50                 # steps between measurements of the two gradients under the sum

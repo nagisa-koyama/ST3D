@@ -315,7 +315,7 @@ def test_config_and_what_it_refuses():
     d = _det()
     assert d.BOX_ROWS.NuScenesSeg.MODEL == d.ROW.MODEL
     c.DATA.NAME = 'SemanticKittiSeg'
-    with pytest.raises(ValueError, match='PandaSet and nuScenes only'):
+    with pytest.raises(ValueError, match='PandaSet, nuScenes and Waymo only'):
         m.check_data(c)
 
 

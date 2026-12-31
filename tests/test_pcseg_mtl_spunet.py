@@ -214,7 +214,7 @@ def test_config_refuses_what_it_cannot_box():
     with pytest.raises(ValueError, match='EVAL_PERTURB'):
         m.check_data(c)
     c.DATA.NAME = 'SemanticKittiSeg'
-    with pytest.raises(ValueError, match='PandaSet and nuScenes only'):
+    with pytest.raises(ValueError, match='PandaSet, nuScenes and Waymo only'):
         m.check_data(c)
     own, rest = m.parse_args(['--cfg_file', 'a', '--task', 'joint', '--batch_size', '12', '--score', 'b', '--set', 'X.Y', '1'])
     assert own.score == ['b'] and rest == ['--cfg_file', 'a', '--batch_size', '12', '--set', 'X.Y', '1']

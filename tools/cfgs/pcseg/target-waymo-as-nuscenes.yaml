@@ -1,0 +1,11 @@
+# Waymo's clouds as a model trained on nuScenes reads them (N->W, development; experiments_md episodes/20261231_03), for
+# tools/score_cross.py --target_cfg. Not a training config: MODEL and OPTIMIZATION come from the base and are not read.
+# - The source is nuScenes in the axes and at the height of spunet-nuscenes-mtl.yaml (AXES x_forward, z + 1.75).
+# - SHIFT_COOR z: rule G of the detection paper, g_src + S_src - g_tgt = -1.815 + 1.75 + 0.021, the value of the paper's N->W rows
+#   (20261007_01 §7.1). TRAIN clouds only; computed once, no other value is tried.
+# - CLASS_MAP: the raw Segmentation.Type, so that the score is stored per raw label and merged afterwards.
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo.yaml
+
+DATA:
+  SHIFT_COOR: [0.0, 0.0, -0.044]
+  CLASS_MAP: waymo_raw23

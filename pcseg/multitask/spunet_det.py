@@ -294,6 +294,9 @@ def score(model, loader, class_names, device, out_dir, logger, cone=(60.0, 0.0))
     return metrics
 
 
+RIDERS = {'Cyclist': ('bicyclist',)}         # Waymo and SemanticKITTI label the rider apart from the bicycle
+
+
 def boxes_dump(ds, n_frames=4, seed=0):
     """engine.target_dump for the boxes of a few augmented samples: per detection class the boxes, the labelled voxels
     inside them and the share whose point label matches. Points and boxes are augmented by different code, so a low share
@@ -312,7 +315,8 @@ def boxes_dump(ds, n_frames=4, seed=0):
                 b[:, :3] += s['bev_shift']
                 xyz = torch.from_numpy(np.ascontiguousarray(s['feat'][:, :3]))
                 m = points_in_boxes_cpu(xyz, torch.from_numpy(b)).numpy().any(0) & (s['segment'] >= 0)
-                ok = np.isin(s['segment'], [names.index(x) for x in BOX_CLASSES[c]])
+                riders = [x for x in RIDERS.get(c, ()) if x in names]    # a class of its own in some vocabularies
+                ok = np.isin(s['segment'], [names.index(x) for x in list(BOX_CLASSES[c]) + riders])
                 row[c].update(labelled_voxels=int(m.sum()), matching=int((m & ok).sum()))
         rows.append(row)
     np.random.set_state(state)

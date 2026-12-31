@@ -46,8 +46,8 @@ def load_detection(path):
 
 def check_data(cfg):
     d = cfg.DATA
-    if d.NAME not in ('PandasetSeg', 'NuScenesSeg'):
-        raise ValueError('boxes come from PandaSet and nuScenes only, not from %s' % d.NAME)
+    if d.NAME not in ('PandasetSeg', 'NuScenesSeg', 'WaymoSeg'):
+        raise ValueError('boxes come from PandaSet, nuScenes and Waymo only, not from %s' % d.NAME)
     if d.get('EVAL_PERTURB', None) is not None:
         raise ValueError('EVAL_PERTURB: boxes are scored on the recorded cloud')
 
@@ -55,10 +55,13 @@ def check_data(cfg):
 def with_boxes(det, name, cfg, training, logger=None):
     """The segmentation data set `name` of config `cfg`, with ST3D's boxes beside its samples."""
     from pcseg.multitask import seg_boxes as sb
+    if name in ('NuScenesSeg', 'WaymoSeg') and name not in det.BOX_ROWS:
+        raise ValueError('DETECTION.BOXES names no config that reads the boxes of %s' % {'NuScenesSeg': 'nuScenes', 'WaymoSeg': 'Waymo'}[name])
     if name == 'NuScenesSeg':
-        if name not in det.BOX_ROWS:
-            raise ValueError('DETECTION.BOXES names no config that reads the boxes of nuScenes')
         ds = sb.NuScenesSegBoxes(cfg, training, sb.nuscenes_box_dataset(det.BOX_ROWS[name], training, logger), logger)
+    elif name == 'WaymoSeg':
+        box_file = det.WAYMO_BOX_FILE % cfg['SPLIT']
+        ds = sb.WaymoSegBoxes(cfg, training, sb.waymo_box_dataset(det.BOX_ROWS[name], training, logger, box_file), logger)
     else:
         ds = sb.PandasetSegBoxes(cfg, training, sb.box_dataset(det.ROW, int(cfg['LIDAR_DEVICE']), training, logger), logger)
     if any(abs(a - b) > 1e-4 for a, b in zip(ds.range.tolist(), det.ROW.DATA_CONFIG.POINT_CLOUD_RANGE)):

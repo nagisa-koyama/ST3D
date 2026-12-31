@@ -58,6 +58,23 @@ def load_cfg(cfg_file, set_cfgs=None):
     return cfg
 
 
+def _pair_data(d):
+    """(class, train cfg, val cfg) of a Waymo or KITTI-360 DATA block, without the augmentation."""
+    step = d.get('FRAME_STEP', None) or {}
+    if d.NAME == 'WaymoSeg':
+        from pcseg.waymo_seg import WaymoSeg as cls
+        keys, parts = ('ROOT', 'LABEL_ROOT', 'INDEX', 'LIDARS', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE'), 'SEGMENTS'
+    else:
+        from pcseg.kitti360_seg import Kitti360Seg as cls
+        keys, parts = ('ROOT', 'LABEL_ROOT', 'INDEX', 'MAX_LABEL_DIST', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE'), 'DRIVES'
+    common = {k: d[k] for k in keys}
+    for k in ('FRONT_CONE', 'DESKEW'):                                          # optional; the reader refuses one it has not
+        if d.get(k, None) is not None:
+            common[k] = d[k]
+    only = d.get(parts, None) or {}
+    return (cls,) + tuple(dict(common, SPLIT=s, FRAME_STEP=step.get(s, 1), **{parts: only.get(s, None)}) for s in ('train', 'val'))
+
+
 def build_datasets(cfg, logger=None):
     d = cfg.DATA
     if d.NAME == 'PandasetSeg':
@@ -99,6 +116,12 @@ def build_datasets(cfg, logger=None):
         if d.get('EVAL_PERTURB', None) is not None:
             val_cfg['FACTOR_OPS'] = dict(d.EVAL_PERTURB)
         sets = {'train': SemanticKittiSeg(train_cfg, True, logger), 'val': SemanticKittiSeg(val_cfg, False, logger)}
+    elif d.NAME in ('WaymoSeg', 'Kitti360Seg'):
+        # Data sets of the next paper's pairs (experiments_md memory/repo/pair_roles.md); neither has factor operators.
+        if d.get('FACTOR_SWAP', None) is not None or d.get('EVAL_PERTURB', None) is not None:
+            raise ValueError('%s has no factor operators' % d.NAME)
+        cls, train_cfg, val_cfg = _pair_data(d)
+        sets = {'train': cls(dict(train_cfg, AUG=d.get('AUG', None)), True, logger), 'val': cls(val_cfg, False, logger)}
     else:
         raise ValueError('unknown DATA.NAME %s' % d.NAME)
     for split, n in (d.get('EXPECT_SEQUENCES', None) or {}).items():
@@ -119,12 +142,20 @@ def build_model(cfg, num_classes):
 
 def build_stats_dataset(cfg, logger=None):
     """The TRAIN split in the eval-mode view (no augmentation, frame-keyed voxel draw, no factor op): the clouds AdaBN
-    re-estimates the normalisation statistics on (experiments_md 20261210_01). PandaSet and nuScenes."""
+    re-estimates the normalisation statistics on (experiments_md 20261210_01)."""
     d = cfg.DATA
-    if d.NAME not in ('PandasetSeg', 'NuScenesSeg'):
+    if d.NAME not in ('PandasetSeg', 'NuScenesSeg', 'SemanticKittiSeg', 'WaymoSeg', 'Kitti360Seg'):
         raise NotImplementedError('AdaBN statistics loader for %s' % d.NAME)
     if d.get('FACTOR_SWAP', None) is not None or d.get('EVAL_PERTURB', None) is not None:
         raise ValueError('AdaBN statistics are read on the sensor\'s own clouds: use the config without a factor block')
+    if d.NAME == 'SemanticKittiSeg':
+        from pcseg.semantickitti_seg import SemanticKittiSeg
+        common = {k: d[k] for k in ('ROOT', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
+        return SemanticKittiSeg(dict(common, SEQUENCES=d.SPLITS.train, FRAME_STEP=(d.get('FRAME_STEP', None) or {}).get('train', 1)),
+                                False, logger)
+    if d.NAME in ('WaymoSeg', 'Kitti360Seg'):
+        cls, train_cfg, _ = _pair_data(d)
+        return cls(train_cfg, False, logger)
     if d.NAME == 'NuScenesSeg':
         from pcseg.nuscenes_seg import NuScenesSeg
         common = {k: d[k] for k in ('ROOT', 'LIDARSEG_ROOT', 'INDEX', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}

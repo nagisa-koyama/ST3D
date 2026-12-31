@@ -1,5 +1,6 @@
 """The segmentation rows' samples with ST3D's boxes beside them, for a detection head on SpUNet (experiments_md
-20261230_02 §5; spunet_det.py): PandasetSegBoxes for PandaSet's two sensors, NuScenesSegBoxes for nuScenes' keyframes.
+20261230_02 §5; spunet_det.py): PandasetSegBoxes for PandaSet's two sensors, NuScenesSegBoxes for nuScenes' keyframes,
+WaymoSegBoxes for Waymo's frames with point labels.
 
 A sample's points, labels, voxel draw and augmentation are the segmentation loader's own, untouched: the box side only READS what the
 segmentation side did. So a joint row sees, frame by frame, what the segmentation row with the same seed sees.
@@ -25,6 +26,7 @@ from pcdet.utils import box_utils
 from .. import IGNORE
 from ..nuscenes_seg import NuScenesSeg
 from ..pandaset_seg import PandasetSeg, collate, frame_key
+from ..waymo_seg import WaymoSeg, frame_key as waymo_key
 from .dataset import UNSUPPORTED
 
 STRIDE = 16                                  # SpUNet's four strided stages: voxels per bottleneck cell
@@ -91,6 +93,30 @@ def nuscenes_box_dataset(det_cfg, training, logger):
                          logger=logger or logging.getLogger(__name__), model_ontology=det_cfg.get('ONTOLOGY', None))
     # The stored infos list ten sweeps and six cameras a frame (450 MB for train), and every spawned worker gets a copy.
     ds.infos = [{k: i[k] for k in ('token', 'lidar_path', 'gt_boxes', 'gt_names', 'num_lidar_pts')} for i in ds.infos]
+    return ds
+
+
+WAYMO_UNSUPPORTED = UNSUPPORTED + (
+    'LIDAR_INDICES', 'RING_PATTERN', 'TRAIN_TOP_THIN', 'LIT_TRANSLATED', 'TRAIN_BEAM_DOWNSAMPLE', 'TRAIN_FACTOR_SWAP',
+    'EVAL_FACTOR_SWAP', 'INFO_WITH_FAKELIDAR', 'FOV_POINTS_ONLY', 'DTS_VIEWS')
+
+
+def waymo_box_dataset(det_cfg, training, logger, box_file):
+    """box_dataset for Waymo: the block of a detection config that reads it, on the frames with point labels alone. box_file:
+    of tools/analysis/pcseg_waymo_boxes.py for this split; the configs' SAMPLED_INTERVAL would skip half of them."""
+    import pickle
+    from pcdet.datasets.waymo.waymo_dataset import WaymoDataset
+
+    class LabelledFrames(WaymoDataset):
+        def include_waymo_data(self, mode):
+            with open(box_file, 'rb') as f:
+                self.infos = pickle.load(f)
+            self._compensate, self._compensate_classes, self._sweep_infos, self._frame_index = False, None, [], {}
+
+    block = _one_block(det_cfg, lambda b: b.DATASET == 'WaymoDataset', 'Waymo', WAYMO_UNSUPPORTED)
+    ds = LabelledFrames(dataset_cfg=block, class_names=list(det_cfg.CLASS_NAMES), training=training,
+                        logger=logger or logging.getLogger(__name__), model_ontology=det_cfg.get('ONTOLOGY', None))
+    ds.__class__ = WaymoDataset                          # a class made in a function cannot be sent to a spawned worker
     return ds
 
 
@@ -256,6 +282,40 @@ class NuScenesSegBoxes(_Boxes, NuScenesSeg):
 
     def to_box_frame(self, boxes):
         return turn_boxes(boxes, back=True)
+
+
+class WaymoSegBoxes(_Boxes, WaymoSeg):
+    """boxes: a waymo_box_dataset of the same split. The frames are the segmentation row's, about every fifth from the first
+    labelled one; the detection paper's rows train on every second frame and are scored on another fifth, so AP values of the two
+    are not on the same frames. The points are detection's cloud (LIDARS all). The zero-point filter counts them, as for the
+    other data sets here; detection's own rows filter by Waymo's stored count, which includes second returns."""
+
+    def __init__(self, cfg, training, boxes, logger=None):
+        super().__init__(cfg, training, logger)
+        if self.lidars != 'all':
+            raise ValueError('boxes need LIDARS all: they were annotated, and detection is scored, on the five LiDARs')
+        if self.cone is not None and not training:
+            raise ValueError('FRONT_CONE: the metric knows no cone on Waymo, and would count the boxes outside it as missed')
+        self._take(boxes, training)
+        infos = {(i['point_cloud']['lidar_sequence'], int(i['point_cloud']['sample_idx'])): i for i in boxes.infos}
+        missing = [f for f in self.frames if f not in infos]
+        if missing or len(infos) != len(boxes.infos):
+            raise ValueError('%d frames without boxes, e.g. %s; %d box records of %d frames'
+                             % (len(missing), missing[:3], len(boxes.infos), len(infos)))
+        boxes.infos = [infos[f] for f in self.frames]                         # the metric's frames and order: ours
+
+    def keys(self, indices=None):
+        return [waymo_key(*self.frames[i]) for i in (range(len(self.frames)) if indices is None else indices)]
+
+    def load(self, index):
+        out = super().load(index)
+        self._coord = out[0]
+        return out
+
+    def annotations(self, index):
+        annos = self.boxes.infos[index]['annos']
+        known = annos['name'] != 'unknown'
+        return annos['gt_boxes_lidar'][known].astype(np.float32), annos['name'][known]
 
 
 def collate_boxes(samples):

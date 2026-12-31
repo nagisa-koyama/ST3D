@@ -1,0 +1,48 @@
+# Waymo's point labels (v1.4.0; the TOP LiDAR's first return on 23,691 train and 5,976 val frames) with G0's recipe
+# (spunet-nuscenes.yaml: model, optimiser, augmentation, grid), for the pairs W->N, W->P_f and as N->W's oracle (experiments_md
+# memory/repo/pair_roles.md, episodes/20261231_03). NOT APPROVED AS A ROW: written so that the reader runs in the training loop.
+# - LIDARS all: the cloud of the detection paper's rows. The four side LiDARs' points (10 %) are input without a label.
+# - SHIFT_COOR 0: the vehicle frame's origin is on the ground, as in detection's da_waymo_dataset.yaml.
+# - Length by the step budget (20261116_01 §8.6): 1,974 iterations per epoch at batch 12 with drop_last,
+#   117,200 / 1,974 = 59.4 -> 59 epochs (116,466 steps); evaluation every 6 epochs (11,844 steps).
+PCSEG: True
+
+DATA:
+  NAME: WaymoSeg
+  ROOT: /home/koyama/data/waymo_open_dataset_v_1_4_0/pcdet_structure/waymo_processed_data
+  LABEL_ROOT: /home/koyama/data/pcseg/waymo_labels          # tools/analysis/pcseg_waymo_labels.py
+  INDEX: /home/koyama/data/pcseg/waymo_labels/index_v1.json
+  LIDARS: all
+  SHIFT_COOR: [0.0, 0.0, 0.0]
+  CLASS_MAP: waymo_22
+  GRID_SIZE: 0.05
+  EXPECT_SEQUENCES: {train: 798, val: 202}
+  AUG: {ROTATE_Z_PROB: 0.5, SCALE: [0.9, 1.1], FLIP_PROB: 0.5, JITTER: [0.005, 0.02]}
+
+MODEL:
+  NAME: SpUNet
+  IN_CHANNELS: 4                    # x, y, z, intensity / 255
+  CHANNELS: [32, 64, 128, 256, 256, 128, 96, 96]
+  LAYERS: [2, 3, 4, 6, 2, 2, 2, 2]
+
+OPTIMIZATION:
+  BATCH_SIZE: 12                    # TOTAL across ranks; --batch_size overrides
+  NUM_EPOCHS: 59
+  LR: 0.002
+  WEIGHT_DECAY: 0.005
+  PCT_START: 0.04
+  DIV_FACTOR: 10.0
+  FINAL_DIV_FACTOR: 100.0
+  AMP: True                         # training only; evaluation is fp32 (engine.evaluate)
+  SYNC_BN: True                     # world > 1: BN statistics over the GLOBAL batch, as on one GPU; inert at one rank
+  GLOBAL_LOSS_MEAN: True            # world > 1: CE sum / GLOBAL point count, not the per-rank mean; inert at one rank
+  NUM_WORKERS: 8                    # per rank
+  EVAL_BATCH_PER_GPU: 4
+  SAVE_EVERY: 6
+  MAX_CKPT: 3
+  LOG_EVERY: 50
+
+EVAL:
+  EVERY: 6                          # the LAST epoch is always scored, and it is the number read (pre-declared)
+
+TARGET_DUMP_FRAMES: 4

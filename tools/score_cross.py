@@ -13,7 +13,8 @@ import os
 import time
 from pathlib import Path
 
-RAW_MAPS = {'NuScenesSeg': 'nuscenes_raw32', 'PandasetSeg': 'pandaset_raw43'}
+RAW_MAPS = {'NuScenesSeg': 'nuscenes_raw32', 'PandasetSeg': 'pandaset_raw43', 'WaymoSeg': 'waymo_raw23',
+            'SemanticKittiSeg': 'semantickitti_raw34', 'Kitti360Seg': 'kitti360_raw45'}
 
 
 def parse_args(argv=None):
@@ -84,7 +85,7 @@ def main(argv=None):
     model.eval()
     frames = adabn_mod.strided(len(val), args.max_frames) if args.max_frames else list(range(len(val)))
     keys, tables = cross_score.evaluate_cross(model, loader(val, frames, args.batch), len(raw_names), len(pred_names),
-                                              device)
+                                              device, unlabelled=getattr(val, 'unlabelled_points', False))
     if len(set(keys)) != len(frames):
         raise RuntimeError('%d frames scored, %d asked' % (len(set(keys)), len(frames)))
     np.savez_compressed(out / 'tables.npz', keys=np.array(keys), tables=tables)

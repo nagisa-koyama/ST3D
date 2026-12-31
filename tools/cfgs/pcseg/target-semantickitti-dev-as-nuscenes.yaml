@@ -1,0 +1,18 @@
+# SemanticKITTI's clouds as a model trained on nuScenes reads them (N->SK, development; experiments_md episodes/20261231_03), for
+# tools/score_cross.py --target_cfg. Not a training config: MODEL and OPTIMIZATION come from the base and are not read.
+# - SPLITS: semantickitti_seg.SPLITS_DEV. Methods are scored on the held-out training sequences 01, 07, 09; an adaptation reads
+#   the clouds of the other seven. Sequence 08, the published val, is not in this file: it is scored once, after the method is
+#   fixed (memory/repo/pair_roles.md).
+# - The source is nuScenes in the axes and at the height of spunet-nuscenes-mtl.yaml (AXES x_forward, z + 1.75).
+# - SHIFT_COOR z: rule G, g_src + S_src - g_tgt = -1.815 + 1.75 + 1.772 (clouds of the seven adaptation sequences only; job 45280,
+#   /home/koyama/data/pcseg/pair_data/ground_height_semantickitti.json). Computed once, no other value is tried.
+# - CLASS_MAP: the raw ids, in the order of class_map.SEMANTICKITTI_LABELS, so that the score is stored per raw label.
+_BASE_CONFIG_: cfgs/pcseg/spunet-p2-semantickitti.yaml
+
+DATA:
+  SPLITS:
+    train: ['00', '02', '03', '04', '05', '06', '10']
+    val: ['01', '07', '09']
+  SHIFT_COOR: [0.0, 0.0, 1.708]
+  CLASS_MAP: semantickitti_raw34
+  EXPECT_SEQUENCES: {train: 7, val: 3}

@@ -225,6 +225,76 @@ SCALR17_TO_3DLP8 = {
     'bicycle': 'two_wheeled', 'motorcycle': 'two_wheeled', 'pedestrian': 'pedestrian',
 }
 
+# --- The data sets of the next paper's pairs (experiments_md memory/repo/pair_roles.md; episodes/20261231_02 §4.13) ----
+# Each data set has its raw vocabulary (scores are stored in it, cross_score.py), its own official class list (the main
+# score) and, where published values exist for the pair, the map those values were computed with.
+#
+# Waymo: Segmentation.Type of waymo-open-dataset protos/segmentation.proto, 0 = undefined, 1..22 the classes.
+WAYMO_RAW23_NAMES = [
+    'undefined', 'car', 'truck', 'bus', 'other_vehicle', 'motorcyclist', 'bicyclist', 'pedestrian', 'sign', 'traffic_light',
+    'pole', 'construction_cone', 'bicycle', 'motorcycle', 'building', 'vegetation', 'tree_trunk', 'curb', 'road',
+    'lane_marker', 'other_ground', 'walkable', 'sidewalk',
+]
+WAYMO_22_RAW_TO_NAME = {r: n if r else None for r, n in enumerate(WAYMO_RAW23_NAMES)}
+# nuScenes <-> Waymo, 10 classes: MuDDoS (Michele et al., BMVC 2025, arXiv 2511.17455v1), Table 9, "used in [38] and our
+# work"; every class the table does not name is ignored. Read from the paper's text; the authors' code was not compared.
+NUW10_NAMES = [
+    'car', 'bicycle', 'motorcycle', 'truck', 'bus', 'pedestrian', 'driveable_surface', 'sidewalk', 'terrain', 'vegetation',
+]
+WAYMO_NUW10_RAW_TO_NAME = {
+    **{r: None for r in range(23)},
+    1: 'car', 2: 'truck', 3: 'bus', 7: 'pedestrian',
+    5: 'motorcycle', 13: 'motorcycle', 6: 'bicycle', 12: 'bicycle',               # "Motorcycle/ist", "Bicycle/ist"
+    15: 'vegetation', 16: 'vegetation',                                           # Vegetation, Tree Trunk
+    18: 'driveable_surface', 19: 'driveable_surface',                             # Road, Lane marking
+    21: 'terrain', 22: 'sidewalk',                                                # Walkable, Sidewalk
+}
+NUSCENES_NUW10_RAW_TO_NAME = {r: n if n in NUW10_NAMES else None for r, n in NUSCENES_LIDARSEG16_RAW_TO_NAME.items()}
+
+# SemanticKITTI: labels and learning_map of semantic-kitti-api config/semantic-kitti.yaml (single scan, 19 classes). Raw ids
+# are not contiguous, so the raw map's index is the position in this table, in the order of the ids.
+SEMANTICKITTI_LABELS = {
+    0: 'unlabeled', 1: 'outlier', 10: 'car', 11: 'bicycle', 13: 'bus', 15: 'motorcycle', 16: 'on-rails', 18: 'truck',
+    20: 'other-vehicle', 30: 'person', 31: 'bicyclist', 32: 'motorcyclist', 40: 'road', 44: 'parking', 48: 'sidewalk',
+    49: 'other-ground', 50: 'building', 51: 'fence', 52: 'other-structure', 60: 'lane-marking', 70: 'vegetation', 71: 'trunk',
+    72: 'terrain', 80: 'pole', 81: 'traffic-sign', 99: 'other-object', 252: 'moving-car', 253: 'moving-bicyclist',
+    254: 'moving-person', 255: 'moving-motorcyclist', 256: 'moving-on-rails', 257: 'moving-bus', 258: 'moving-truck',
+    259: 'moving-other-vehicle',
+}
+SEMANTICKITTI_19_NAMES = [
+    'car', 'bicycle', 'motorcycle', 'truck', 'other-vehicle', 'person', 'bicyclist', 'motorcyclist', 'road', 'parking',
+    'sidewalk', 'other-ground', 'building', 'fence', 'vegetation', 'trunk', 'terrain', 'pole', 'traffic-sign',
+]
+
+
+def _semantickitti_19(label):
+    """learning_map by name: a moving object is its class, bus and on-rails are other-vehicle, lane-marking is road."""
+    label = label[len('moving-'):] if label.startswith('moving-') else label
+    label = {'bus': 'other-vehicle', 'on-rails': 'other-vehicle', 'lane-marking': 'road'}.get(label, label)
+    return label if label in SEMANTICKITTI_19_NAMES else None      # unlabeled, outlier, other-structure, other-object
+
+
+SEMANTICKITTI_19_RAW_TO_NAME = {r: _semantickitti_19(n) for r, n in SEMANTICKITTI_LABELS.items()}
+
+# KITTI-360: id -> name of kitti360Scripts helpers/labels.py. The 18 classes are its trainIds 0..18 without 10 (sky, which a
+# LiDAR never meets), as evaluation/semantic_3d/prepare_train_val_windows.py maps them (garage, gate and smallpole join
+# building, fence and pole there, although labels.py marks them ignoreInEval).
+KITTI360_RAW45_NAMES = [
+    'unlabeled', 'ego vehicle', 'rectification border', 'out of roi', 'static', 'dynamic', 'ground', 'road', 'sidewalk',
+    'parking', 'rail track', 'building', 'wall', 'fence', 'guard rail', 'bridge', 'tunnel', 'pole', 'polegroup',
+    'traffic light', 'traffic sign', 'vegetation', 'terrain', 'sky', 'person', 'rider', 'car', 'truck', 'bus', 'caravan',
+    'trailer', 'train', 'motorcycle', 'bicycle', 'garage', 'gate', 'stop', 'smallpole', 'lamp', 'trash bin',
+    'vending machine', 'box', 'unknown construction', 'unknown vehicle', 'unknown object',
+]
+KITTI360_18_NAMES = [
+    'road', 'sidewalk', 'building', 'wall', 'fence', 'pole', 'traffic light', 'traffic sign', 'vegetation', 'terrain',
+    'person', 'rider', 'car', 'truck', 'bus', 'train', 'motorcycle', 'bicycle',
+]
+KITTI360_18_RAW_TO_NAME = {
+    r: {'garage': 'building', 'gate': 'fence', 'smallpole': 'pole'}.get(n, n if n in KITTI360_18_NAMES else None)
+    for r, n in enumerate(KITTI360_RAW45_NAMES)
+}
+
 MAPS = {
     'pandaset_scalr17': lambda: ClassMap(PANDASET_SCALR17_NAMES, PANDASET_SCALR17_RAW_TO_NAME),
     'pandaset_3dlp8': lambda: ClassMap(PANDASET_3DLP8_NAMES, PANDASET_3DLP8_RAW_TO_NAME),
@@ -234,6 +304,14 @@ MAPS = {
     'pandaset_raw43': lambda: ClassMap(PANDASET_RAW43_NAMES, dict(enumerate(PANDASET_RAW43_NAMES))),
     'nuscenes_cl10': lambda: ClassMap(CL10_NAMES, NUSCENES_CL10_RAW_TO_NAME),
     'semantickitti_cl10': lambda: ClassMap(CL10_NAMES, SEMANTICKITTI_CL10_RAW_TO_NAME),
+    'waymo_raw23': lambda: ClassMap(WAYMO_RAW23_NAMES, dict(enumerate(WAYMO_RAW23_NAMES))),
+    'waymo_22': lambda: ClassMap(WAYMO_RAW23_NAMES[1:], WAYMO_22_RAW_TO_NAME),
+    'waymo_nuw10': lambda: ClassMap(NUW10_NAMES, WAYMO_NUW10_RAW_TO_NAME),
+    'nuscenes_nuw10': lambda: ClassMap(NUW10_NAMES, NUSCENES_NUW10_RAW_TO_NAME),
+    'semantickitti_raw34': lambda: ClassMap(list(SEMANTICKITTI_LABELS.values()), SEMANTICKITTI_LABELS),
+    'semantickitti_19': lambda: ClassMap(SEMANTICKITTI_19_NAMES, SEMANTICKITTI_19_RAW_TO_NAME),
+    'kitti360_raw45': lambda: ClassMap(KITTI360_RAW45_NAMES, dict(enumerate(KITTI360_RAW45_NAMES))),
+    'kitti360_18': lambda: ClassMap(KITTI360_18_NAMES, KITTI360_18_RAW_TO_NAME),
 }
 
 
