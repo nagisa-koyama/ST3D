@@ -42,7 +42,7 @@ def test_points_follow_their_object():
 
 
 def test_past_only():
-    """Timing P: partners at -5 and -10 only. A track that ends goes on at its velocity; a car known only now stays where it is."""
+    """Partners at -5 and -10 only. A track that ends goes on at its velocity; a car known only now stays where it is."""
     now, others = scene(); past = {k: others[k] for k in (-1, -2)}; body = np.array([[0.5, 0.2, 0.4]])
     out, moved, _ = act(-8, body + [20 - 11.2, 0, 1], now, past); assert moved.all() and np.allclose(out, body + [20, 0, 1], atol=1e-4)
     one = {-1: past[-1], -2: (np.zeros((0, 7)), np.zeros(0, int))}; out, moved, _ = act(-10, body + [6, 0, 1], now, one); assert moved.all() and np.allclose(out, body + [20, 0, 1], atol=1e-4)
@@ -81,11 +81,11 @@ def test_sensor_origins():
 
 
 def test_inputs_read_no_label():
-    src = ''.join(inspect.getsource(f) for f in (M.partners, M.stands, M.tracks, M.boxes_at, M.handle, M.seen_through, M.Clouds.parts, M.neighbours, M.cloud, M._voxels, M.thin)); assert 'annos' not in src and '_tracked_boxes' not in src and 'gt_' not in src
+    src = ''.join(inspect.getsource(f) for f in (M.partners, M.stands, M.tracks, M.boxes_at, M.handle, M.seen_through, M.Clouds.parts, M.neighbours, M.cloud, M._voxels, M._histogram, M.occupied, M.train_samples, M.thin)); assert 'annos' not in src and '_tracked_boxes' not in src and 'gt_' not in src
 
 
 def test_conditions_of_the_paper():
-    """Timing P spans the time of the teacher's own accumulation: 22 and 17 sweeps at 20 Hz against frames of 0.1 s; same cuts, cap and network input."""
+    """The paper's teacher, cuts, cap and input; 5 and 10 clouds of the target, the present one and those before it."""
     import os
     from analysis.item179_activations import load_cfg
     here = os.getcwd(); os.chdir(ROOT / 'tools')
@@ -93,6 +93,23 @@ def test_conditions_of_the_paper():
         c = [load_cfg('cfgs/da-ieee-access/centerpoint-accum-procdepth-st3d-%snuscenes2waymo.yaml' % x) for x in ('', 's667-')]
     finally:
         os.chdir(here)
-    n = [c[0].DATA_CONFIGS[k].MAX_SWEEPS for k in ('NUSCENES_N008', 'NUSCENES_N015')]; assert n == list(M.B.FRAMES.values()) == [22, 17] and min(M.TIMES['P']) == -10 and (n[1] - 1) * 0.05 <= 1.0 <= (n[0] - 1) * 0.05 and max(M.TIMES['P']) < 0
+    n = [c[0].DATA_CONFIGS[k].MAX_SWEEPS for k in ('NUSCENES_N008', 'NUSCENES_N015')]; assert n == list(M.B.FRAMES.values()) == [22, 17] and M.TIMES == {'5': (-1, -2, -3, -4), '10': (-1, -2, -3, -4, -5, -6, -7, -8, -9)} and M.KEYS == (-5, -10)
     assert [tuple(x.SELF_TRAIN.SCORE_THRESH) for x in c] == [M.CUT[666], M.CUT[667]] and tuple(c[0].CLASS_NAMES) == M.NAMES
     assert [p for p in c[0].DATA_CONFIG_TAR.DATA_PROCESSOR if p.NAME == 'transform_points_to_voxels'][0].MAX_NUMBER_OF_VOXELS.train == M.B.CAP and list(c[0].DATA_CONFIG_TAR.SHIFT_COOR) == [0.0, 0.0, -0.044]
+
+
+def test_arms_differ_by_what_they_name(monkeypatch):
+    """One frame through `build`: every arm has the same number of points per range bin; -ego keeps the trail of a moving car, the arm without labels does not."""
+    rng = np.random.default_rng(1); ground = lambda: np.c_[rng.uniform(-50, 50, (40000, 2)), rng.uniform(-0.1, 0.1, 40000), np.zeros(40000)].astype(np.float32)  # noqa: E731
+    now, others = scene(); body = lambda x, n=300: np.c_[x + rng.uniform(-2, 2, n), rng.uniform(-0.9, 0.9, n), rng.uniform(0.5, 1.7, n), np.zeros(n)].astype(np.float32)  # noqa: E731
+    c = object.__new__(M.Clouds); c.q, c.c, c.shift, c.pcr = np.linspace(3, 0.6, 72), [0.9, 0.8], [0.0, 0.0, 0.0], [-75.2, -75.2, -2, 75.2, 75.2, 4]; one = np.concatenate([ground(), body(20)])
+
+    def parts(info, timing):
+        who = M.partners(now, {k: others[k] for k in (-1, -2)}); line, moving = M.tracks(now, {k: others[k] for k in (-1, -2)}, who); out = {}
+        for o in M.TIMES[timing]:
+            p = np.concatenate([ground(), body(20 + 1.4 * o)]); out[o] = (p,) + M.handle(p, *M.boxes_at(o, line, moving, {k: others[k] for k in (-1, -2)}, who, now), now[0]) + (np.zeros(len(p), bool),)
+        return one, out
+    monkeypatch.setattr(c, 'parts', parts, raising=False); monkeypatch.setattr(c, 'truly_moved', lambda info, part, t: [x[1] for x in part.values()], raising=False)
+    got = c.build(dict(point_cloud=dict(sample_idx=3))); assert set(got) == set(M.ARMS)
+    trail = {a: int(((p[:, 2] > 0.4) & (p[:, 0] > 5) & (p[:, 0] < 17)).sum()) for a, p in got.items()}; assert trail['10-ego'] > 50 and all(trail[a] == 0 for a in ('S', '5', '10', '10-box', '10-floor', '5-true')), trail
+    n = {a: np.bincount((np.hypot(p[:, 0], p[:, 1]) / 1.5).astype(int), minlength=50)[4:30] for a, p in got.items()}; assert np.array_equal(n['5'], n['10']) and np.array_equal(n['10'], n['10-true']) and (n['10-floor'] >= n['S']).all()

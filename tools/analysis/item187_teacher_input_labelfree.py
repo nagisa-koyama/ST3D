@@ -4,21 +4,25 @@ labels (N->W).
 Evaluation only. The clouds are built from unlabelled target data alone: ego poses, the teacher's own stored detections on every 5th frame (above its
 label-free pseudo-label cut) and the published pose of the TOP LiDAR. Labels score the result, and move points in the two arms named `true`.
 
-Conditions of the paper's N->W teacher (22 / 17 sweeps at 20 Hz, the labelled one last) carried over to the target:
-    timing    P: the present cloud and the 10 before it, 1.0 s. W: 7 clouds from 1.5 s before to 1.5 s after, item 186's
-    density   points per 1.5 m range bin of the teacher's training clouds (q times the recorded cloud's), times a factor c
-    c         the paper's upper limit: the largest c (steps of 0.05) at which at most 10 % of 100 TRAIN clouds hold more than 150,000 occupied voxels
+The teacher is the paper's (nuScenes at 22 / 17 sweeps). In the paper the target is one frame; how many Waymo frames to put together is this item's own
+definition, not the paper's rule:
+    5         the smallest number at which Waymo's points reach the teacher's training clouds' in every 5 m bin from 5 to 70 m (`frames`, TRAIN clouds): the
+              measurement of the paper's rule with the two domains exchanged. At 5-10 m all points of the 5 frames are used
+    10        twice as many, so that about half are drawn at 5-10 m and fewer elsewhere. The density stays the same
+Both take the present cloud and the ones before it. They are thinned at random to the points per 1.5 m range bin of the teacher's training clouds (q times the
+recorded cloud's) times ONE factor c: the largest in steps of 0.05 at which, for both numbers, at most 10 % of 100 TRAIN clouds hold more than 150,000
+occupied voxels (the limit of the paper's rule).
 Arms:
     S         the recorded cloud
-    P-ego     timing P by ego motion alone
-    P-see     P-ego without the points that lie where the present cloud's lasers passed through (`seen_through`)
-    P-box     P-ego, the points of moving detections moved onto the same object's present box; detections without a partner dropped unless they stand
-    P         P-box and P-see together. THE DECIDING ARM
-    P-floor   P, with no range bin below the recorded cloud's density (beyond 35 m the training clouds are sparser than Waymo's)
-    P-true    timing P, moving objects aligned by the labels (upper bound, ANALYSIS)
-    W, W-floor, W-true    the same for timing W
+    5, 10     moving objects handled without labels: the points of moving detections moved onto the same object's present box, detections without a partner
+              dropped unless they stand, and points dropped that lie where the present cloud's lasers passed through (`seen_through`). THE TWO DECIDING ARMS
+    -ego      ego motion alone
+    10-box, 10-see      one of the two operations alone
+    10-floor  10, with no range bin below the recorded cloud's density (beyond 35 m the training clouds are sparser than Waymo's); own c
+    -true     moving objects aligned by the labels (upper bound, ANALYSIS)
 
-    python analysis/item187_teacher_input_labelfree.py limit --out DIR      c per timing and density rule, from TRAIN clouds
+    python analysis/item187_teacher_input_labelfree.py frames --out DIR      the count behind the 5, from TRAIN clouds
+    python analysis/item187_teacher_input_labelfree.py limit --out DIR      c, from TRAIN clouds
     python analysis/item187_teacher_input_labelfree.py check --out DIR --seed 666      (CPU, a few frames)
     python analysis/item187_teacher_input_labelfree.py run --out DIR --seed 666 [--stride 4]      saves every 50 batches and goes on from there
     python analysis/item187_teacher_input_labelfree.py read --out DIR
@@ -41,8 +45,9 @@ import analysis.item186_teacher_input_bound as B  # noqa: E402
 from analysis.item184_component_swap import load_part, save_part  # noqa: E402
 from analysis.item185_target_resampled import MOVING, PAIRS, inside  # noqa: E402
 
-TIMES = {'P': tuple(range(-1, -11, -1)), 'W': (-5, 5, -10, 10, -15, 15)}      # frames of 0.1 s around the present cloud
-ARMS = ('S', 'P-ego', 'P-see', 'P-box', 'P', 'P-floor', 'P-true', 'W', 'W-floor', 'W-true')
+TIMES = {'5': tuple(range(-1, -5, -1)), '10': tuple(range(-1, -10, -1))}      # the clouds before the present one, frames of 0.1 s
+KEYS = (-5, -10)                                                        # the frames whose stored detections give the boxes, the same for both
+ARMS = ('S', '5-ego', '5', '5-true', '10-ego', '10-see', '10-box', '10', '10-floor', '10-true')
 NAMES = ('Car', 'Pedestrian', 'Cyclist')
 CUT = {666: (0.17, 0.34, 0.33), 667: (0.17, 0.36, 0.33)}                 # rule B's SCORE_THRESH of teacher 29354 (students 29511 and 40089) and of teacher 38469
 FIRST = {0: (15.0, 1.5), 1: (1.5, 1.5), 2: (7.5, 1.5)}                  # metres along / across the box over the first 0.5 s: 30, 3, 15 m/s
@@ -66,13 +71,13 @@ def _match(at, yaw, there, gate):
 
 
 def partners(now, others):
-    """now: (boxes, class) in the present frame; others: step (+-1, +-2, +-3 of 0.5 s) -> the same. Returns step -> index of the present box per detection, -1 without one."""
+    """now: (boxes, class) in the present frame; others: step (+-1 .. +-4 of 0.5 s) -> the same. Returns step -> index of the present box per detection, -1 without one."""
     out = {k: np.full(len(b), -1) for k, (b, _) in others.items()}
     for cls in range(3):
         mine = np.flatnonzero(now[1] == cls)
         for side in (-1, 1):
             at, vel, live = now[0][mine, :2].copy(), np.zeros((len(mine), 2)), np.ones(len(mine), bool)
-            for n in (1, 2, 3):
+            for n in (1, 2, 3, 4):
                 if side * n not in others:
                     break
                 b, c = others[side * n]; j = np.flatnonzero(c == cls); i = np.flatnonzero(live); hit = _match(at[i] + vel[i], now[0][mine[i], 6], b[j], (FIRST if n == 1 else LATER)[cls]); live[:] = False
@@ -180,7 +185,7 @@ def thin(one, acc, r, shift, pcr, key):
 
 
 class Clouds(B.Clouds):
-    """One item = the arms of one frame. `c`: {timing: [factor, factor with the floor]}."""
+    """One item = the arms of one frame. `c`: [factor, factor with the floor]."""
 
     def __init__(self, ds, idx, q, seed, c):
         super().__init__(ds, idx, q); self.arms, self.c = ARMS, c; self.origin = top_origins(); self.det = {}
@@ -190,7 +195,7 @@ class Clouds(B.Clouds):
     def parts(self, info, timing):
         """The recorded cloud and, per neighbouring cloud, (ego-compensated points, moved copy, moved, drop, seen through). Reads no label."""
         S_now = np.linalg.inv(np.asarray(info['pose'])); one, top = cloud(self.ds, info, return_top_mask=True); near = neighbours(self.ds, info, TIMES[timing]); now = self.det[info['frame_id']]
-        others = {o // 5: (to_present(self.det[i['frame_id']][0], S_now @ np.asarray(i['pose'])), self.det[i['frame_id']][1]) for o, i in near.items() if o % 5 == 0}
+        others = {o // 5: (to_present(self.det[i['frame_id']][0], S_now @ np.asarray(i['pose'])), self.det[i['frame_id']][1]) for o, i in neighbours(self.ds, info, KEYS).items()}
         who = partners(now, others); line, moving = tracks(now, others, who); out = {}
         for o, i in near.items():
             p = cloud(self.ds, i, S_now); out[o] = (p,) + handle(p, *boxes_at(o, line, moving, others, who, now), now[0]) + (seen_through(p, one[top], self.origin[info['point_cloud']['lidar_sequence']]),)
@@ -202,12 +207,12 @@ class Clouds(B.Clouds):
         S_now = np.linalg.inv(np.asarray(info['pose'])); now = self.ds._tracked_boxes(info, S_now); return [move_points_between_boxes(part[o][0], self.ds._tracked_boxes(i, S_now), now) for o, i in neighbours(self.ds, info, TIMES[timing]).items()]
 
     def build(self, info):
-        out, key = {}, info['point_cloud']['sample_idx']
+        out, key = {}, info['point_cloud']['sample_idx']; r = [rate(self.q, self.c[f], f) for f in (0, 1)]
         for t in TIMES:
-            one, part = self.parts(info, t); v = list(part.values()); both = [q[moved | ~(drop | gone)] for _, q, moved, drop, gone in v]; r = [rate(self.q, self.c[t][f], f) for f in (0, 1)]
-            acc = {t: (both, r[0]), t + '-floor': (both, r[1]), t + '-true': (self.truly_moved(info, part, t), r[0])}
-            if t == 'P':
-                acc.update({'P-ego': ([x[0] for x in v], r[0]), 'P-see': ([p[~gone] for p, _, _, _, gone in v], r[0]), 'P-box': ([q[~drop] for _, q, _, drop, _ in v], r[0])})
+            one, part = self.parts(info, t); v = list(part.values()); both = [q[moved | ~(drop | gone)] for _, q, moved, drop, gone in v]
+            acc = {t: (both, r[0]), t + '-ego': ([x[0] for x in v], r[0]), t + '-true': (self.truly_moved(info, part, t), r[0])}
+            if t == '10':
+                acc.update({'10-see': ([p[~gone] for p, _, _, _, gone in v], r[0]), '10-box': ([q[~drop] for _, q, _, drop, _ in v], r[0]), '10-floor': (both, r[1])})
             out['S'] = one; out.update({a: thin(one, x, y, self.shift, self.pcr, key) for a, (x, y) in acc.items()})
         return out
 
@@ -238,36 +243,62 @@ def _voxels(job):
     return out
 
 
+def _histogram(job):
+    """Points per 5 m bin of one TRAIN sample's 1 .. 15 last clouds; None at a sequence start."""
+    ds, _, shift, pcr, _ = G; info = ds.infos[job]; S_now = np.linalg.inv(np.asarray(info['pose'])); near = neighbours(ds, info, range(-1, -15, -1)); h = []
+    if len(near) < 14:
+        return None
+    for o in range(15):
+        p = cloud(ds, info) if o == 0 else cloud(ds, near[-o], S_now); p = p[inside(p, shift, pcr)]; h.append(np.histogram(np.hypot(p[:, 0] + shift[0], p[:, 1] + shift[1]), np.arange(0, 80, 5))[0])
+    return np.cumsum(h, 0)
+
+
 G = None
 
 
-def limit(a):
-    """The paper's upper limit on 100 target TRAIN samples: one drawn uniformly from each of 100 evenly spaced sequences. No label, no detection (ego motion alone; aligned objects fill no more voxels)."""
+def train_samples():
+    """100 target TRAIN samples, one drawn uniformly from each of 100 evenly spaced sequences, for the two rules. No label, no detection is read."""
     global G
-    from multiprocessing import Pool
     from pcdet.datasets import __all__ as DATASETS
     from pcdet.datasets.waymo.waymo_dataset import WaymoDataset
     from pcdet.utils import common_utils
     from analysis.item179_activations import load_cfg
-    if (a.out / 'limit.json').exists():
-        print('limit.json exists:', open(a.out / 'limit.json').read()); return
     c = load_cfg(PAIRS['n2w']['cfg']); b = copy.deepcopy(c.DATA_CONFIG_TAR); b.DATA_SPLIT.test, b.SAMPLED_INTERVAL.test, b.MAX_SWEEPS = 'train', 1, 2; whole = WaymoDataset.include_waymo_data
 
     def some(self, mode):
         s = self.sample_sequence_list; self.sample_sequence_list = [s[j] for j in np.linspace(0, len(s) - 1, 100).round().astype(int)]; whole(self, mode)
     WaymoDataset.include_waymo_data = some
-    ds = DATASETS[b.DATASET](dataset_cfg=b, class_names=c.CLASS_NAMES, root_path=None, training=False, logger=common_utils.create_logger(None, rank=0)); rng, seqs = np.random.default_rng(187), {}
+    ds = DATASETS[b.DATASET](dataset_cfg=b, class_names=c.CLASS_NAMES, root_path=None, training=False, logger=common_utils.create_logger(None, rank=0)); WaymoDataset.include_waymo_data = whole; rng, seqs = np.random.default_rng(187), {}
     for i, x in enumerate(ds.infos):
         seqs.setdefault(x['point_cloud']['lidar_sequence'], []).append(i)
-    pick = [int(rng.choice(v)) for v in seqs.values()]; grid = [round(x, 2) for x in np.arange(1.0, 0.29, -0.05)]; G = (ds, B.density_ratio(), list(b.SHIFT_COOR), list(b.POINT_CLOUD_RANGE), grid)
+    G = (ds, B.density_ratio(), list(b.SHIFT_COOR), list(b.POINT_CLOUD_RANGE), [round(x, 2) for x in np.arange(1.0, 0.29, -0.05)]); return [int(rng.choice(v)) for v in seqs.values()]
+
+
+def frames(a):
+    """The smallest N at which N clouds reach the teacher's training clouds in every 5 m bin from 5 to 70 m (BAND of depth_sensitivity_parity_curve, the paper's measurement)."""
+    from multiprocessing import Pool
+    pick = train_samples(); d = pickle.load(open(B.HIST + 'nuscenes.pkl', 'rb')); band = slice(1, 14)
+    with Pool(a.workers) as pool:
+        r = [x for x in pool.map(_histogram, pick, chunksize=1) if x is not None]
+    h = np.mean(r, 0)[:, band]; src = {v: np.mean([x[0]['waymo'][n]['V1a'] for x in d[v]], 0)[band] for v, n in B.FRAMES.items()}; src['both'] = (15695 * src['n008'] + 12435 * src['n015']) / 28130; out = dict(samples=len(r))
+    for k, g in src.items():
+        ok = (h >= g).all(1); out[k] = dict(N=int(np.argmax(ok)) + 1 if ok.any() else None, per_bin=[int(x) + 1 for x in np.argmax(h >= g, 0)], ratio_to_one_frame=(g / h[0]).round(2).tolist())
+    a.out.mkdir(parents=True, exist_ok=True); (a.out / 'frames.json').write_text(json.dumps(out)); print(out); assert out['both']['N'] == len(TIMES['5']) + 1 == 5 and len(TIMES['10']) + 1 == 10, out
+
+
+def limit(a):
+    """The paper's upper limit on the same samples (ego motion alone; aligned objects fill no more voxels)."""
+    from multiprocessing import Pool
+    if (a.out / 'limit.json').exists():
+        print('limit.json exists:', open(a.out / 'limit.json').read()); return
+    pick = train_samples(); grid = G[4]
     with Pool(a.workers) as pool:
         r = pool.map(_voxels, pick, chunksize=1)
-    out = dict(samples=len(pick), sequences=len(seqs), c={}, over={}, mean={})
-    for t in TIMES:
-        out['c'][t] = []
-        for f in (0, 1):
-            over = {c: float(np.mean([x[t, f, c] > B.CAP for x in r])) for c in grid}; ok = [c for c in grid if over[c] <= 0.10]; assert ok, (t, f, over); out['c'][t].append(ok[0])
-            out['over']['%s%d' % (t, f)] = over; out['mean']['%s%d' % (t, f)] = {c: float(np.mean([x[t, f, c] for x in r])) for c in grid}
+    out = dict(samples=len(pick), c=[], over={}, mean={})
+    for f in (0, 1):
+        for t in TIMES:
+            out['over']['%s, %s' % (t, ('density', 'floor')[f])] = {c: float(np.mean([x[t, f, c] > B.CAP for x in r])) for c in grid}; out['mean']['%s, %s' % (t, ('density', 'floor')[f])] = {c: float(np.mean([x[t, f, c] for x in r])) for c in grid}
+        ok = [c for c in grid if all(np.mean([x[t, f, c] > B.CAP for x in r]) <= 0.10 for t in TIMES)]; assert ok, out; out['c'].append(ok[0])
     a.out.mkdir(parents=True, exist_ok=True); tmp = a.out / 'limit.tmp'; tmp.write_text(json.dumps(out, indent=1)); tmp.rename(a.out / 'limit.json'); print(json.dumps(out))
 
 
@@ -352,5 +383,5 @@ def read(a):
 
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('mode', choices=['limit', 'check', 'run', 'read']); p.add_argument('--out', type=Path, default=Path('/storage/item187')); p.add_argument('--seed', type=int, default=666); p.add_argument('--stride', type=int, default=4); p.add_argument('--start', type=int, default=0)
-    p.add_argument('--batch', type=int, default=4); p.add_argument('--workers', type=int, default=11); p.add_argument('--limit', type=int, default=None); a = p.parse_args(); sys.path.insert(0, str(TOOLS / 'analysis')); {'limit': limit, 'check': check, 'run': run, 'read': read}[a.mode](a)
+    p = argparse.ArgumentParser(); p.add_argument('mode', choices=['frames', 'limit', 'check', 'run', 'read']); p.add_argument('--out', type=Path, default=Path('/storage/item187')); p.add_argument('--seed', type=int, default=666); p.add_argument('--stride', type=int, default=4); p.add_argument('--start', type=int, default=0)
+    p.add_argument('--batch', type=int, default=4); p.add_argument('--workers', type=int, default=11); p.add_argument('--limit', type=int, default=None); a = p.parse_args(); sys.path.insert(0, str(TOOLS / 'analysis')); {'frames': frames, 'limit': limit, 'check': check, 'run': run, 'read': read}[a.mode](a)
