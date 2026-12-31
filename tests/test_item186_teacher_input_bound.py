@@ -8,7 +8,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools')); sys.path.insert(0, str(ROOT))
 import _init_path  # noqa: F401,E402
-from analysis.item186_teacher_input_bound import OFFSETS, Clouds, density_ratio, same_detections, thin_to_rate  # noqa: E402
+from analysis.item186_teacher_input_bound import OFFSETS, Clouds, count_voxels, density_ratio, frame_indices, same_detections, thin_to_rate  # noqa: E402
 from pcdet.datasets.motion_compensation import boxes_to_frame  # noqa: E402
 
 
@@ -57,3 +57,21 @@ def test_stored_detections_are_compared():
     for other in ([0.9, 0.3], [0.9], [0.9, 0.4, 0.3]):
         with pytest.raises(AssertionError):
             same_detections(a, {'f': (None, np.array(other))})
+
+
+def test_frame_indices_of_a_batch_on_the_gpu():
+    """Job 45490 died here: numpy cannot read a CUDA tensor."""
+    import torch
+
+    class OnGPU:
+        def __init__(self, x): self.x = x
+        def detach(self): return self
+        def cpu(self): return self.x
+        def __array__(self, *a, **k): raise TypeError("can't convert cuda:0 device type tensor to numpy")
+    assert frame_indices(OnGPU(torch.tensor([7196.0, 7200.0]))) == [7196, 7200] and frame_indices(np.array([3])) == [3]
+
+
+def test_voxel_count():
+    import torch
+    p = np.random.default_rng(0).uniform([-75.2, -75.2, -2], [75.2, 75.2, 4], (50000, 3)).astype(np.float32); p = np.concatenate([p, p[:1000]]); low, size = np.array([-75.2, -75.2, -2], np.float32), np.array([0.1, 0.1, 0.15], np.float32)
+    assert count_voxels(torch.tensor(p), torch.tensor(low), torch.tensor(size)) == len(np.unique(np.floor((p - low) / size), axis=0))

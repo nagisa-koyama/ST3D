@@ -54,6 +54,16 @@ def thin_to_rate(one, acc, q, shift, pcr, rng):
     start = np.concatenate([[0], np.cumsum(np.bincount(bn, minlength=len(q)))[:-1]]); return acc[np.sort(order[np.arange(len(acc)) - start[bn[order]] < need[bn[order]]])]
 
 
+def frame_indices(x):
+    """load_data_to_gpu has moved the batch's frame indices to the GPU as floats: bring them back before numpy reads them."""
+    x = x.detach().cpu().numpy() if hasattr(x, 'detach') else np.asarray(x); out = np.atleast_1d(x).round().astype(np.int64); assert np.array_equal(out, np.atleast_1d(x)); return out.tolist()
+
+
+def count_voxels(p, low, size):
+    """Occupied voxels of an N x 3 tensor. No integer matrix product: CUDA has none."""
+    v = ((p - low) / size).floor().long(); return (v[:, 0] + 4096 * v[:, 1] + 4096 * 4096 * v[:, 2]).unique().numel()
+
+
 class Clouds:
     """One item = the four arms of one frame, built from the same 7 clouds, each through the dataset's own processing."""
 
@@ -124,7 +134,7 @@ def run(a):
     models = {}; total = len(c); c.idx = c.idx[st['k'] * a.batch:]; logger.info('[item186] starts at batch %d' % st['k'])
     for s, (ckpt, _) in DET.items():
         m = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=c.ds); m.load_params_from_file(filename=ckpt, logger=logger, to_cpu=False); models[s] = m.cuda().eval()
-    shift = torch.tensor(c.shift, dtype=torch.float32).cuda(); low, size, step = torch.tensor(c.pcr[:3]).cuda().float(), torch.tensor([0.1, 0.1, 0.15]).cuda(), torch.tensor([1, 4096, 4096 * 4096]).cuda()
+    shift = torch.tensor(c.shift, dtype=torch.float32).cuda(); low, size = torch.tensor(c.pcr[:3]).cuda().float(), torch.tensor([0.1, 0.1, 0.15]).cuda()
 
     def grid(d, b):
         p = d['points'][d['points'][:, 0] == b][:, 1:4]; return p[(p[:, 2] >= c.pcr[2]) & (p[:, 2] < c.pcr[5])]
@@ -132,9 +142,9 @@ def run(a):
         for k, arms in enumerate(DataLoader(c, batch_size=a.batch, shuffle=False, num_workers=a.workers, collate_fn=c.collate), st['k']):
             for d in arms:
                 load_data_to_gpu(d); assert list(d['frame_id']) == list(arms[0]['frame_id'])
-            for b, i in enumerate(int(x) for x in np.atleast_1d(arms[0]['item179_index'])):
+            for b, i in enumerate(frame_indices(arms[0]['item179_index'])):
                 f, box, speed, ego = frame_truth(c, i); assert f == arms[0]['frame_id'][b]; st['gt'][f] = (box, speed, ego); g = torch.tensor(box).cuda(); g[:, :3] += shift; cols = [g[:, :2].norm(dim=1)]
-                every = [torch.unique(((grid(d, b) - low) / size).floor().long() @ step).numel() for d in arms]; fed = [d['voxel_coords'][:, 0].eq(b).sum().item() for d in arms]
+                every = [count_voxels(grid(d, b), low, size) for d in arms]; fed = [d['voxel_coords'][:, 0].eq(b).sum().item() for d in arms]
                 assert all(abs(min(e, CAP) - v) <= 0.002 * v for e, v in zip(every, fed)), (every, fed); st['vox'].append(every)
                 for d in arms:
                     p = grid(d, b); m = in_boxes(p, g, 0.0, 0.0); hit = torch.zeros(len(g), 122, device=p.device)
