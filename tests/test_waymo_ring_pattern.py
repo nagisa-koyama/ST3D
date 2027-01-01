@@ -315,3 +315,94 @@ def test_vertical_only_config_differs_from_27807_in_az_res_only():
     vonly.DATA_CONFIG.RING_PATTERN.AZ_RES_DEG = base.DATA_CONFIG.RING_PATTERN.AZ_RES_DEG
     vonly.pop('_BASE_CONFIG_'); base.pop('_BASE_CONFIG_')          # the chain itself, one link longer
     assert vonly == base
+
+
+# ---- ROW_DRAW: random, whole rows at random at the lattice's density (experiments_md 20261003_05 §5 item 194) ----
+
+def test_row_keep_probability_is_the_lattices_over_a_uniform_phase():
+    from pcdet.datasets.waymo.waymo_rings import row_keep_probability
+    d = np.sort(INC)[::-1]
+    n = 20000
+    hits = np.zeros(len(d)); sizes = set()
+    for pv in (np.arange(n) + 0.5) / n:
+        _, kept = ring_pattern_mask(np.zeros(0, int), None, d, 1.33, None, pv, None)
+        hits[kept] += 1; sizes.add(len(kept))
+    p = row_keep_probability(d, 1.33)
+    assert np.abs(hits / n - p).max() < 2e-4
+    assert sizes == {int(np.floor(p.sum())), int(np.ceil(p.sum()))}
+
+
+def test_random_rows_keep_the_lattices_probability_and_number_but_not_its_gaps():
+    from pcdet.datasets.waymo.waymo_rings import random_rows, row_keep_probability
+    d = np.sort(INC)[::-1]
+    p = row_keep_probability(d, 1.33)
+    rng = np.random.default_rng(0); n = 20000
+    hits = np.zeros(len(d)); sizes, gaps, gaps_lat = [], [], []
+    for _ in range(n):
+        pv = rng.random()
+        kept = random_rows(d, 1.33, pv, rng)
+        assert np.array_equal(kept, np.unique(kept))
+        hits[kept] += 1; sizes.append(len(kept)); gaps.append(-np.diff(np.degrees(d[kept])))
+        _, kl = ring_pattern_mask(np.zeros(0, int), None, d, 1.33, None, pv, None)
+        gaps_lat.append(-np.diff(np.degrees(d[kl])))
+    assert np.all(np.abs(hits / n - p) < 5 * np.sqrt(p * (1 - p) / n))               # each row as often as the lattice
+    assert set(sizes) <= {int(np.floor(p.sum())), int(np.ceil(p.sum()))}             # as many rows per draw
+    assert abs(np.mean(sizes) - p.sum()) < 5 * 0.5 / np.sqrt(n)
+    gaps, gaps_lat = np.concatenate(gaps), np.concatenate(gaps_lat)
+    assert np.std(gaps) > 5 * np.std(gaps_lat)                                       # irregular, not the target's spacing
+    assert np.mean(gaps < 0.67) > 0.2 and np.mean(gaps_lat < 0.67) == 0.0
+
+
+def test_random_rows_refuses_a_spacing_finer_than_the_source():
+    from pcdet.datasets.waymo.waymo_rings import row_keep_probability
+    try:
+        row_keep_probability(np.sort(INC)[::-1], 0.3)
+    except AssertionError as e:
+        assert 'wider apart' in str(e)
+        return
+    raise AssertionError('a target denser than the source cannot be reached by dropping rows')
+
+
+def test_row_draw_points_whole_rows_same_azimuth_bins_and_refusals():
+    raw, counts, calib, true = _raw_frame(14)
+    lat = EasyDict(SPACING_DEG=1.33, AZ_RES_DEG=0.332, TOP_ONLY=True)
+    rnd = EasyDict(lat, ROW_DRAW='random')
+    bin_of = lambda col, ph: np.floor((col / W_TOP + ph / 1084) * 1084).astype(int) % 1084
+    top = raw[:counts[0]]
+    for seed in range(5):
+        out = ring_pattern_points(raw, counts, calib, rnd, rng=np.random.default_rng(seed))
+        draw = np.random.default_rng(seed)
+        draw.random(); ph = draw.random()                                            # both phases drawn first, as the lattice
+        where = {tuple(p): i for i, p in enumerate(top[:, :3])}
+        idx = np.array([where[tuple(p)] for p in out[:, :3]])
+        rows = np.unique(true[idx])
+        assert len(rows) in (15, 16)
+        beam, col, _, _, _ = top_beam_ids(top[:, :3], calib['extrinsic'], calib['inclinations'])
+        key = beam[idx] * 2000 + bin_of(col[idx], ph)
+        assert len(np.unique(key)) == len(key)                                       # one point per row and bin
+        full = np.isin(beam, rows)                                                   # every bin of a kept row is served
+        want = np.unique(beam[full] * 2000 + bin_of(col[full], ph))
+        _, first = np.unique(beam[full] * 2000 + bin_of(col[full], ph), return_index=True)
+        assert np.array_equal(np.sort(key), want[top[np.nonzero(full)[0][first], 5] == -1])
+    for bad in (EasyDict(lat, ROW_DRAW='uniform'),
+                EasyDict(ELEVATIONS_DEG=[0.0, -2.0, -4.0], AZ_RES_DEG=0.332, TOP_ONLY=True, ROW_DRAW='random')):
+        try:
+            ring_pattern_points(raw, counts, calib, bad)
+        except AssertionError as e:
+            assert 'ROW_DRAW' in str(e)
+            continue
+        raise AssertionError('must be refused: %r' % bad)
+
+
+def test_item194_config_differs_from_27807_in_row_draw_only():
+    import os
+    from pcdet.config import cfg_from_yaml_file
+    base = _ringpattern_cfg('centerpoint-ringpattern-waymo2nuscenes')
+    prev = os.getcwd(); os.chdir(ROOT / 'tools')
+    try:
+        new = cfg_from_yaml_file('cfgs/da-ieee-access-analysis/item194/centerpoint-item194-w2n-randomrows.yaml', EasyDict())
+    finally:
+        os.chdir(prev)
+    assert new.DATA_CONFIG.RING_PATTERN.pop('ROW_DRAW') == 'random'
+    new.pop('_BASE_CONFIG_'); base.pop('_BASE_CONFIG_')
+    assert new == base

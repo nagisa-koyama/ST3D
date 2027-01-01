@@ -1,0 +1,18 @@
+# Waymo -> nuScenes, CONTROL of the scan-pattern row centerpoint-ringpattern-waymo2nuscenes (27807 / 27840): whole beams are
+# dropped as there, but WHICH beams stay is drawn at random per sample. experiments_md 20261003_05 §5 item 194 (user,
+# 2027-01-02). Pair role: development. ANALYSIS row: it measures why the method works and chooses nothing.
+#
+# One key differs (ROW_DRAW). Each beam is kept with the probability it has under the lattice of 1.33 deg (its own angle
+# interval over the spacing), and a sample keeps as many beams (15 or 16 of 64), so the expected points per elevation, per
+# range and per object are the scan-pattern row's. Same azimuth step, TOP only, recount, schedule.
+# What is random: which beams are kept together, so the gaps between lines are irregular and not nuScenes' 1.33 deg.
+#
+# It splits the scan-pattern row's gain over random points at equal density (31823 / 31824):
+#   this row - random points     = having beam structure;
+#   scan-pattern row - this row  = beams that match the target's.
+#
+# Legal: source clouds, source labels (recount), nuScenes' published spacing and its TRAIN azimuth step. No target label.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-ringpattern-waymo2nuscenes.yaml
+DATA_CONFIG:
+    RING_PATTERN:
+        ROW_DRAW: random

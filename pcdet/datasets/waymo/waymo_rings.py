@@ -134,7 +134,35 @@ def check_elevation_table(elevations_deg):
     return e
 
 
-def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, phase_h, width=W_TOP, elevations_deg=None):
+def row_keep_probability(inc_desc, spacing_deg):
+    """Probability with which `ring_pattern_mask`'s uniform lattice of `spacing_deg` keeps each row (descending declared
+    inclinations, radians) when its phase is uniform: the row's own angle interval (half way to each neighbour, cut at the
+    field of view) over the spacing. The sum is the mean number of kept rows."""
+    inc = np.asarray(inc_desc, dtype=np.float64)
+    assert len(inc) >= 2 and np.all(np.diff(inc) < 0), 'declared inclinations must fall strictly'
+    edges = np.concatenate([[inc[0]], (inc[:-1] + inc[1:]) / 2.0, [inc[-1]]])
+    prob = -np.diff(edges) / np.radians(spacing_deg)
+    assert prob.max() <= 1.0, 'rows are wider apart (%.2f) than the target spacing: a row would be drawn twice' % prob.max()
+    return prob
+
+
+def random_rows(inc_desc, spacing_deg, phase, rng):
+    """RING_PATTERN.ROW_DRAW: random (experiments_md 20261003_05 §5 item 194). Whole rows drawn at random at the lattice's
+    density: every row keeps the SAME probability as under the lattice (`row_keep_probability`) and the number of rows per
+    draw is the lattice's (the mean rounded down or up), so the expected points per elevation, per range and per object are
+    the lattice arm's. What is random is which rows are kept TOGETHER: the gaps between kept lines are irregular and no
+    longer the target's. Systematic sampling over the rows in random order, `phase` in [0, 1) the start."""
+    prob = row_keep_probability(inc_desc, spacing_deg)
+    order = rng.permutation(len(prob))
+    cum = np.cumsum(prob[order])
+    picks = np.arange(phase, cum[-1], 1.0)
+    kept = np.sort(order[np.searchsorted(cum, picks, side='right')])
+    assert len(np.unique(kept)) == len(kept), 'a row was drawn twice'
+    return kept
+
+
+def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, phase_h, width=W_TOP, elevations_deg=None,
+                      kept_beams=None):
     """Keep the rows nearest a vertical lattice of `spacing_deg` (offset `phase_v` in [0, 1) of a spacing) inside
     the source's field of view, and one point per kept row per azimuth bin of `az_res_deg` (offset `phase_h`).
     `az_res_deg` None keeps every point of the kept rows (the vertical lattice alone; `phase_h` unused).
@@ -145,8 +173,14 @@ def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, pha
     the source's field of view are dropped, as lattice lines are.
 
     Within a row the stored order is column order, so the point kept per bin is the first one the scan reached.
+
+    `kept_beams` (RING_PATTERN.ROW_DRAW, item 194): the rows to keep, already drawn by `random_rows`; the lattice is then
+    not used and only the azimuth binning applies.
     """
     lo, hi = inc_desc.min(), inc_desc.max()
+    if kept_beams is not None:
+        assert elevations_deg is None, 'kept_beams replaces the lattice and the elevation table'
+        return _azimuth_bins(beam, col, np.isin(beam, kept_beams), az_res_deg, phase_h, width), kept_beams
     if elevations_deg is None:
         sp = np.radians(spacing_deg)
         j0 = int(np.floor((lo - phase_v * sp) / sp)) - 1
@@ -160,9 +194,13 @@ def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, pha
         assert len(targets), 'no ELEVATIONS_DEG line lies inside the source field of view [%.3f, %.3f] deg' % (
             np.degrees(lo), np.degrees(hi))
     kept_beams = np.unique(np.argmin(np.abs(inc_desc[None, :] - targets[:, None]), axis=1))
-    keep = np.isin(beam, kept_beams)
+    return _azimuth_bins(beam, col, np.isin(beam, kept_beams), az_res_deg, phase_h, width), kept_beams
+
+
+def _azimuth_bins(beam, col, keep, az_res_deg, phase_h, width):
+    """Of the points in `keep`, the first stored one per row per azimuth bin; all of them where `az_res_deg` is None."""
     if az_res_deg is None:
-        return keep, kept_beams
+        return keep
     n_bins = int(round(360.0 / az_res_deg))
     b = np.floor((col / width + phase_h / n_bins) * n_bins).astype(np.int64) % n_bins
     key = beam.astype(np.int64) * n_bins + b
@@ -170,7 +208,7 @@ def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, pha
     _, first = np.unique(key[idx], return_index=True)
     out = np.zeros(len(beam), dtype=bool)
     out[idx[first]] = True
-    return out, kept_beams
+    return out
 
 
 def ring_pattern_points(raw, num_points_of_each_lidar, calib, cfg, rng=None):
@@ -195,8 +233,15 @@ def ring_pattern_points(raw, num_points_of_each_lidar, calib, cfg, rng=None):
         elev = cfg.get('ELEVATIONS_DEG', None)
         spacing = cfg.get('SPACING_DEG', None)
         assert (spacing is None) != (elev is None), 'RING_PATTERN: give SPACING_DEG or ELEVATIONS_DEG, exactly one'
-        keep, _ = ring_pattern_mask(beam, col, inc_desc, spacing, cfg['AZ_RES_DEG'], draw(), draw(),
-                                    elevations_deg=elev)
+        phase_v, phase_h = draw(), draw()
+        row_draw = cfg.get('ROW_DRAW', None)   # absent = the rows nearest the lattice; 'random' = item 194's control
+        assert row_draw in (None, 'random'), "RING_PATTERN.ROW_DRAW: 'random' or absent, got %r" % (row_draw,)
+        kept = None
+        if row_draw == 'random':
+            assert spacing is not None, 'ROW_DRAW: random takes the density of SPACING_DEG'
+            kept = random_rows(inc_desc, spacing, phase_v, rng)
+        keep, _ = ring_pattern_mask(beam, col, inc_desc, spacing, cfg['AZ_RES_DEG'], phase_v, phase_h,
+                                    elevations_deg=elev, kept_beams=kept)
         pts = top[keep]
     else:
         pts = top
