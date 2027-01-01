@@ -1,0 +1,10 @@
+# ANALYSIS training row, the factor swap of ACCUMULATION on N->W (experiments_md 20261003_05 §5 item 193): as R13
+# (centerpoint-factorswap-n2w-r13-broken.yaml), but the TOP points are drawn from EVERY surface of the accumulated TOP
+# clouds, those that one position of the sensor does not see included. AP(R13) - AP(this row) = the cost of training on
+# surfaces that the single evaluation cloud does not show. Labelled analysis, never a method.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        ACCUMULATED_TOP:
+            DIR: /storage/item193/clouds
+            ARM: surfaces

@@ -386,6 +386,57 @@ def test_hook_keep_length_drops_names_boxes_and_counts_together():
     assert len(seen['gt_boxes']) == len(boxes)
 
 
+# ---------------------------------------------------------------- ACCUMULATED_TOP (item 193)
+def _stored(tmp_path, top, arm='broken'):
+    (tmp_path / 'seg').mkdir(exist_ok=True)
+    np.save(tmp_path / 'seg' / '0004.npy', np.round(np.stack(top) / wfs.ACCUMULATED_TOP_STEP).astype(np.int16))
+    return {**BASE_DCFG, 'POINT_FEATURE_ENCODING': {'used_feature_list': ['x', 'y', 'z']},
+            'TRAIN_FACTOR_SWAP': {'ACCUMULATED_TOP': {'DIR': str(tmp_path), 'ARM': arm}}}
+
+
+def test_accumulated_top_replaces_the_top_block_alone_and_drops_the_boxes_it_empties(tmp_path):
+    _, _, (names, boxes, points) = _hooked_dataset(BASE_DCFG)
+    top = np.arange(len(points)) < len(points) - 500                                  # the last 500 ground points: side lidars
+    points[~top & (np.hypot(points[:, 0] - 10, points[:, 1] - 2) < 4), :2] += 30.0
+    far = points[top, :3].copy(); far[np.hypot(far[:, 0] - 10, far[:, 1] - 2) < 4] = [60.0, 60.0, 0.0]      # no point near the third box (a Vehicle at 10 m)
+    cfg = _stored(tmp_path, [points[top, :3], far])
+    for arm, want, count in (('broken', points[top, :3], [20] * 6), ('surfaces', far, [20, 20, 0, 20, 20, 20])):
+        cfg['TRAIN_FACTOR_SWAP']['ACCUMULATED_TOP']['ARM'] = arm
+        ds, seen, _ = _hooked_dataset(cfg)
+        ds.get_lidar = lambda seq, idx, n, return_top_mask: (points.copy(), top)
+        ds[0]
+        assert np.abs(seen['points'][:top.sum(), :3] - want).max() <= 0.0021 and np.array_equal(seen['points'][top.sum():], points[~top])
+        assert np.array_equal(seen['gt_boxes'], boxes) and seen['gt_names'].tolist() == names.tolist() and 'recorded_points' not in seen
+        assert seen['num_points_in_gt'].tolist() == count
+    ds, seen, (_, _, recorded) = _hooked_dataset(cfg, training=False)                  # evaluation reads the recorded cloud
+    ds[0]
+    assert np.array_equal(seen['points'], recorded)
+
+
+def test_accumulated_top_keeps_a_box_that_was_empty_in_the_recorded_cloud_already():
+    boxes = np.array([[10, 0, 0, 2, 2, 2, 0], [20, 0, 0, 2, 2, 2, 0], [30, 0, 0, 2, 2, 2, 0]], np.float32)
+    before, after = wfs.counts_after_redraw(np.array([[10, 0, 0], [20, 0, 0]], np.float32), np.array([[10, 0, 0]], np.float32), boxes)
+    assert before.tolist() == [1, 1, 0] and after.tolist() == [1, 0, 0]
+    assert wfs.recount_emptied([9, 9, 9], before, after).tolist() == [9, 0, 9]        # the third: the oracle trains on it, so it stays
+
+
+def test_accumulated_top_guards(tmp_path):
+    good = {'ACCUMULATED_TOP': {'DIR': 'x', 'ARM': 'broken'}}
+    assert wfs.arm_of(EasyDict(good)) == 'ACCUMULATED_TOP'
+    for bad in ({'DIR': 'x'}, {'DIR': 'x', 'ARM': 'all'}, {'DIR': 'x', 'ARM': 'broken', 'SEED': 1}):
+        with pytest.raises(AssertionError):
+            wfs.arm_of(EasyDict({'ACCUMULATED_TOP': bad}))
+    xyz = {'used_feature_list': ['x', 'y', 'z']}
+    wfs.check_dataset_cfg(EasyDict({**BASE_DCFG, 'POINT_FEATURE_ENCODING': xyz, 'TRAIN_FACTOR_SWAP': good}), NAMES)
+    for extra in ({'LIDAR_INDICES': [0]}, {'SHIFT_COOR': [0, 0, 0.1]}, {'POINT_FEATURE_ENCODING': {'used_feature_list': ['x', 'y', 'z', 'intensity']}},
+                  {'MAX_SWEEPS': 2}):
+        with pytest.raises(AssertionError):
+            wfs.check_dataset_cfg(EasyDict({**BASE_DCFG, 'POINT_FEATURE_ENCODING': xyz, 'TRAIN_FACTOR_SWAP': good, **extra}), NAMES)
+    points, cfg = np.zeros((5, 5), np.float32), _stored(tmp_path, [np.zeros((3, 3))] * 2)['TRAIN_FACTOR_SWAP']
+    with pytest.raises(AssertionError):                                                # a stored cloud of another frame or version
+        wfs.accumulated_top(points, np.array([1, 1, 1, 1, 0], bool), cfg, 'seg', 4)
+
+
 def test_hook_refuses_accumulation():
     ds, _, _ = _hooked_dataset({'SHIFT_COOR': [0, 0, 0], 'MAX_SWEEPS': 3,
                                 'TRAIN_FACTOR_SWAP': {'GT_DIM_SCALE': {'Car': 1.2}}})
@@ -402,6 +453,8 @@ ROWS = {
     'r8-fg050': {'TRAIN_FACTOR_SWAP'},
     'r9-bg050': {'TRAIN_FACTOR_SWAP'},
     'r12-classlength': {'TRAIN_FACTOR_SWAP'},
+    'r13-broken': {'TRAIN_FACTOR_SWAP'},
+    'r14-surfaces': {'TRAIN_FACTOR_SWAP'},
 }
 
 

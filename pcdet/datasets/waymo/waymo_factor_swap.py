@@ -43,6 +43,11 @@ swapped training set is a fixed dataset, like a recorded one. Exactly one arm pe
       Label arm, the class definition: a box of CLASS whose recorded length dx is not in [a, b) metres loses its label and
       becomes BACKGROUND (removed from names, boxes and stored counts; not -99), because nuScenes' rows train on trucks and
       buses as background. Applied to the recorded boxes, before any augmentation; points and other classes are untouched.
+  ACCUMULATED_TOP: {DIR: <clouds of analysis/item193_accumulated_top.py>, ARM: broken | surfaces}      (item 193; Waymo only)
+      Point arm, what accumulation does to training clouds that are scored on single ones: the TOP lidar's points replaced by as many
+      points of the accumulated TOP clouds (per labelled object and per 1.5 m of range), stored once per frame. `broken`: on the
+      surfaces that the recorded cloud scans, on a line or between two; `surfaces`: on every surface. Side lidars, boxes and labels
+      are untouched; a box that the redraw empties is dropped by the differential recount below.
 
 Waymo's stored num_points_in_gt (all returns, all five lidars) drives prepare_data's zero-point filter. An arm that can
 EMPTY a box gets a differential recount (recount_emptied): a box is dropped exactly when the oracle drops it (stored
@@ -58,7 +63,8 @@ import numpy as np
 from ..kitti.kitti_factor_swap import frame_rng, ignore_labels, pitch_of, pitch_xyz, radius_bin, region_thin  # noqa: F401
 
 ARMS = ('PITCH_DEG', 'GT_DIM_SCALE', 'GT_IGNORE_BY_RANGE', 'REGION_THIN', 'REFLECTION_DROP', 'GT_IGNORE_RANDOM',
-        'INTENSITY_MAP', 'GT_KEEP_LENGTH')
+        'INTENSITY_MAP', 'GT_KEEP_LENGTH', 'ACCUMULATED_TOP')
+ACCUMULATED_TOP_ARMS, ACCUMULATED_TOP_STEP = ('broken', 'surfaces'), 0.004     # item193_accumulated_top.py: ARMS and STEP (metres)
 ALLOWED_KEYS = ARMS + ('PITCH_PROB', 'PIVOT', 'BOX_MARGIN')
 LABEL_ARM_CLASS = ('GT_IGNORE_BY_RANGE', 'GT_IGNORE_RANDOM', 'GT_KEEP_LENGTH')     # label arms keyed by one MODEL class (CLASS)
 # Keys that change the Waymo training cloud or labels in another way; a factor-swap row changes one factor only.
@@ -94,6 +100,10 @@ def arm_of(cfg):
         assert set(sub.keys()) == {'CLASS', 'MIN', 'MAX'}, 'GT_KEEP_LENGTH takes CLASS, MIN and MAX, got %s' % list(sub)
         assert isinstance(sub['CLASS'], str) and 0.0 <= float(sub['MIN']) < float(sub['MAX']), \
             'GT_KEEP_LENGTH needs one model class and 0 <= MIN < MAX metres, got %s' % dict(sub)
+    if arm == 'ACCUMULATED_TOP':
+        sub = cfg['ACCUMULATED_TOP']
+        assert set(sub.keys()) == {'DIR', 'ARM'} and sub['ARM'] in ACCUMULATED_TOP_ARMS, \
+            'ACCUMULATED_TOP takes DIR and ARM (one of %s), got %s' % (ACCUMULATED_TOP_ARMS, dict(sub))
     return arm
 
 
@@ -119,6 +129,11 @@ def check_dataset_cfg(dataset_cfg, class_names):
         assert swap['REFLECTION_DROP'].get('TOP_CALIB', None), 'REFLECTION_DROP on Waymo needs TOP_CALIB (TOP position)'
         assert dataset_cfg.get('LIDAR_INDICES', None) is None or 0 in dataset_cfg['LIDAR_INDICES'], \
             'REFLECTION_DROP acts on the TOP lidar, which LIDAR_INDICES leaves out'
+    if swap.get('ACCUMULATED_TOP', None) is not None:
+        assert dataset_cfg.get('LIDAR_INDICES', None) is None, 'ACCUMULATED_TOP keeps the side lidars; drop LIDAR_INDICES'
+        assert not any(dataset_cfg.get('SHIFT_COOR', None) or [0]), 'ACCUMULATED_TOP stores clouds in the vehicle frame (no SHIFT_COOR)'
+        used = list(dataset_cfg['POINT_FEATURE_ENCODING']['used_feature_list'])
+        assert used == ['x', 'y', 'z'], 'ACCUMULATED_TOP stores x, y, z only, the model reads %s' % used
     assert not any(':' in c for c in class_names), 'TRAIN_FACTOR_SWAP expects plain model class names, not multi-head'
     named = label_arm_classes(swap)
     missing = [c for c in named if c not in class_names]
@@ -235,6 +250,27 @@ def reflection_keep(points, is_top, top_extrinsic, cfg, frame_id):
     return keep
 
 
+def accumulated_top(points, is_top, cfg, sequence, sample_idx):
+    """ACCUMULATED_TOP: the recorded cloud with its TOP points replaced by the frame's stored ones, as many as recorded (x, y, z; the other columns 0)."""
+    sub = cfg['ACCUMULATED_TOP']
+    new = np.load('%s/%s/%04d.npy' % (sub['DIR'], sequence, int(sample_idx)), mmap_mode='r')[ACCUMULATED_TOP_ARMS.index(sub['ARM'])]
+    assert new.shape == (int(np.sum(is_top)), 3), 'ACCUMULATED_TOP: %s points stored for %d recorded TOP points' % (new.shape, np.sum(is_top))
+    out = np.zeros((len(new), points.shape[1]), dtype=points.dtype)
+    out[:, :3] = new * np.float32(ACCUMULATED_TOP_STEP)
+    return np.concatenate([out, points[~np.asarray(is_top, dtype=bool)]])
+
+
+def counts_after_redraw(recorded, redrawn, boxes):
+    """(before, after) for recount_emptied when the cloud is drawn again: only the boxes that hold none of the new points are counted on
+    the recorded cloud; elsewhere `before` is 1."""
+    after = points_per_box(redrawn, boxes)
+    before = np.ones(len(boxes), dtype=np.int64)
+    empty = after == 0
+    if empty.any():
+        before[empty] = points_per_box(recorded, np.asarray(boxes)[empty])
+    return before, after
+
+
 def emptied_counts(points, keep, boxes):
     """(before, after) for recount_emptied when `keep` drops a few percent of the cloud, without counting the whole
     cloud twice: a box can be emptied only if it holds a dropped point, so only those boxes are counted on the full
@@ -256,7 +292,8 @@ def emptied_counts(points, keep, boxes):
 def finish(input_dict, cfg, class_names, map_dataset_to_model, frame_id):
     """The arms that need the frame's points and boxes together (after SHIFT_COOR), on __getitem__'s input_dict:
     REGION_THIN (with the differential recount), REFLECTION_DROP (its mask from reflection_keep, with the same recount)
-    GT_IGNORE_BY_RANGE / GT_IGNORE_RANDOM (gt_classes / gt_scores from model names) and GT_KEEP_LENGTH (boxes removed)."""
+    GT_IGNORE_BY_RANGE / GT_IGNORE_RANDOM (gt_classes / gt_scores from model names), GT_KEEP_LENGTH (boxes removed) and
+    ACCUMULATED_TOP (the recount alone; the cloud was replaced when it was read)."""
     arm = arm_of(cfg)
     boxes = input_dict.get('gt_boxes', None)
     if arm == 'REFLECTION_DROP':
@@ -264,6 +301,12 @@ def finish(input_dict, cfg, class_names, map_dataset_to_model, frame_id):
         assert boxes is not None, 'REFLECTION_DROP is for labelled training frames'
         before, after = emptied_counts(input_dict['points'], keep, boxes)
         input_dict['points'] = input_dict['points'][keep]
+        input_dict['num_points_in_gt'] = recount_emptied(input_dict.get('num_points_in_gt', None), before, after)
+        return input_dict
+    if arm == 'ACCUMULATED_TOP':
+        recorded = input_dict.pop('recorded_points')
+        assert boxes is not None, 'ACCUMULATED_TOP is for labelled training frames'
+        before, after = counts_after_redraw(recorded, input_dict['points'], boxes)
         input_dict['num_points_in_gt'] = recount_emptied(input_dict.get('num_points_in_gt', None), before, after)
         return input_dict
     if boxes is None:

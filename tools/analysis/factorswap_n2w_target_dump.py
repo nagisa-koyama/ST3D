@@ -15,6 +15,8 @@ counts do), and the script checks what the swap changed against what it should c
      boxes are no heatmap peak and lie in the ignored footprint; the other classes' heatmaps are identical;
   GT_KEEP_LENGTH (item 189): the swap's boxes are exactly the oracle's minus the chosen class outside [MIN, MAX) m, points
      identical; MIN 0 / MAX inf reproduces the oracle; a removed box is background (no peak, no ignored footprint);
+  ACCUMULATED_TOP (item 193): as many points as the oracle inside the grid per 1.5 m of range, up to the grid's edge; the side
+     lidars' points identical; boxes = the oracle's minus those the redraw emptied;
   REGION_THIN: in-box / out-of-box points (every box the loader keeps, enlarged by BOX_MARGIN), boxes the arm emptied;
 and for every row CenterHead's assigned targets on a collated batch (peaks never exceed positive-label boxes), the key
 inert at evaluation (DATA_CONFIG_TAR identical to the oracle's and its first frame identical; the row's DATA_CONFIG in
@@ -416,6 +418,32 @@ def dump_length(cfg, swap, ds, base_ds, b_items, s_items, base_t, swap_t):
     check(sf > 0, 'the frames include non-class boxes before class boxes')
 
 
+def dump_accumulated(ds, base_ds):
+    idx = np.linspace(0, len(ds) - 1, LABEL_FRAMES).astype(int)
+    same = boxes = lost = side = 0
+    off = []
+    for i in idx:
+        b, s = item(base_ds, i)[0], item(ds, i)[0]
+        gone = np.array([g[-1] > 0 and not (np.abs(s['gt_boxes'] - g).max(1) < 1e-6).any() for g in b['gt_boxes']], bool)
+        left = b['gt_boxes'][~gone]
+        empty = (per_box_counts(b['points'], b['gt_boxes'][gone]) > 0) & (per_box_counts(s['points'], b['gt_boxes'][gone]) == 0)
+        same += bool(np.array_equal(left, s['gt_boxes']) and empty.all())
+        boxes += len(b['gt_boxes']); lost += int(gone.sum())
+        h = [np.histogram(np.hypot(p[:, 0], p[:, 1]), np.arange(0, 72.1, 1.5))[0] for p in (b['points'], s['points'])]
+        off.append(np.abs(h[0] - h[1]).sum() / h[0].sum())
+        info = ds.infos[i]
+        rec, top = ds.get_lidar(info['point_cloud']['lidar_sequence'], info['point_cloud']['sample_idx'], info['num_points_of_each_lidar'],
+                                return_top_mask=True)
+        new = wfs.accumulated_top(rec, top, ds.dataset_cfg.TRAIN_FACTOR_SWAP, info['point_cloud']['lidar_sequence'], info['point_cloud']['sample_idx'])
+        side += bool(len(new) == len(rec) and np.array_equal(new[top.sum():], rec[~top]))
+    print('  %d strided frames: %d of %d boxes dropped; points that changed their 1.5 m range bin: median %.4f, largest %.4f of the cloud'
+          % (len(idx), lost, boxes, np.median(off), max(off)))
+    check(same == len(idx), 'boxes are the oracle\'s but for those the redraw emptied, on every frame')
+    check(side == len(idx), 'as many points as recorded and the side lidars\' points identical, on every frame')
+    check(lost <= 0.02 * boxes, 'at most 2 % of the boxes dropped')
+    check(np.median(off) < 0.03, 'the range histogram is the oracle\'s')
+
+
 def dump_region(cfg, swap, ds, b_items, s_items):
     side, keep = swap.REGION_THIN.SIDE, float(swap.REGION_THIN.KEEP)
     margin = float(swap.BOX_MARGIN)
@@ -487,6 +515,8 @@ def dump(cfg_path, base_cfg, base_ds, b_items, base_t, base_eval, base_tar_eval)
             dump_length(cfg, swap, ds, base_ds, b_items, s_items, base_t, swap_t)
         elif arm == 'REGION_THIN':
             dump_region(cfg, swap, ds, b_items, s_items)
+        elif arm == 'ACCUMULATED_TOP':
+            dump_accumulated(ds, base_ds)
     eval_inert(cfg, base_cfg, base_eval, base_tar_eval)
     del ds
 

@@ -401,8 +401,16 @@ class WaymoDataset(DatasetTemplate):
         ring_label = None
         swap = self.dataset_cfg.get('TRAIN_FACTOR_SWAP', None) if self.training else None
         reflection_keep = None
+        recorded_points = None
         if self._ring_labels_from_order and self.training:
             points, ring_label = self.get_lidar_with_ring_labels(info)
+        elif swap is not None and swap.get('ACCUMULATED_TOP', None) is not None:
+            # ACCUMULATED_TOP (item 193): the TOP block replaced by as many points of the accumulated TOP clouds, stored per frame.
+            # As below, check_dataset_cfg rules out every other training reader.
+            from . import waymo_factor_swap
+            recorded_points, is_top = self.get_lidar(sequence_name, sample_idx, info.get('num_points_of_each_lidar', None),
+                                                     return_top_mask=True)
+            points = waymo_factor_swap.accumulated_top(recorded_points, is_top, swap, sequence_name, sample_idx)
         elif swap is not None and swap.get('REFLECTION_DROP', None) is not None:
             # REFLECTION_DROP needs the TOP block of the stored cloud. check_dataset_cfg (below) rules out every other
             # training reader (MAX_SWEEPS > 1, RING_PATTERN, TRAIN_TOP_THIN, LIT_TRANSLATED), so this is the cloud
@@ -441,6 +449,8 @@ class WaymoDataset(DatasetTemplate):
             input_dict['waymo_ring_label'] = ring_label
         if reflection_keep is not None:
             input_dict['reflection_keep'] = reflection_keep     # applied (and popped) by waymo_factor_swap.finish
+        if recorded_points is not None:
+            input_dict['recorded_points'] = recorded_points     # read (and popped) by waymo_factor_swap.finish for its recount
 
         if 'annos' in info:
             annos = info['annos']
@@ -499,6 +509,7 @@ class WaymoDataset(DatasetTemplate):
                 input_dict = waymo_factor_swap.finish(input_dict, swap, self.class_names,
                                                       self.map_ontology_dataset_to_model, info['frame_id'])
         assert 'reflection_keep' not in input_dict, 'REFLECTION_DROP needs a labelled training frame (finish applies it)'
+        assert 'recorded_points' not in input_dict, 'ACCUMULATED_TOP needs a labelled training frame (finish recounts its boxes)'
 
             # for debug only
             # gt_boxes_mask = np.array([n in self.class_names for n in input_dict['gt_names']], dtype=np.bool_)

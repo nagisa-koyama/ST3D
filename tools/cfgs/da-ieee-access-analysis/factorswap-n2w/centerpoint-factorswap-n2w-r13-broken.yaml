@@ -1,0 +1,13 @@
+# ANALYSIS training row, the factor swap of ACCUMULATION on N->W (experiments_md 20261003_05 §5 item 193): the Waymo oracle
+# recipe with the TOP points of its TRAINING clouds drawn again from accumulated TOP clouds, scored on UNPERTURBED Waymo val
+# in-run (DATA_CONFIG_TAR is the oracle's). Cost = AP(oracle 31624, 2 GPUs x 3) - AP(this row), Car BEV R40 (all objects).
+# Waymo TRAIN labels train this row and align the accumulated objects: labelled analysis, never a method.
+# This arm: R13, broken scan pattern. As many TOP points as recorded per labelled object and per 1.5 m of range, on the
+# surfaces that the recorded cloud scans, on a line or between two. The accumulation spans the time of the paper's nuScenes
+# rows (22 / 17 sweeps, 1.05 / 0.80 s: 10 or 8 past Waymo clouds). Clouds: tools/analysis/item193_accumulated_top.py.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        ACCUMULATED_TOP:
+            DIR: /storage/item193/clouds
+            ARM: broken
