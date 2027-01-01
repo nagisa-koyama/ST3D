@@ -41,8 +41,8 @@ def main():
     att = np.concatenate(att); ref = str(a.out / 'gt.npz'); np.savez(ref, gt=gt, off=off, n=n); del gt_all
     with mp.get_context('spawn').Pool(a.workers, maxtasksperchild=1) as pool:
         got = {(k, s): o for k, s, o in pool.imap_unordered(V.one, [(k, s, str(f), ref) for (k, s), (f, _) in ROWS.items()], chunksize=1)}
-    for k, (_, logged) in ROWS.items():
-        assert abs(got[k][0.7][1] - logged) < 0.3, '%s: R40 %.2f here, %.2f logged' % (k, got[k][0.7][1], logged)
+    shift = {k: got[k][0.7][1] - logged for k, (_, logged) in ROWS.items()}                     # this matching reads every row lower than the evaluator; the difference of two rows needs it equal
+    print('R40 here minus logged:', {k: round(v, 2) for k, v in shift.items()}); assert max(shift.values()) - min(shift.values()) < 0.1 and max(map(abs, shift.values())) < 1.0
     length = att[:, 2]; inside = (length >= MIN) & (length < MAX); masks = {'all': np.ones(n, bool), 'inside': inside, 'below %.2f m' % MIN: length < MIN, 'from %.2f m' % MAX: length >= MAX}
     print('%d cars; %s' % (n, ', '.join('%s %.1f %%' % (k, 100 * m.mean()) for k, m in masks.items())))
     for tag, t in (('as trained', ''), ('AdaBN', '_A')):
