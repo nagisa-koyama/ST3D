@@ -91,6 +91,8 @@ def evaluate_tta(model, dataset, class_names, device, indices=None, views=TTA_VI
     indices = range(len(dataset)) if indices is None else indices
     n_frames = n_fwd = 0
     for k, i in enumerate(indices):
+        if getattr(dataset, 'features', None) is not None:
+            raise NotImplementedError('the ten-view protocol feeds x, y, z, intensity, not %s' % dataset.features)
         coord, strength, seg, key = dataset.load(i)
         pred, f = predict_frame(model, coord, strength, n, device, np.random.default_rng(key_seed(key, 'tta')),
                                 views=views)

@@ -141,6 +141,12 @@ def build_datasets(cfg, logger=None):
         if len(sets[split].sequences) != int(n):
             raise ValueError('%s: %d sequences with semseg, config expects %d (skipped %s)'
                              % (split, len(sets[split].sequences), int(n), sets[split].skipped))
+    if d.get('FEATURES', None) is not None:
+        from pcseg.pandaset_seg import set_features
+        for split, ds in sets.items():
+            set_features(ds, d.FEATURES)
+            if logger is not None:
+                logger.info('%s: input features %s' % (split, d.FEATURES))
     return sets
 
 
@@ -149,6 +155,8 @@ def build_model(cfg, num_classes):
     m = cfg.MODEL
     if m.NAME != 'SpUNet':
         raise ValueError('unknown MODEL.NAME %s' % m.NAME)
+    if cfg.DATA.get('FEATURES', None) == 'gblobs' and (int(m.IN_CHANNELS) != 13 or m.get('FEATURE_COLUMNS', None) is not None):
+        raise ValueError('FEATURES gblobs: 12 numbers and the intensity, IN_CHANNELS 13 without FEATURE_COLUMNS')
     return SpUNet(in_channels=int(m.IN_CHANNELS), num_classes=num_classes, channels=tuple(m.CHANNELS),
                   layers=tuple(m.LAYERS), feature_columns=m.get('FEATURE_COLUMNS', None))
 
@@ -161,6 +169,8 @@ def build_stats_dataset(cfg, logger=None):
         raise NotImplementedError('AdaBN statistics loader for %s' % d.NAME)
     if d.get('FACTOR_SWAP', None) is not None or d.get('EVAL_PERTURB', None) is not None:
         raise ValueError('AdaBN statistics are read on the sensor\'s own clouds: use the config without a factor block')
+    if d.get('FEATURES', None) is not None:
+        raise NotImplementedError('FEATURES %s: only build_datasets and score_waymo_from_nuscenes.py set them' % d.FEATURES)
     if d.NAME == 'SemanticKittiSeg':
         from pcseg.semantickitti_seg import SemanticKittiSeg
         common = {k: d[k] for k in ('ROOT', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}

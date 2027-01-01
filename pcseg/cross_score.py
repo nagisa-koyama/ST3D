@@ -27,28 +27,36 @@ def count_table(pred, raw, n_raw, n_pred):
 
 
 @torch.no_grad()
-def evaluate_cross(model, loader, n_raw, n_pred, device, unlabelled=False):
+def evaluate_cross(model, loader, n_raw, n_pred, device, unlabelled=False, allowed=None):
     """Returns (frame keys, [F, n_raw, n_pred] int32). `loader` is an eval loader whose class map is the raw identity, so
     origin_segment is the raw label. fp32 and argmax per voxel, spread to the points, as engine.evaluate.
     unlabelled: the data set says that some points have no label at all (WaymoSeg's four side LiDARs, KITTI-360's points far
-    from an annotated one); they carry IGNORE and leave the counts. Without it a negative label still raises."""
+    from an annotated one); they carry IGNORE and leave the counts. Without it a negative label still raises.
+    allowed (optional): model classes; a second [F, n_raw, n_pred] table is then returned, the largest output among these alone, for a
+    protocol that removes the outputs without a counterpart before it takes the largest (TTYD's)."""
     model.eval()
-    keys, tables = [], []
+    keys, tables, second = [], [], []
+    if allowed is not None:
+        outside = torch.ones(n_pred, dtype=torch.bool, device=device)
+        outside[torch.as_tensor(sorted(allowed), device=device)] = False
     for batch in loader:
         b = to_device(batch, device)
         logits = model(b).float()
         if logits.shape[1] != n_pred:
             raise ValueError('the model has %d outputs, not %d' % (logits.shape[1], n_pred))
-        pred = logits.argmax(1)[b['inverse'].to(device)].cpu().numpy()
+        inverse = b['inverse'].to(device)
+        pred = logits.argmax(1)[inverse].cpu().numpy()
+        pred2 = None if allowed is None else logits.masked_fill(outside, float('-inf')).argmax(1)[inverse].cpu().numpy()
         raw = batch['origin_segment'].numpy()
         ends = batch['origin_offset'].tolist()
         for key, a, z in zip(batch['frame_key'], [0] + ends[:-1], ends):
-            p, r = pred[a:z], raw[a:z]
-            if unlabelled:
-                p, r = p[r != IGNORE], r[r != IGNORE]
+            r = raw[a:z]
+            has = r != IGNORE if unlabelled else slice(None)
             keys.append(key)
-            tables.append(count_table(p, r, n_raw, n_pred).astype(np.int32))
-    return keys, np.stack(tables)
+            tables.append(count_table(pred[a:z][has], r[has], n_raw, n_pred).astype(np.int32))
+            if allowed is not None:
+                second.append(count_table(pred2[a:z][has], r[has], n_raw, n_pred).astype(np.int32))
+    return (keys, np.stack(tables)) if allowed is None else (keys, np.stack(tables), np.stack(second))
 
 
 def merge(table, raw_map, pred_names, pred_to_name, raw_ids=None):

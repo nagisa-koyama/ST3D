@@ -106,11 +106,22 @@ def sample_of(ds, index, draw=None):
         'segment': segment[idx],
         'frame_key': key,
     }
+    if getattr(ds, 'features', None) is not None:                       # DATA.FEATURES, set by set_features; absent: the line above
+        from .gblobs import blobs
+        sample['feat'] = np.concatenate([blobs(coord, inverse, len(idx), ds.grid_size), strength[idx]], axis=1).astype(np.float32)
     if not ds.training:
         sample['inverse'] = inverse
         sample['origin_segment'] = segment
         sample['origin_coord'] = coord
     return sample
+
+
+def set_features(ds, name):
+    """DATA.FEATURES of a config, for any of the readers: None = x, y, z, intensity; 'gblobs' = pcseg/gblobs.py's 12 numbers, intensity."""
+    if name not in (None, 'gblobs'):
+        raise ValueError('DATA.FEATURES %r: gblobs, or absent' % (name,))
+    ds.features = name
+    return ds
 
 
 class PandasetSeg(torch.utils.data.Dataset):

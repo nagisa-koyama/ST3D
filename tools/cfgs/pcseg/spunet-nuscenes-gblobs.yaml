@@ -1,0 +1,10 @@
+# GBlobs (CVPR 2025) as the input of SpUNet, source nuScenes (experiments_md episodes/20270101_09 §5): each voxel's coordinates are replaced by
+# the mean of its points from the voxel's centre (3) and their covariance (9), pcseg/gblobs.py. The intensity column, the recipe, the seed and
+# the 2-GPU layout (6 + 6, SyncBN) are the base row's (spunet-nuscenes.yaml, job 45992), so the coordinates are the only difference.
+_BASE_CONFIG_: cfgs/pcseg/spunet-nuscenes.yaml
+
+DATA:
+  FEATURES: gblobs
+
+MODEL:
+  IN_CHANNELS: 13                   # 12 + intensity / 255

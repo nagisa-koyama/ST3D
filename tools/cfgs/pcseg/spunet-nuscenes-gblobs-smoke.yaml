@@ -1,0 +1,9 @@
+# Smoke of the GBlobs row (experiments_md episodes/20270101_09 §5): spunet-nuscenes-smoke.yaml's 2 train scenes, 1 val scene and 2 epochs with
+# the input of spunet-nuscenes-gblobs.yaml. Its numbers mean nothing.
+_BASE_CONFIG_: cfgs/pcseg/spunet-nuscenes-smoke.yaml
+
+DATA:
+  FEATURES: gblobs
+
+MODEL:
+  IN_CHANNELS: 13
