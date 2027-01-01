@@ -15,6 +15,8 @@ ego motion alone at commit afd00ed, /home/koyama/data/item187/superseded_11frame
     keep-true   the labels leave out the points of every object that is not where it is now (upper bound, ANALYSIS)
     keep        without labels: as `move`, but every such point is left out, none is moved, and ALL stored detections count, down to the detector's own
                 output threshold: leaving out a few points too many costs little, a trail costs much. No threshold was compared
+In keep-true and keep an object whose neighbouring points were left out is there by the present cloud alone. The random draw would thin it against six clouds of
+background (to about 1/7 beyond 35 m, 1/5 at 20 m), so all its recorded points stay and the draw fills the rest of the range bin: it looks as in S.
 Without labels the clouds read ego poses and the teacher's own detections, nothing else.
 
     python analysis/item188_teacher_input_standing_only.py run --out DIR --seed 666 [--stride 4]      saves every 50 batches and goes on from there
@@ -51,6 +53,14 @@ def leave_out(p, boxes, margin=A.MARGIN):
     return keep
 
 
+def thin_around(one, stay, acc, r, shift, pcr, key):
+    """A.thin, except that the recorded points `stay` (a mask over `one`) are all kept; the other points of a range bin are drawn to make up its number."""
+    rng = np.random.default_rng([B.SEED, key, len(one)]); ok = A.inside(one, shift, pcr); near = lambda p: np.minimum((np.hypot(p[:, 0] + shift[0], p[:, 1] + shift[1]) / B.BIN).astype(int), len(r) - 1)  # noqa: E731
+    mine, rest = one[ok & stay], np.concatenate([one[ok & ~stay]] + [p[A.inside(p, shift, pcr)] for p in acc]); count = lambda p: np.bincount(near(p), minlength=len(r))  # noqa: E731
+    need = np.maximum(np.round(count(one[ok]) * r).astype(int) - count(mine), 0); b = near(rest); order = np.lexsort((rng.random(len(rest)), b)); start = np.concatenate([[0], np.cumsum(count(rest))[:-1]])
+    return rng.permutation(np.concatenate([mine, rest[order[np.arange(len(rest)) - start[b[order]] < need[b[order]]]]]))
+
+
 class Clouds(A.Clouds):
     """One item = the arms of one frame. Without labels: self.det (above the cut) for `move`, self.all_det for `keep`."""
 
@@ -60,37 +70,38 @@ class Clouds(A.Clouds):
             A.CUT[seed] = (0.0, 0.0, 0.0); super().__init__(ds, idx, q, seed, c); self.all_det = self.det; A.CUT[seed] = cut; super().__init__(ds, idx, q, seed, c)
         finally:
             A.CUT[seed] = cut
-        self.arms = ARMS
+        self.arms, self.stay = ARMS, {}
 
     def boxes(self, info, det):
-        """offset -> (boxes to act on in that cloud, index of the present detection or -1), and the present detections. Reads no label."""
+        """offset -> (boxes to act on in that cloud, index of the present detection or -1); the present detections; which of them have points left out somewhere. Reads no label."""
         S_now = np.linalg.inv(np.asarray(info['pose'])); now = det[info['frame_id']]
         others = {o // 5: (A.to_present(det[i['frame_id']][0], S_now @ np.asarray(i['pose'])), det[i['frame_id']][1]) for o, i in A.neighbours(self.ds, info, OFFSETS).items()}
-        who = A.partners(now, others); line, moving = A.tracks(now, others, who); return {5 * k: A.boxes_at(5 * k, line, moving, others, who, now) for k in others}, now[0]
+        who = A.partners(now, others); line, moving = A.tracks(now, others, who); alone = moving | np.array([len(t) == 1 for t in line], bool); return {5 * k: A.boxes_at(5 * k, line, moving, others, who, now) for k in others}, now[0], alone
 
     def clouds_around(self, info):
         """The recorded cloud and offset -> that cloud with the ego motion taken out."""
         S_now = np.linalg.inv(np.asarray(info['pose'])); return A.cloud(self.ds, info), {o: A.cloud(self.ds, i, S_now) for o, i in A.neighbours(self.ds, info, OFFSETS).items()}
 
     def without_labels(self, info, around):
-        """offset -> the points that `move` and `keep` take from that cloud."""
-        act, now = self.boxes(info, self.det); out = {'move': {}, 'keep': {}}
+        """offset -> the points that `move` and `keep` take from that cloud. Sets self.stay['keep']: the present boxes whose recorded points all stay."""
+        act, now, _ = self.boxes(info, self.det); out = {'move': {}, 'keep': {}}
         for o, p in around.items():
             q, _, drop = A.handle(p, *act[o], now); out['move'][o] = q[~drop]
-        act, _ = self.boxes(info, self.all_det); out['keep'] = {o: p[leave_out(p, act[o][0])] for o, p in around.items()}; return out
+        act, now, alone = self.boxes(info, self.all_det); self.stay['keep'] = now[alone]; out['keep'] = {o: p[leave_out(p, act[o][0])] for o, p in around.items()}; return out
 
     def with_labels(self, info, around):
         """ANALYSIS: the same two operations by the labels."""
         from pcdet.datasets.motion_compensation import move_points_between_boxes
-        S_now = np.linalg.inv(np.asarray(info['pose'])); now = self.ds._tracked_boxes(info, S_now); out = {'move-true': {}, 'keep-true': {}}
+        S_now = np.linalg.inv(np.asarray(info['pose'])); now = self.ds._tracked_boxes(info, S_now); out = {'move-true': {}, 'keep-true': {}}; moved = set()
         for o, i in A.neighbours(self.ds, info, OFFSETS).items():
             then = self.ds._tracked_boxes(i, S_now); ped = {t: A.MOVED[1] for t, n in zip(i['annos']['obj_ids'], i['annos']['name']) if n == 'Pedestrian'}
             out['move-true'][o] = move_points_between_boxes(around[o], then, now); out['keep-true'][o] = around[o][leave_out(around[o], not_here_now(then, now, ped))]
-        return out
+            moved |= {t for t in now if t in then and np.hypot(*(then[t][:2] - now[t][:2])) >= ped.get(t, 1.0)}
+        self.stay['keep-true'] = [now[t] for t in moved]; return out
 
     def build(self, info):
-        one, around = self.clouds_around(info); parts = dict({'ego': around}, **self.without_labels(info, around), **self.with_labels(info, around)); r, key = A.rate(self.q, self.c, True), info['point_cloud']['sample_idx']
-        return dict({'S': one}, **{a: A.thin(one, list(v.values()), r, self.shift, self.pcr, key) for a, v in parts.items()})
+        self.stay = {}; one, around = self.clouds_around(info); parts = dict({'ego': around}, **self.without_labels(info, around), **self.with_labels(info, around)); r, key = A.rate(self.q, self.c, True), info['point_cloud']['sample_idx']
+        return dict({'S': one}, **{a: thin_around(one, ~leave_out(one, self.stay[a]), list(v.values()), r, self.shift, self.pcr, key) if a in self.stay else A.thin(one, list(v.values()), r, self.shift, self.pcr, key) for a, v in parts.items()})
 
 
 def make(logger, seed, out, stride=4, start=0, limit=None):

@@ -34,7 +34,7 @@ class DS:
 
 def clouds(missed=()):
     """The detector sees both cars everywhere but in the frames of `missed`, where the driving one is found below the cut alone."""
-    c = object.__new__(M.Clouds); c.ds = DS(); c.q, c.c, c.shift, c.pcr = np.full(72, 20.0), 1.0, [0.0] * 3, [-75.2, -75.2, -2, 75.2, 75.2, 4]; c.det, c.all_det = {}, {}
+    c = object.__new__(M.Clouds); c.ds = DS(); c.q, c.c, c.shift, c.pcr = np.full(72, 20.0), 1.0, [0.0] * 3, [-75.2, -75.2, -2, 75.2, 75.2, 4]; c.det, c.all_det, c.stay = {}, {}, {}
     for o, i in c.ds.infos.items():
         b = np.array([CAR(20 + 1.4 * o), CAR(30, 6)]); c.all_det[i['frame_id']] = (b, np.zeros(2, int)); c.det[i['frame_id']] = (b[1:], np.zeros(1, int)) if o in missed else (b, np.zeros(2, int))
     return c
@@ -79,3 +79,18 @@ def test_the_cut_is_restored(monkeypatch):
 def test_no_label_reaches_the_arms_without_labels():
     src = ''.join(inspect.getsource(f) for f in (M.Clouds.boxes, M.Clouds.without_labels, M.Clouds.clouds_around, M.leave_out, M.A.cloud, M.A.neighbours, M.A.partners, M.A.tracks, M.A.boxes_at, M.A.handle, M.A.stands)); assert 'annos' not in src and '_tracked_boxes' not in src
     c = clouds(); c.ds._tracked_boxes = None; c.without_labels(c.ds.infos[0], c.clouds_around(c.ds.infos[0])[1])
+
+
+def test_a_moving_object_is_there_by_the_present_cloud_alone_and_whole():
+    """At one recorded cloud's density per range bin the draw would leave 1/7 of a moving car's points; in the keep arms all its recorded points stay, and every arm holds as many points per bin."""
+    c = clouds(); c.q = np.full(72, 1.0); v = c.build(c.ds.infos[0]); assert at(v['keep'], 20) == at(v['keep-true'], 20) == at(v['S'], 20) == 3
+    n = {a: np.bincount((np.hypot(p[:, 0], p[:, 1]) / 1.5).astype(int), minlength=72) for a, p in v.items()}; assert all(np.array_equal(n[a], n['S']) for a in M.ARMS), n
+    rng = np.random.default_rng(0); draw = lambda k: np.c_[rng.uniform(-50, 50, (k, 2)), rng.uniform(0, 1, k), np.zeros(k)].astype(np.float32); one, acc = draw(5000), [draw(5000) for _ in range(6)]  # noqa: E731
+    r, box = np.linspace(3, 1, 72), ([0.0] * 3, [-75.2, -75.2, -2, 75.2, 75.2, 4]); count = lambda p: np.bincount((np.hypot(p[:, 0], p[:, 1]) / 1.5).astype(int), minlength=72)  # noqa: E731
+    a, b = M.A.thin(one, acc, r, *box, 5), M.thin_around(one, np.zeros(5000, bool), acc, r, *box, 5); stay = one[:, 0] > 20; d = M.thin_around(one, stay, acc, r, *box, 5)
+    assert np.array_equal(count(a), count(b)) and np.array_equal(count(a), count(d)); rows = {tuple(x) for x in d}; assert all(tuple(x) in rows for x in one[stay]) and not all(tuple(x) in rows for x in one[~stay])
+
+
+def test_a_car_seen_only_now_keeps_its_points():
+    c = clouds(); none = (np.zeros((0, 7)), np.zeros(0, int)); c.all_det = {f: (v if f == 'f0' else none) for f, v in c.all_det.items()}
+    _, now, alone = c.boxes(c.ds.infos[0], c.all_det); assert len(now) == 2 and alone.all()
