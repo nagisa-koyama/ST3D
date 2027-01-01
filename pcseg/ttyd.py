@@ -189,17 +189,28 @@ def student_logits(model, view, device):
         return model(b).float()
 
 
-class Step:
-    """One optimiser step, with autocast's loss scaling on a GPU."""
+STAGE2_SCALE = 1024
 
-    def __init__(self, opt, device):
-        self.opt, self.scaler = opt, torch.amp.GradScaler('cuda', enabled=torch.device(device).type == 'cuda')
+
+class Step:
+    """One optimiser step, with autocast's loss scaling on a GPU. `skipped` counts the steps the scaler left out because a gradient overflowed.
+
+    fixed_scale: a constant scale instead of torch's (65,536 at first, doubled every 2,000 steps). Stage 2 starts at its highest learning rate,
+    and torch's first scale made it lose step 5: after 250 iterations the weights were 0.33 of their own change away from fp32's, against 0.08
+    between two fp32 runs and 0.12 with a scale of 1,024, which lost no step (job 46009, episode §4)."""
+
+    def __init__(self, opt, device, fixed_scale=None):
+        how = {} if fixed_scale is None else {'init_scale': float(fixed_scale), 'growth_interval': 10 ** 9}
+        self.opt, self.scaler = opt, torch.amp.GradScaler('cuda', enabled=torch.device(device).type == 'cuda', **how)
+        self.skipped = 0
 
     def __call__(self, loss):
         self.opt.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         self.scaler.step(self.opt)
+        before = self.scaler.get_scale()
         self.scaler.update()
+        self.skipped += self.scaler.get_scale() < before
 
 
 # --- 5. when to stop ------------------------------------------------------------------------------------------------
@@ -370,18 +381,18 @@ def run_stage1(model, loader, stop_loader, merge, prior, device, iterations=2000
     with torch.no_grad():
         for p, s in zip(params, states[pick]):
             p.copy_(s)
-    return {'agreement': agree, 'picked': pick * every, 'fell': fall is not None}
+    return {'agreement': agree, 'picked': pick * every, 'fell': fall is not None, 'skipped_steps': step.skipped}
 
 
 def run_stage2(model, loader, device, iterations=20010, lr=0.0025, log=None, save=None, save_every=5000):
     """Self-training from stage 1's model: the student sees the augmented cloud, the teacher the same cloud as recorded. Everything is
-    trained but the BatchNorm statistics. The last student is the result. Returns {'teacher_steps', 'student_passes'}."""
+    trained but the BatchNorm statistics. The last student is the result. Returns {'teacher_steps', 'student_passes', 'skipped_steps'}."""
     for p in model.parameters():
         p.requires_grad_(True)
     teacher = Teacher(copy.deepcopy(model), model)
     opt, sch = stage2_optimizer(model, iterations, lr)
     adapting(model)
-    step, shares, batches = Step(opt, device), None, endless(loader)
+    step, shares, batches = Step(opt, device, fixed_scale=STAGE2_SCALE), None, endless(loader)
     for it in range(iterations):
         b = next(batches)
         view = b['aug']
@@ -405,4 +416,4 @@ def run_stage2(model, loader, device, iterations=20010, lr=0.0025, log=None, sav
         if save is not None and ((it + 1) % save_every == 0 or it + 1 == iterations):
             save(it + 1, model)
     model.eval()
-    return {'teacher_steps': teacher.steps, 'student_passes': teacher.passes}
+    return {'teacher_steps': teacher.steps, 'student_passes': teacher.passes, 'skipped_steps': step.skipped}

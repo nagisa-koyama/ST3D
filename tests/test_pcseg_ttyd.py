@@ -472,7 +472,7 @@ def test_the_first_stage_ends_at_the_checkpoint_the_rule_picks(monkeypatch):
     weights = {k: v.clone() for k, v in m.state_dict().items()}
     r = ttyd.run_stage1(m, small_loader(), small_loader(8), merge, prior, 'cpu', iterations=40, every=10, lr=1e-2, log=log.append,
                         save=lambda it, ps: kept.update({it: [p.detach().clone() for p in ps]}))
-    assert r == {'agreement': [0.5, 0.6, 0.7, 0.65], 'picked': 20, 'fell': True} and sorted(kept) == [0, 10, 20, 30]
+    assert r == {'agreement': [0.5, 0.6, 0.7, 0.65], 'picked': 20, 'fell': True, 'skipped_steps': 0} and sorted(kept) == [0, 10, 20, 30]
     now = [p for n, p in m.named_parameters() if 'ttyd' in n]
     assert all(torch.equal(a, b) for a, b in zip(now, kept[20])) and not torch.equal(now[0], kept[30][0])
     assert all(torch.equal(v, weights[k]) for k, v in m.state_dict().items() if 'ttyd' not in k and 'num_batches' not in k)
@@ -592,3 +592,37 @@ def test_the_gradients_under_autocast_are_those_of_fp32():
     ratio = (grads[1].norm() / grads[0].norm()).item()
     print('same class %.5f, cosine %.6f, length %.5f' % (same, cos, ratio))
     assert same > 0.995 and cos > 0.99 and abs(ratio - 1) < 0.02
+
+
+def test_stage_2_keeps_a_constant_loss_scale_and_reports_lost_steps(monkeypatch):
+    """Torch's default first scale (65,536) lost step 5 of stage 2, at its highest learning rate (job 46009, 20270101_09 §4)."""
+    made = []
+
+    class Scaler:
+        """Loses the second step, as an overflow does."""
+
+        def __init__(self, device, init_scale=65536., growth_interval=2000, enabled=True):
+            made.append((init_scale, growth_interval))
+            self.s, self.n = init_scale, 0
+
+        def scale(self, loss):
+            return loss
+
+        def step(self, opt):
+            self.n += 1
+            if self.n != 2:
+                opt.step()
+
+        def update(self):
+            self.s /= 2 if self.n == 2 else 1
+
+        def get_scale(self):
+            return self.s
+    monkeypatch.setattr(torch.amp, 'GradScaler', Scaler)
+    m = source_model()
+    ttyd.add_affine(m)
+    r = ttyd.run_stage2(m, small_loader(), 'cpu', iterations=4)
+    assert made == [(ttyd.STAGE2_SCALE, 10 ** 9)] and ttyd.STAGE2_SCALE == 1024 and r['skipped_steps'] == 1
+    made.clear()
+    ttyd.Step(torch.optim.SGD(m.parameters(), lr=0.1), 'cpu')
+    assert made == [(65536., 2000)]                                # stage 1 keeps torch's own
