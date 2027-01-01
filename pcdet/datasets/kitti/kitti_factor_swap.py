@@ -43,6 +43,10 @@ dataset, like a recorded one, not a fresh draw per epoch. Exactly one arm per co
       Intensity arm (item 72), on the raw scan as read: the intensity column mapped onto nuScenes' per-range-ring
       distribution (pcdet/datasets/intensity_swap.py); points, boxes and labels untouched. Training only: it is not a
       POINT_ARM, so EVAL_FACTOR_SWAP refuses it.
+  GT_RENAME_BY_LENGTH: {FROM: Van, TO: Car, MIN: a, MAX: b}
+      Label arm, the class definition (item 189): a box of the raw KITTI class FROM whose recorded length dx is in [a, b) metres is
+      trained as class TO; every other box of FROM stays what it is for the oracle (no trained class, so background). Applied to the
+      recorded boxes before any augmentation; points, the boxes themselves and the other classes are untouched.
 """
 import zlib
 
@@ -52,13 +56,28 @@ from ...utils import common_utils
 
 POINT_ARMS = ('RING_THIN', 'RANGE_KEEP', 'REFLECTION_DROP')
 ARMS = POINT_ARMS + ('PITCH_DEG', 'GT_DIM_SCALE', 'GT_IGNORE_BY_RANGE', 'REGION_THIN', 'RANGE_KEEP_FG_BG',
-                     'INTENSITY_MAP')
+                     'INTENSITY_MAP', 'GT_RENAME_BY_LENGTH')
 
 
 def arm_of(cfg):
     set_arms = [k for k in ARMS if cfg.get(k, None) is not None]
     assert len(set_arms) == 1, 'TRAIN_FACTOR_SWAP takes exactly one of %s, got %s' % (ARMS, set_arms)
     return set_arms[0]
+
+
+def apply_names(names, boxes, cfg, class_names):
+    """GT_RENAME_BY_LENGTH: a new array of raw class names; any other arm returns `names` as it is."""
+    if arm_of(cfg) != 'GT_RENAME_BY_LENGTH':
+        return names
+    sub = cfg['GT_RENAME_BY_LENGTH']
+    assert set(sub.keys()) == {'FROM', 'TO', 'MIN', 'MAX'}, 'GT_RENAME_BY_LENGTH takes FROM, TO, MIN and MAX, got %s' % list(sub)
+    assert 0.0 <= float(sub['MIN']) < float(sub['MAX']), 'GT_RENAME_BY_LENGTH needs 0 <= MIN < MAX metres, got %s' % dict(sub)
+    assert sub['TO'] in class_names and sub['FROM'] not in class_names, \
+        'GT_RENAME_BY_LENGTH renames an untrained class to a trained one, got %s with classes %s' % (dict(sub), list(class_names))
+    names, length = np.asarray(names), np.asarray(boxes)[:, 3]
+    assert len(names) == len(length), '%d names for %d boxes' % (len(names), len(length))
+    hit = (names == sub['FROM']) & (length >= float(sub['MIN'])) & (length < float(sub['MAX']))
+    return np.where(hit, sub['TO'], names) if hit.any() else names
 
 
 def frame_rng(frame_id, arm):

@@ -471,6 +471,7 @@ class KittiDataset(DatasetTemplate):
             gt_boxes_camera = np.concatenate([loc, dims, rots[..., np.newaxis]], axis=1).astype(np.float32)
             gt_boxes_lidar = box_utils.boxes3d_kitti_camera_to_lidar(gt_boxes_camera, calib)
             if swap is not None:
+                gt_names = kitti_factor_swap.apply_names(gt_names, gt_boxes_lidar, swap, self.class_names)
                 gt_boxes_lidar = kitti_factor_swap.apply_boxes(gt_boxes_lidar, gt_names, swap, sample_idx)
 
             if self.dataset_cfg.get('SHIFT_COOR', None):

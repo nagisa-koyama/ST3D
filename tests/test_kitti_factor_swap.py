@@ -166,3 +166,42 @@ def test_range_keep_fg_bg_rates_inside_and_outside_class_boxes():
     assert abs(n_ped / 2000 - 0.5) < 0.04          # Pedestrian fg bin 1 is -1 -> falls back to the background rate
     assert abs(n_bg / 2000 - 0.5) < 0.04
     assert np.array_equal(out, kfs.range_keep_fg_bg(pts, boxes, names, '000001', cfg))
+
+
+# ---------------------------------------------------------------- GT_RENAME_BY_LENGTH (item 189, KITTI)
+VAN = {'GT_RENAME_BY_LENGTH': {'FROM': 'Van', 'TO': 'Car', 'MIN': 2.75, 'MAX': 5.55}}
+
+
+def test_gt_rename_by_length_changes_only_vans_inside_the_bounds():
+    names = np.array(['Truck', 'Van', 'Car', 'Van', 'Cyclist', 'Van', 'Van', 'Misc', 'Car'])
+    boxes = np.zeros((9, 7), np.float32); boxes[:, 3] = [4.0, 2.75, 6.0, 5.55, 1.8, 5.54, 2.7, 4.0, 2.0]
+    out = kfs.apply_names(names, boxes, EasyDict(VAN), NAMES)
+    assert out.tolist() == ['Truck', 'Car', 'Car', 'Van', 'Cyclist', 'Car', 'Van', 'Misc', 'Car']
+    assert names.tolist() == ['Truck', 'Van', 'Car', 'Van', 'Cyclist', 'Van', 'Van', 'Misc', 'Car']       # the stored infos are not written to
+    assert np.array_equal(kfs.apply_boxes(boxes, out, EasyDict(VAN), '000001'), boxes)
+    pts = _scan(n_rings=4, per_ring=50)
+    assert np.array_equal(kfs.apply_points(pts, EasyDict(VAN), '000001'), pts)
+    assert kfs.apply_names(names, boxes, EasyDict({'GT_DIM_SCALE': {'Car': 1.2}}), NAMES) is names       # other arms leave the names alone
+    assert len(kfs.apply_names(names[:0], boxes[:0], EasyDict(VAN), NAMES)) == 0
+
+
+def test_gt_rename_by_length_guards():
+    names, boxes = np.array(['Van']), np.ones((1, 7), np.float32)
+    for bad in ({'FROM': 'Van', 'TO': 'Car', 'MIN': 3}, {'FROM': 'Van', 'TO': 'Car', 'MIN': 5, 'MAX': 3}, {'FROM': 'Van', 'TO': 'Truck', 'MIN': 1, 'MAX': 3},
+                {'FROM': 'Car', 'TO': 'Pedestrian', 'MIN': 1, 'MAX': 3}):
+        with pytest.raises(AssertionError):
+            kfs.apply_names(names, boxes, EasyDict({'GT_RENAME_BY_LENGTH': bad}), NAMES)
+
+
+def test_item189_kitti_row_differs_from_the_cropped_oracle_in_its_one_key(monkeypatch):
+    from pcdet.config import cfg_from_yaml_file
+    monkeypatch.chdir(Path(__file__).resolve().parent.parent / 'tools')
+    d = 'cfgs/da-ieee-access-analysis/'
+    base, cfg = [cfg_from_yaml_file(d + f, EasyDict()) for f in ('item133/centerpoint-item133-f-kitti-fovcrop-o.yaml',
+                                                                  'item189/centerpoint-item189-kitti-fovcrop-classdef.yaml')]
+    for key in ('POINT_CLOUD_RANGE', 'DATA_PROCESSOR', 'DATA_AUGMENTOR', 'POINT_FEATURE_ENCODING', 'DATA_SPLIT'):
+        assert cfg.DATA_CONFIG.get(key, None) is not None, key
+    assert {k for k in set(cfg.DATA_CONFIG) | set(base.DATA_CONFIG) if k != '_BASE_CONFIG_' and cfg.DATA_CONFIG.get(k) != base.DATA_CONFIG.get(k)} == {'TRAIN_FACTOR_SWAP'}
+    assert cfg.DATA_CONFIG_TAR == base.DATA_CONFIG_TAR and cfg.MODEL == base.MODEL and cfg.OPTIMIZATION == base.OPTIMIZATION
+    assert cfg.DATA_CONFIG.FOV_POINTS_ONLY and cfg.DATA_CONFIG.TRAIN_FACTOR_SWAP == EasyDict(VAN)
+    assert not any(a.NAME == 'gt_sampling' for a in cfg.DATA_CONFIG.DATA_AUGMENTOR.AUG_CONFIG_LIST)      # no object database: the frames' own boxes alone change

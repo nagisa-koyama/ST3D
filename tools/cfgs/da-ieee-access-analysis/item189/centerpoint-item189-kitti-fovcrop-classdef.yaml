@@ -1,0 +1,14 @@
+# ANALYSIS training row, the class definition on N->K (experiments_md 20261003_05 §5 item 189, KITTI part): the KITTI oracle inside the
+# camera's field of view (item 133 F, O: 40943 / 40947) with nuScenes' definition of car in its TRAINING labels: a Van box of
+# 2.75 m <= length < 5.55 m is trained as Car. The bounds are R12's on Waymo (the lengths with the fewest errors on nuScenes' TRAIN
+# boxes); nuScenes' guide counts vans as car unless they are built to haul cargo (truck) or carry more than 10 people (bus).
+# Longer vans, trucks, trams and Misc stay background; points, other classes and the evaluation (KITTI ignores vans) are the oracle's.
+# Cost = AP(oracle) - AP(this row), Car BEV R40 moderate, IoU 0.7. KITTI TRAIN labels train this row: labelled analysis, never a method.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item133/centerpoint-item133-f-kitti-fovcrop-o.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        GT_RENAME_BY_LENGTH:
+            FROM: Van
+            TO: Car
+            MIN: 2.75
+            MAX: 5.55
