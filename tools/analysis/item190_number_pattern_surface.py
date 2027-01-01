@@ -154,7 +154,11 @@ def check(a):
                 print('   %g-%g m: %d vehicles; points %s; distinct 5 cm heights %s' % (l, h, len(c), dict(zip(ARMS, c[:, :, 0].mean(0).round(1).tolist())), dict(zip(ARMS, c[:, :, 1].mean(0).round(1).tolist()))))
 
 
-if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('mode', choices=['check', 'run', 'read']); p.add_argument('--out', type=Path, default=Path('/storage/item190')); p.add_argument('--seed', type=int, default=666); p.add_argument('--stride', type=int, default=4); p.add_argument('--start', type=int, default=0)
+def main(tag='item190'):
+    p = argparse.ArgumentParser(); p.add_argument('mode', choices=['check', 'run', 'read']); p.add_argument('--out', type=Path, default=Path('/storage') / tag); p.add_argument('--seed', type=int, default=666); p.add_argument('--stride', type=int, default=4); p.add_argument('--start', type=int, default=0)
     p.add_argument('--batch', type=int, default=4); p.add_argument('--workers', type=int, default=11); p.add_argument('--limit', type=int, default=None); p.add_argument('--frames', type=int, default=24); a = p.parse_args(); sys.path.insert(0, str(TOOLS / 'analysis')); a.out.mkdir(parents=True, exist_ok=True)
-    check(a) if a.mode == 'check' else A.run(a, make, ARMS, 'item190') if a.mode == 'run' else A.read(a, ARMS)
+    check(a) if a.mode == 'check' else A.run(a, make, ARMS, tag) if a.mode == 'run' else A.read(a, ARMS)
+
+
+if __name__ == '__main__':
+    main()
