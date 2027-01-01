@@ -119,7 +119,8 @@ class PandasetSeg(torch.utils.data.Dataset):
     train_seg.py passes DATA.FACTOR_SWAP to the train set and DATA.EVAL_PERTURB to the val set). A RENDER entry in that
     block (pcseg/render_cache.py) replaces each frame's cloud by its cached re-render first; the block's other
     operators then act on the rendered cloud. REDRAW: True in the block thins anew at every load of a training set; load()
-    then needs the number of the draw, which __getitem__ takes from the sample's augmentation seed."""
+    then needs the number of the draw, which __getitem__ takes from the sample's augmentation seed. LABEL_SWAP (optional, training
+    only: DATA.TRAIN_LABEL_SWAP, pcseg/class_convention.py): the same points under another data set's class convention."""
 
     def __init__(self, cfg, training, logger=None):
         self.cfg, self.training = cfg, training
@@ -127,6 +128,14 @@ class PandasetSeg(torch.utils.data.Dataset):
         self.device = int(cfg['LIDAR_DEVICE'])
         self.shift = np.asarray(cfg.get('SHIFT_COOR', [0.0, 0.0, 0.0]), dtype=np.float32)
         self.class_map = build_class_map(cfg['CLASS_MAP'])
+        swap = cfg.get('LABEL_SWAP', None)
+        self.label_swap = None
+        if swap is not None:
+            if cfg.get('FACTOR_OPS', None) is not None:
+                raise ValueError('LABEL_SWAP with FACTOR_OPS: one factor at a time')
+            from .class_convention import LabelSwap
+            self.label_swap = LabelSwap(swap, cfg['CLASS_MAP'], training)
+            self.class_map = self.label_swap.class_map
         self.grid_size = float(cfg['GRID_SIZE'])
         self.aug = cfg.get('AUG', None) if training else None
         ops = cfg.get('FACTOR_OPS', None)
@@ -156,6 +165,8 @@ class PandasetSeg(torch.utils.data.Dataset):
             logger.info('PandasetSeg (%s, device %d): %d sequences with semseg, %d frames; skipped without semseg: %s'
                         % ('train' if training else 'eval', self.device, len(self.sequences), len(self.frames),
                            self.skipped))
+            if self.label_swap is not None:
+                logger.info('PandasetSeg (train, device %d): training labels in another convention: %s' % (self.device, self.label_swap.describe()))
             if self.render is not None:
                 logger.info('PandasetSeg (%s, device %d): %s'
                             % ('train' if training else 'eval', self.device, self.render.describe()))

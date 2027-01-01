@@ -138,7 +138,7 @@ def test_row_with_intensity_is_the_oracle_plus_the_checked_swap(monkeypatch, nam
 def test_every_swap_config_is_checked_here():
     have = {f[len('spunet-'):-len('.yaml')] for f in os.listdir(os.path.join(TOOLS, 'cfgs/pcseg')) if f.startswith('spunet-swap-')
             and not f.startswith('spunet-swap-waymo-')}                       # those: tests/test_pcseg_waymo_swaps.py
-    assert have == set(ROWS) | set(RAW)
+    assert have == set(ROWS) | set(RAW) | {'swap-p64-convention'}               # that one: tests/test_pcseg_convention.py
 
 
 @pytest.mark.parametrize('spec,device', [

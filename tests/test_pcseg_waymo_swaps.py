@@ -80,7 +80,7 @@ def test_the_reference_is_the_waymo_row_on_the_top_lidar():
 def test_every_waymo_swap_config_is_checked_here():
     have = {f[len('spunet-swap-waymo-'):-len('.yaml')] for f in os.listdir(_in_tools(lambda: os.path.abspath('cfgs/pcseg')))
             if f.startswith('spunet-swap-waymo-')}
-    assert have == set(ROWS)
+    assert have == set(ROWS) | {'convention'}                                     # that one: tests/test_pcseg_convention.py
 
 
 @pytest.mark.parametrize('row', ROWS)

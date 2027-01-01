@@ -14,6 +14,8 @@ memory/repo/pair_roles.md, episodes/20261231_02 §4.13).
 - FACTOR_OPS (optional, absent by default; LIDARS top only): the factor swaps of N->W, pcseg/factor_ops.py for sensor 'waymo_top'.
   Every thinned cloud of detection's Waymo rows is the TOP LiDAR alone, and only its points have labels, so the swap rows and their
   oracle all read LIDARS top and the four short-range LiDARs are no part of a difference (episodes/20261231_05).
+- LABEL_SWAP (optional, absent by default, training only: DATA.TRAIN_LABEL_SWAP): the same points under nuScenes' class convention,
+  pcseg/class_convention.py (episodes/20270101_02).
 """
 import json
 import os
@@ -88,7 +90,7 @@ def load_index(path, split):
 class WaymoSeg(torch.utils.data.Dataset):
     """cfg keys: ROOT (waymo_processed_data), LABEL_ROOT, INDEX, SPLIT ('train' / 'val'), LIDARS, SHIFT_COOR, CLASS_MAP,
     GRID_SIZE, AUG (training only; None = no augmentation), FRONT_CONE, FACTOR_OPS, FRAME_STEP (every k-th labelled frame of a
-    segment) and SEGMENTS (only these, for smokes; names absent from the split go to `skipped`), the last four optional."""
+    segment), SEGMENTS (only these, for smokes; names absent from the split go to `skipped`) and LABEL_SWAP, the last five optional."""
 
     def __init__(self, cfg, training, logger=None):
         self.cfg, self.training = cfg, training
@@ -99,6 +101,14 @@ class WaymoSeg(torch.utils.data.Dataset):
         self.unlabelled_points = self.lidars == 'all'                          # some points of every frame have no label
         self.shift = np.asarray(cfg.get('SHIFT_COOR', [0.0, 0.0, 0.0]), dtype=np.float32)
         self.class_map = build_class_map(cfg['CLASS_MAP'])
+        swap = cfg.get('LABEL_SWAP', None)
+        self.label_swap = None
+        if swap is not None:
+            if cfg.get('FACTOR_OPS', None) is not None:
+                raise ValueError('LABEL_SWAP with FACTOR_OPS: one factor at a time')
+            from .class_convention import LabelSwap
+            self.label_swap = LabelSwap(swap, cfg['CLASS_MAP'], training)
+            self.class_map = self.label_swap.class_map
         self.grid_size = float(cfg['GRID_SIZE'])
         self.aug = cfg.get('AUG', None) if training else None
         ops = cfg.get('FACTOR_OPS', None)
@@ -127,6 +137,8 @@ class WaymoSeg(torch.utils.data.Dataset):
             logger.info('WaymoSeg (%s, split %s): %d segments, %d labelled frames (every %d), LiDARs %s, front cone %s, shift %s'
                         % ('train' if training else 'eval', cfg['SPLIT'], len(self.sequences), len(self.frames), step,
                            self.lidars, self.cone, self.shift.tolist()))
+            if self.label_swap is not None:
+                logger.info('WaymoSeg (train): training labels in another convention: %s' % self.label_swap.describe())
             if self.factor_ops is not None:
                 logger.info('WaymoSeg (%s): factor ops, %s: %s'
                             % ('train' if training else 'eval', 'redrawn at every load' if self.redraw else
@@ -141,7 +153,10 @@ class WaymoSeg(torch.utils.data.Dataset):
         segment, frame = self.frames[index]
         cloud = read_stored(self.root, self.label_root, segment, frame, self.lidars)
         points, rows = points_of(cloud)
-        top = self.class_map(read_labels(self.label_root, segment, frame))
+        raw = read_labels(self.label_root, segment, frame)
+        if self.label_swap is not None and self.label_swap.long is not None:
+            raw = self.label_swap.long(cloud[:len(raw), :3], raw, segment, frame)          # the TOP LiDAR's points, in the stored order
+        top = self.class_map(raw)
         label = np.full(len(points), IGNORE, dtype=np.int64)
         has = rows < len(top)                                                  # the TOP LiDAR's points come first
         label[has] = top[rows[has]]

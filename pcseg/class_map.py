@@ -12,9 +12,10 @@ _UNDECLARED = -2
 
 
 class ClassMap:
-    def __init__(self, names, raw_to_name):
+    def __init__(self, names, raw_to_name, absent=()):
         """names: the model classes, in index order. raw_to_name: {raw id: model class name, or None for IGNORE}; every
-        raw id the dataset can produce must be declared."""
+        raw id the dataset can produce must be declared. absent: the model classes that no raw id maps to, all of them (a label
+        swap, pcseg/class_convention.py, leaves the model's outputs as they are)."""
         self.names = list(names)
         assert len(set(self.names)) == len(self.names), 'duplicate model class names'
         index = {n: i for i, n in enumerate(self.names)}
@@ -28,7 +29,7 @@ class ClassMap:
                 assert name in index, 'raw id %s maps to %r, which is not a model class' % (raw, name)
                 self.lut[int(raw)] = index[name]
         unused = set(self.names) - {n for n in raw_to_name.values() if n is not None}
-        assert not unused, 'model classes no raw id maps to: %s' % sorted(unused)
+        assert unused == set(absent), 'model classes no raw id maps to: %s, declared: %s' % (sorted(unused), sorted(absent))
 
     @property
     def num_classes(self):

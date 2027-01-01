@@ -1,0 +1,9 @@
+# Factor swap on PandaSet-64, nuScenes' class convention in the TRAINING labels (experiments_md episodes/20270101_02): every point has the name
+# that nuScenes' annotation guide gives it, in PandaSet's words (pcseg/class_convention.py). The points do not change.
+#   mIoU(spunet-pandaset64) - mIoU(this row) at the same seed, on PandaSet-64's val with its OWN labels.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-pandaset64.yaml
+
+DATA:
+  TRAIN_LABEL_SWAP:
+    CLASS_MAP: pandaset_scalr17_in_nuscenes_convention

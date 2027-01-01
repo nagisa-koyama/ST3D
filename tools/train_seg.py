@@ -77,11 +77,18 @@ def _pair_data(d):
 
 def build_datasets(cfg, logger=None):
     d = cfg.DATA
+    # The source's class convention in the TRAIN labels (pcseg/class_convention.py, experiments_md episodes/20270101_02): the val set keeps the
+    # target's own labels, and a config without the key builds what it built before.
+    swap = d.get('TRAIN_LABEL_SWAP', None)
+    if swap is not None and (d.NAME not in ('PandasetSeg', 'WaymoSeg') or d.get('FACTOR_SWAP', None) is not None):
+        raise ValueError('TRAIN_LABEL_SWAP: PandaSet or Waymo, and no FACTOR_SWAP beside it (one factor at a time)')
     if d.NAME == 'PandasetSeg':
         from pcseg.pandaset_seg import PandasetSeg
         common = {k: d[k] for k in ('ROOT', 'LIDAR_DEVICE', 'SHIFT_COOR', 'CLASS_MAP', 'GRID_SIZE')}
         train_cfg = dict(common, SEQUENCES=d.SPLITS.train, AUG=d.get('AUG', None))
         val_cfg = dict(common, SEQUENCES=d.SPLITS.val)
+        if swap is not None:
+            train_cfg['LABEL_SWAP'] = dict(swap)
         # Factor swaps (pcseg/factor_ops.py, 20261116_01 §8.9): FACTOR_SWAP changes the TRAIN set only (the term's
         # arm, scored on the unperturbed val); EVAL_PERTURB changes the VAL set only (the reliance form). Absent: the
         # dataset configs are today's, key for key.
@@ -120,6 +127,8 @@ def build_datasets(cfg, logger=None):
         # Data sets of the next paper's pairs (experiments_md memory/repo/pair_roles.md). Waymo's TOP LiDAR has factor
         # operators (episodes/20261231_05), routed as for PandaSet; KITTI-360 has none.
         cls, train_cfg, val_cfg = _pair_data(d)
+        if swap is not None:
+            train_cfg['LABEL_SWAP'] = dict(swap)
         for block, c in (('FACTOR_SWAP', train_cfg), ('EVAL_PERTURB', val_cfg)):
             if d.get(block, None) is not None:
                 if d.NAME != 'WaymoSeg':

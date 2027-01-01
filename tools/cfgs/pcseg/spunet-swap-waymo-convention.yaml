@@ -1,0 +1,13 @@
+# N->W factor swap in segmentation, nuScenes' class convention in Waymo's TRAINING labels (experiments_md episodes/20270101_02): every point has
+# the name that nuScenes' annotation guide gives it, in Waymo's words (pcseg/class_convention.py). The points do not change. Waymo labels no pickup,
+# so the car points of a vehicle of 5.55 m or more become truck, the length rule of the detection swap (episodes/20270101_01 §7.1).
+#   mIoU(spunet-waymo-top) - mIoU(this row) at the same seed, on Waymo's val with its OWN labels.
+# ANALYSIS row: trained on target labels (uda_legality_rule.md, analysis exception).
+_BASE_CONFIG_: cfgs/pcseg/spunet-waymo-top.yaml
+
+DATA:
+  TRAIN_LABEL_SWAP:
+    CLASS_MAP: waymo_22_in_nuscenes_convention
+    LONG_CAR_IS_TRUCK:
+      MIN_LENGTH: 5.55
+      BOXES: /home/koyama/data/pcseg/waymo_labels/boxes_v1_train.pkl
