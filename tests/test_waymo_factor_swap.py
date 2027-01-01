@@ -223,6 +223,46 @@ def test_ignore_boxes_survive_the_processor_recount():
     assert out['gt_boxes'][:, 7].tolist() == [IGNORE_CLASS_LABEL, 1]
 
 
+# ---------------------------------------------------------------- GT_KEEP_LENGTH (item 189)
+LENGTH = EasyDict({'GT_KEEP_LENGTH': {'CLASS': 'Car', 'MIN': 2.75, 'MAX': 5.55}})
+
+
+def test_keep_length_bounds_and_classes():
+    boxes = np.zeros((7, 7), np.float32)
+    boxes[:, 3] = [2.74, 2.75, 5.54, 5.55, 12.0, 0.8, 12.0]
+    names = ['Car'] * 5 + ['Pedestrian', 'Misc']
+    assert wfs.keep_length_mask(boxes, names, LENGTH).tolist() == [False, True, True, False, False, True, True]
+    assert len(wfs.keep_length_mask(np.zeros((0, 7)), [], LENGTH)) == 0
+    for bad in ({'CLASS': 'Car', 'MIN': 2.75}, {'CLASS': 'Car', 'MIN': 6, 'MAX': 5}, {'CLASS': ['Car'], 'MIN': 1, 'MAX': 5},
+                {'CLASS': 'Car', 'MIN': 1, 'MAX': 5, 'KEEP': 1}):
+        with pytest.raises(AssertionError):
+            wfs.arm_of(EasyDict({'GT_KEEP_LENGTH': bad}))
+    with pytest.raises(AssertionError):                       # the raw name would match nothing, silently
+        wfs.check_dataset_cfg(EasyDict({'TRAIN_FACTOR_SWAP': {
+            'GT_KEEP_LENGTH': {'CLASS': 'Vehicle', 'MIN': 1, 'MAX': 5}}}), NAMES)
+
+
+def test_keep_length_is_waymo_s_alone():
+    """The PandaSet and Lyft hooks have no branch for it: accepting the key there would train the oracle under another name."""
+    from pcdet.datasets import loader_factor_swap as lfs
+    for loader in ('pandaset', 'lyft'):
+        with pytest.raises(AssertionError):
+            lfs.arm_of(LENGTH, loader)
+
+
+def test_keep_length_makes_the_others_background_through_prepare_data():
+    """'Sign' boxes before class boxes; the far Car is 4.5 m, the near one 4.6 m. A removed box is gone, not -99, and the
+    boxes after it keep their own class."""
+    ds = _template()
+    base = _prepared(ds, None)['gt_boxes']
+    same = _prepared(ds, EasyDict({'GT_KEEP_LENGTH': {'CLASS': 'Car', 'MIN': 0.0, 'MAX': 1e9}}))['gt_boxes']
+    assert np.array_equal(same, base)
+    cut = _prepared(ds, EasyDict({'GT_KEEP_LENGTH': {'CLASS': 'Car', 'MIN': 2.75, 'MAX': 4.55}}))['gt_boxes']
+    assert cut[:, 7].tolist() == [1, 2, 3] and np.array_equal(cut, base[[0, 2, 3]])
+    none = _prepared(ds, EasyDict({'GT_KEEP_LENGTH': {'CLASS': 'Car', 'MIN': 20.0, 'MAX': 30.0}}))['gt_boxes']
+    assert none[:, 7].tolist() == [2, 3]
+
+
 # ---------------------------------------------------------------- REGION_THIN and the differential recount
 def test_region_thin_recount_drops_only_the_boxes_the_arm_emptied():
     boxes = np.array([[10, 0, 0, 2, 2, 2, 0], [20, 0, 0, 2, 2, 2, 0], [30, 0, 0, 2, 2, 2, 0]], np.float32)
@@ -333,6 +373,19 @@ def test_hook_dim_scale_and_ignore_and_region_thin():
     assert seen['num_points_in_gt'].tolist() == [20] * len(boxes)                # 10 left in each box: none emptied
 
 
+def test_hook_keep_length_drops_names_boxes_and_counts_together():
+    ds, seen, (names, boxes, points) = _hooked_dataset({**BASE_DCFG, 'TRAIN_FACTOR_SWAP': {
+        'GT_KEEP_LENGTH': {'CLASS': 'Car', 'MIN': 2.75, 'MAX': 4.55}}})
+    ds.infos[0]['annos']['num_points_in_gt'] = np.arange(len(boxes) + 1, dtype=np.int32)
+    ds[0]
+    left = [0, 1, 3, 4, 5]
+    assert seen['gt_names'].tolist() == names[left].tolist() and np.array_equal(seen['gt_boxes'], boxes[left])
+    assert seen['num_points_in_gt'].tolist() == left and np.array_equal(seen['points'], points) and 'gt_classes' not in seen
+    ds, seen, _ = _hooked_dataset({**BASE_DCFG, 'TRAIN_FACTOR_SWAP': LENGTH}, training=False)
+    ds[0]
+    assert len(seen['gt_boxes']) == len(boxes)
+
+
 def test_hook_refuses_accumulation():
     ds, _, _ = _hooked_dataset({'SHIFT_COOR': [0, 0, 0], 'MAX_SWEEPS': 3,
                                 'TRAIN_FACTOR_SWAP': {'GT_DIM_SCALE': {'Car': 1.2}}})
@@ -348,6 +401,7 @@ ROWS = {
     'r7-labelrange': {'TRAIN_FACTOR_SWAP'},
     'r8-fg050': {'TRAIN_FACTOR_SWAP'},
     'r9-bg050': {'TRAIN_FACTOR_SWAP'},
+    'r12-classlength': {'TRAIN_FACTOR_SWAP'},
 }
 
 

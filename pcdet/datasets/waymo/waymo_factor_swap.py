@@ -39,6 +39,10 @@ swapped training set is a fixed dataset, like a recorded one. Exactly one arm pe
       Intensity arm on the stored cloud after the loader's tanh, before SHIFT_COOR: the intensity column mapped onto
       nuScenes' per-range-ring distribution (pcdet/datasets/intensity_swap.py). Points (elongation included), boxes,
       labels and the stored box counts are untouched.
+  GT_KEEP_LENGTH: {CLASS: <model class>, MIN: a, MAX: b}                  (item 189; Waymo only)
+      Label arm, the class definition: a box of CLASS whose recorded length dx is not in [a, b) metres loses its label and
+      becomes BACKGROUND (removed from names, boxes and stored counts; not -99), because nuScenes' rows train on trucks and
+      buses as background. Applied to the recorded boxes, before any augmentation; points and other classes are untouched.
 
 Waymo's stored num_points_in_gt (all returns, all five lidars) drives prepare_data's zero-point filter. An arm that can
 EMPTY a box gets a differential recount (recount_emptied): a box is dropped exactly when the oracle drops it (stored
@@ -54,9 +58,9 @@ import numpy as np
 from ..kitti.kitti_factor_swap import frame_rng, ignore_labels, pitch_of, pitch_xyz, radius_bin, region_thin  # noqa: F401
 
 ARMS = ('PITCH_DEG', 'GT_DIM_SCALE', 'GT_IGNORE_BY_RANGE', 'REGION_THIN', 'REFLECTION_DROP', 'GT_IGNORE_RANDOM',
-        'INTENSITY_MAP')
+        'INTENSITY_MAP', 'GT_KEEP_LENGTH')
 ALLOWED_KEYS = ARMS + ('PITCH_PROB', 'PIVOT', 'BOX_MARGIN')
-LABEL_ARM_CLASS = ('GT_IGNORE_BY_RANGE', 'GT_IGNORE_RANDOM')     # label arms keyed by one MODEL class (CLASS)
+LABEL_ARM_CLASS = ('GT_IGNORE_BY_RANGE', 'GT_IGNORE_RANDOM', 'GT_KEEP_LENGTH')     # label arms keyed by one MODEL class (CLASS)
 # Keys that change the Waymo training cloud or labels in another way; a factor-swap row changes one factor only.
 EXCLUSIVE_DATASET_KEYS = ('RING_PATTERN', 'TRAIN_TOP_THIN', 'LIT_TRANSLATED', 'BEAM_DROP', 'BEAM_DISTILL',
                           'USE_PSEUDO_LABEL')
@@ -85,6 +89,11 @@ def arm_of(cfg):
         keep = sub['KEEP']
         assert np.isscalar(keep) and not isinstance(keep, (bool, str)) and 0.0 <= float(keep) <= 1.0, \
             'GT_IGNORE_RANDOM.KEEP is one probability in [0, 1], got %r' % (keep,)
+    if arm == 'GT_KEEP_LENGTH':
+        sub = cfg['GT_KEEP_LENGTH']
+        assert set(sub.keys()) == {'CLASS', 'MIN', 'MAX'}, 'GT_KEEP_LENGTH takes CLASS, MIN and MAX, got %s' % list(sub)
+        assert isinstance(sub['CLASS'], str) and 0.0 <= float(sub['MIN']) < float(sub['MAX']), \
+            'GT_KEEP_LENGTH needs one model class and 0 <= MIN < MAX metres, got %s' % dict(sub)
     return arm
 
 
@@ -132,6 +141,13 @@ def random_ignore_labels(names_model, class_names, cfg, frame_id):
         u = frame_rng(frame_id, 'GT_IGNORE_RANDOM').random(len(names_model))
         classes[target & (u >= keep)] = common_utils.IGNORE_CLASS_LABEL
     return classes, np.ones(len(names_model), dtype=np.float32)
+
+
+def keep_length_mask(boxes, names_model, cfg):
+    """GT_KEEP_LENGTH: True for every box that keeps its label, i.e. other classes and CLASS boxes with MIN <= dx < MAX."""
+    sub = cfg['GT_KEEP_LENGTH']
+    length = np.asarray(boxes, dtype=np.float64).reshape(-1, np.shape(boxes)[-1])[:, 3]
+    return (np.asarray(names_model) != sub['CLASS']) | ((length >= float(sub['MIN'])) & (length < float(sub['MAX'])))
 
 
 def model_names(names, map_dataset_to_model):
@@ -240,7 +256,7 @@ def emptied_counts(points, keep, boxes):
 def finish(input_dict, cfg, class_names, map_dataset_to_model, frame_id):
     """The arms that need the frame's points and boxes together (after SHIFT_COOR), on __getitem__'s input_dict:
     REGION_THIN (with the differential recount), REFLECTION_DROP (its mask from reflection_keep, with the same recount)
-    and GT_IGNORE_BY_RANGE (gt_classes / gt_scores from model names)."""
+    GT_IGNORE_BY_RANGE / GT_IGNORE_RANDOM (gt_classes / gt_scores from model names) and GT_KEEP_LENGTH (boxes removed)."""
     arm = arm_of(cfg)
     boxes = input_dict.get('gt_boxes', None)
     if arm == 'REFLECTION_DROP':
@@ -269,4 +285,10 @@ def finish(input_dict, cfg, class_names, map_dataset_to_model, frame_id):
         names = model_names(input_dict['gt_names'], map_dataset_to_model)
         input_dict['gt_classes'], input_dict['gt_scores'] = random_ignore_labels(names, list(class_names), cfg,
                                                                                  frame_id)
+    elif arm == 'GT_KEEP_LENGTH' and len(boxes):
+        m = keep_length_mask(boxes, model_names(input_dict['gt_names'], map_dataset_to_model), cfg)
+        for k in ('gt_names', 'gt_boxes', 'num_points_in_gt'):
+            if input_dict.get(k, None) is not None:
+                assert len(input_dict[k]) == len(m), 'GT_KEEP_LENGTH: %s and the boxes differ in length' % k
+                input_dict[k] = np.asarray(input_dict[k])[m]
     return input_dict

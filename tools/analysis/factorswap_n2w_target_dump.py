@@ -13,6 +13,8 @@ counts do), and the script checks what the swap changed against what it should c
   GT_IGNORE_BY_RANGE: only the chosen class turns into -99, every other label identical; the same config with KEEP all
      1.0 reproduces the oracle's labels exactly (frames with non-class 'Sign' boxes before class boxes counted); -99
      boxes are no heatmap peak and lie in the ignored footprint; the other classes' heatmaps are identical;
+  GT_KEEP_LENGTH (item 189): the swap's boxes are exactly the oracle's minus the chosen class outside [MIN, MAX) m, points
+     identical; MIN 0 / MAX inf reproduces the oracle; a removed box is background (no peak, no ignored footprint);
   REGION_THIN: in-box / out-of-box points (every box the loader keeps, enlarged by BOX_MARGIN), boxes the arm emptied;
 and for every row CenterHead's assigned targets on a collated batch (peaks never exceed positive-label boxes), the key
 inert at evaluation (DATA_CONFIG_TAR identical to the oracle's and its first frame identical; the row's DATA_CONFIG in
@@ -365,6 +367,55 @@ def dump_ignore(cfg, swap, ds, base_ds, b_items, s_items, base_t, swap_t):
     return k1
 
 
+def dump_length(cfg, swap, ds, base_ds, b_items, s_items, base_t, swap_t):
+    sub = swap.GT_KEEP_LENGTH
+    k_cls = list(cfg.CLASS_NAMES).index(sub.CLASS) + 1
+
+    def out(boxes):
+        return (boxes[:, -1] == k_cls) & ((boxes[:, 3] < sub.MIN) | (boxes[:, 3] >= sub.MAX))
+    for (b, _), (s, _) in zip(b_items, s_items):
+        print('  frame %s: %d boxes -> %d; lengths removed %s' % (b['frame_id'], len(b['gt_boxes']), len(s['gt_boxes']),
+                                                                 np.round(b['gt_boxes'][out(b['gt_boxes']), 3], 2).tolist()))
+    for j, c in enumerate(cfg.CLASS_NAMES):
+        if c != sub.CLASS:
+            check(torch.equal(base_t['hm'][:, j], swap_t['hm'][:, j]), '%s heatmap identical' % c)
+    n = sum(int(out(b['gt_boxes']).sum()) for b, _ in b_items)
+    slack = base_t['pos'][sub.CLASS] - base_t['peaks'][sub.CLASS]
+    check(n > 0 and abs(base_t['peaks'][sub.CLASS] - swap_t['peaks'][sub.CLASS] - n) <= slack,
+          '%s peaks %d -> %d for %d removed boxes (slack %d)' % (sub.CLASS, base_t['peaks'][sub.CLASS],
+                                                                 swap_t['peaks'][sub.CLASS], n, slack))
+    bare = 0
+    for k, (b, _) in enumerate(b_items):
+        left = {centre_px(swap_t, g) for g in s_items[k][0]['gt_boxes']}
+        for g in b['gt_boxes'][out(b['gt_boxes'])]:
+            cy, cx = centre_px(swap_t, g)
+            if (cy, cx) not in left:
+                bare += 1
+                check(bool((swap_t['hm'][k, :, cy, cx] < 1).all()) and
+                      (swap_t['mask'] is None or bool((swap_t['mask'][k][..., cy, cx] == 1).all())),
+                      'removed box at (%.1f, %.1f), %.2f m long: no peak and full weight (background)' % (g[0], g[1], g[3]))
+    check(bare > 0, 'removed boxes were looked at in the targets')
+    every = copy.deepcopy(cfg)
+    every.DATA_CONFIG.TRAIN_FACTOR_SWAP.GT_KEEP_LENGTH.update(MIN=0.0, MAX=1e9)
+    k1 = build(every, training=True)
+    idx = np.linspace(0, len(ds) - 1, LABEL_FRAMES).astype(int)
+    same = exact = gone = cars = empty = sf = 0
+    for i in idx:
+        b, s, e = item(base_ds, i)[0], item(ds, i)[0], item(k1, i)[0]
+        sf += sign_first(raw_names(ds, i))
+        same += bool(np.array_equal(b['gt_boxes'], e['gt_boxes']) and np.array_equal(b['points'], e['points']))
+        o = out(b['gt_boxes'])
+        exact += bool(np.array_equal(b['gt_boxes'][~o], s['gt_boxes']) and np.array_equal(b['points'], s['points']))
+        gone += int(o.sum()); cars += int((b['gt_boxes'][:, -1] == k_cls).sum())
+        empty += bool(len(b['gt_boxes']) and not len(s['gt_boxes']))
+    print('  %d strided frames (%d with a non-class box before a class box): MIN 0 / MAX inf == oracle on %d; the swap is the '
+          'oracle minus the %s boxes outside [%.2f, %.2f) m on %d; removed %d of %d (%.1f %%); frames left without a box %d'
+          % (len(idx), sf, same, sub.CLASS, sub.MIN, sub.MAX, exact, gone, cars, 100.0 * gone / max(cars, 1), empty))
+    check(same == len(idx), 'the identity setting reproduces the oracle on every frame')
+    check(exact == len(idx), 'boxes and points are the oracle\'s but for the removed boxes, on every frame')
+    check(sf > 0, 'the frames include non-class boxes before class boxes')
+
+
 def dump_region(cfg, swap, ds, b_items, s_items):
     side, keep = swap.REGION_THIN.SIDE, float(swap.REGION_THIN.KEEP)
     margin = float(swap.BOX_MARGIN)
@@ -432,6 +483,8 @@ def dump(cfg_path, base_cfg, base_ds, b_items, base_t, base_eval, base_tar_eval)
             dump_dims(cfg, swap, b_items, s_items)
         elif arm == 'GT_IGNORE_BY_RANGE':
             dump_ignore(cfg, swap, ds, base_ds, b_items, s_items, base_t, swap_t)
+        elif arm == 'GT_KEEP_LENGTH':
+            dump_length(cfg, swap, ds, base_ds, b_items, s_items, base_t, swap_t)
         elif arm == 'REGION_THIN':
             dump_region(cfg, swap, ds, b_items, s_items)
     eval_inert(cfg, base_cfg, base_eval, base_tar_eval)

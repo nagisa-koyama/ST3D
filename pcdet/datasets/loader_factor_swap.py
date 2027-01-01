@@ -61,7 +61,8 @@ from .waymo import waymo_factor_swap as wfs
 
 from . import lattice_swap
 
-ARMS = wfs.ARMS + lattice_swap.ARMS  # Waymo's arms ('PITCH_DEG', ..., 'INTENSITY_MAP') plus item 73's, all on PandaSet
+# Waymo's arms ('PITCH_DEG', ..., 'INTENSITY_MAP') plus item 73's, all on PandaSet. GT_KEEP_LENGTH (item 189) is Waymo's alone.
+ARMS = tuple(a for a in wfs.ARMS if a != 'GT_KEEP_LENGTH') + lattice_swap.ARMS
 LOADER_ARMS = {
     'pandaset': ARMS,
     # Lyft had no pitch row in item 34 (its sensor x points backward); item 37d adds one, with the angle's sign set by the

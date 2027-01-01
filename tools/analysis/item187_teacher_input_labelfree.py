@@ -324,7 +324,7 @@ def check(a):
     pickle.dump({f: {k: (x[:, :3] if k in ARMS else x) for k, x in v.items()} for f, v in keep.items()}, open(a.out / ('clouds_%d.pkl' % a.seed), 'wb'))
 
 
-def run(a):
+def run(a, make=make, names=ARMS, tag='item187'):
     import torch
     from pcdet.models import build_network, load_data_to_gpu
     from pcdet.utils import common_utils
@@ -332,7 +332,7 @@ def run(a):
     from analysis.item179_activations import in_boxes, load_cfg
     logger, t0 = common_utils.create_logger(None, rank=0), time.time(); cfg = load_cfg(PAIRS['n2w']['cfg']); c = make(logger, a.seed, a.out, a.stride, a.start, a.limit); name = 'run_%d_%d' % (a.seed, a.start)
     part, det = a.out / (name + '.part.pkl'), PAIRS['n2w']['det']['ACC', a.seed]; same = dict(stride=a.stride, start=a.start, batch=a.batch, limit=a.limit, seed=a.seed, det=det, q=[round(float(x), 6) for x in c.q], c=c.c)
-    st = load_part(part, **same) or dict(same=same, k=0, rec={x: {} for x in ARMS}, gt={}, cars=[], vox=[]); total = len(c); c.idx = c.idx[st['k'] * a.batch:]; logger.info('[item187] starts at batch %d, c %s' % (st['k'], c.c))
+    st = load_part(part, **same) or dict(same=same, k=0, rec={x: {} for x in names}, gt={}, cars=[], vox=[]); total = len(c); c.idx = c.idx[st['k'] * a.batch:]; logger.info('[%s] starts at batch %d, c %s' % (tag, st['k'], c.c))
     m = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=c.ds); m.load_params_from_file(filename=det[0], logger=logger, to_cpu=False); m.cuda().eval()
     shift = torch.tensor(c.shift, dtype=torch.float32).cuda(); low, size = torch.tensor(c.pcr[:3]).cuda().float(), torch.tensor([0.1, 0.1, 0.15]).cuda()
     with torch.no_grad():
@@ -344,31 +344,31 @@ def run(a):
                 for d in arms:
                     p = d['points'][d['points'][:, 0] == b][:, 1:4]; p = p[(p[:, 2] >= c.pcr[2]) & (p[:, 2] < c.pcr[5])]; vox.append(B.count_voxels(p, low, size)); cols.append(in_boxes(p, g, 0.0, 0.0).sum(1).float())
                 st['vox'].append(vox); st['cars'].append(torch.stack(cols, 1).cpu().numpy())
-            for x, d in zip(ARMS, arms):
+            for x, d in zip(names, arms):
                 for q in c.ds.generate_prediction_dicts(d, m(d)[0], cfg.CLASS_NAMES):
                     w = q['name'] == 'Car'; st['rec'][x][q['frame_id']] = (q['boxes_lidar'][w].astype(np.float32), q['score'][w].astype(np.float32))
             if k == 9:
-                logger.info('[item187] S gives the stored detections on %d frames, largest score difference %.4f' % (len(st['gt']), B.same_detections(st['rec']['S'], saved(det[1], set(st['gt'])))))
+                logger.info('[%s] S gives the stored detections on %d frames, largest score difference %.4f' % (tag, len(st['gt']), B.same_detections(st['rec']['S'], saved(det[1], set(st['gt'])))))
             if k % 50 == 49:
-                st['k'] = k + 1; save_part(part, st); logger.info('[item187] %d/%d frames, %.0f min' % (len(st['gt']), total, (time.time() - t0) / 60))
-    pickle.dump(st, open(a.out / (name + '.pkl'), 'wb')); part.unlink(missing_ok=True); logger.info('[item187] done, %d frames, %.0f min' % (len(st['gt']), (time.time() - t0) / 60))
+                st['k'] = k + 1; save_part(part, st); logger.info('[%s] %d/%d frames, %.0f min' % (tag, len(st['gt']), total, (time.time() - t0) / 60))
+    pickle.dump(st, open(a.out / (name + '.pkl'), 'wb')); part.unlink(missing_ok=True); logger.info('[%s] done, %d frames, %.0f min' % (tag, len(st['gt']), (time.time() - t0) / 60))
 
 
 def saved(path, keep):
     return {r['frame_id']: (r['boxes_lidar'][r['name'] == 'Car'].astype(np.float32), r['score'][r['name'] == 'Car']) for r in pickle.load(open(TOOLS.parent / 'output' / path, 'rb')) if r['frame_id'] in keep}
 
 
-def read(a):
+def read(a, names=ARMS):
     import item182_waymo_gap_by_car as I
     import waymo_target_residual as W
     ap, cred, seeds = {}, {}, [s for s in (666, 667) if list(a.out.glob('run_%d_?.pkl' % s))]
     for s in seeds:
-        files = [pickle.load(open(f, 'rb')) for f in sorted(a.out.glob('run_%d_?.pkl' % s))]; arms = [x for x in ARMS if all(x in d['rec'] for d in files)]; gt = {k: v for d in files for k, v in d['gt'].items()}; rec = {x: {k: v for d in files for k, v in d['rec'][x].items()} for x in arms}
+        files = [pickle.load(open(f, 'rb')) for f in sorted(a.out.glob('run_%d_?.pkl' % s))]; arms = [x for x in names if all(x in d['rec'] for d in files)]; gt = {k: v for d in files for k, v in d['gt'].items()}; rec = {x: {k: v for d in files for k, v in d['rec'][x].items()} for x in arms}
         fids = list(gt); cars, vox = np.concatenate([y for d in files for y in d['cars']]), np.array([v for d in files for v in d['vox']]); off = np.concatenate([[0], np.cumsum([len(gt[f][0]) for f in fids])]); n = off[-1]; rec['stored'] = saved(PAIRS['n2w']['det']['ACC', s][1], set(fids))
         r, speed = [np.concatenate(x) for x in ([np.hypot(gt[f][0][:, 0], gt[f][0][:, 1]) for f in fids], [gt[f][1] for f in fids])]; ego = np.concatenate([[gt[f][2]] * len(gt[f][0]) for f in fids])
         G = {'all': r >= 0, '0-20 m': r < 20, '20-35 m': (r >= 20) & (r < 35), '35-50 m': (r >= 35) & (r < 50), '50+ m': r >= 50, 'standing': speed <= MOVING, 'moving': speed > MOVING, 'sensor < 1 m': ego < 1, 'sensor 1-5 m': (ego >= 1) & (ego < 5), 'sensor >= 5 m': ego >= 5}
         print('seed %d: %d frames, %d cars, c %s\n| input | voxels | over the cap, %% | points per standing / moving / 50+ m car with 5 or more in S |\n|---|---|---|---|' % (s, len(fids), n, files[0]['same']['c']))
-        for j, x in enumerate(ARMS):
+        for j, x in enumerate(names):
             print('| %s | %.0f | %.1f | %s |' % (x, vox[:, j].mean(), 100 * (vox[:, j] > B.CAP).mean(), ' / '.join('%.0f' % cars[G[g] & (cars[:, 1] >= 5), j + 1].mean() for g in ('standing', 'moving', '50+ m'))))
         for x, v in rec.items():
             for thr in (0.7, 0.5):

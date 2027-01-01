@@ -1,0 +1,17 @@
+# ANALYSIS training row, FACTOR-SWAP N->W (experiments_md 20261003_05 §5 item 189): the Waymo oracle recipe with ONE factor
+# of its TRAINING labels at the nuScenes value, scored on UNPERTURBED Waymo val in-run (DATA_CONFIG_TAR is the oracle's).
+# Contribution = AP(oracle 31624 / 31811, 2 GPUs x 3) - AP(this row), Car BEV R40 (KITTI metric, all objects).
+# Waymo TRAIN labels train this row: labelled analysis, never a method.
+# This arm: R12, class definition. Waymo's Vehicle holds every motor vehicle; nuScenes' Car rows train on `car` alone, with
+# trucks, buses and motorcycles as background. Car = a recorded length of 2.75 m or more and less than 5.55 m; every other
+# Vehicle box is BACKGROUND (removed, not -99; R7 uses -99). Both bounds are the lengths with the fewest errors between car
+# and motorcycle / truck on nuScenes' TRAIN boxes (the source's labels; experiments_md episodes/20270101_01 §7.1). The rule
+# writes the part of the definition that length can express: 26 % of nuScenes' trucks are shorter than 5.55 m. Applied to the
+# recorded boxes, before random_object_scaling. Points, the other classes and the evaluation are the oracle's.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-sourceonly-waymo2waymo.yaml
+DATA_CONFIG:
+    TRAIN_FACTOR_SWAP:
+        GT_KEEP_LENGTH:
+            CLASS: Car
+            MIN: 2.75
+            MAX: 5.55
