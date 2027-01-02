@@ -153,12 +153,45 @@ def deskew_and_rings(xyz, motion, sign, az_start_deg, period_s, ref_fraction, it
     return q, ring, lev
 
 
-def ring_pattern_mask(xyz, ring, ring_el, spacing_deg, az_res_deg, phase_v, phase_h, target_fov_deg=None):
+def ring_keep_probability(ring_el, spacing_deg, target_fov_deg=None):
+    """Probability with which `ring_pattern_mask`'s lattice keeps each ring when its phase is uniform: the part of the ring's own angle interval (half way to each
+    neighbour) that lies in the field of view, over the spacing, at most 1 (a ring whose interval is wider than the spacing is kept at every phase)."""
+    el = np.asarray(ring_el, dtype=np.float64)
+    order = np.argsort(el)
+    e = el[order]
+    assert len(e) >= 2 and np.all(np.diff(e) > 0), 'ring elevations must be distinct'
+    lo, hi = e[0], e[-1]
+    if target_fov_deg is not None:
+        lo, hi = max(lo, float(target_fov_deg[0])), min(hi, float(target_fov_deg[1]))
+    assert hi - lo >= spacing_deg, 'the field of view [%.2f, %.2f] holds less than one spacing of %.2f deg' % (lo, hi, spacing_deg)
+    edges = np.clip(np.concatenate([[e[0]], (e[:-1] + e[1:]) / 2.0, [e[-1]]]), lo, hi)
+    prob = np.empty(len(e))
+    prob[order] = np.minimum(np.diff(edges) / spacing_deg, 1.0)
+    return prob
+
+
+def random_rings(ring_el, spacing_deg, phase, rng, target_fov_deg=None):
+    """RING_PATTERN.ROW_DRAW: random on Lyft (experiments_md 20261003_05 §5 item 194c), as `waymo_rings.random_rows`: whole rings drawn at random, each with the
+    probability it has under the lattice, as many per draw (the mean rounded down or up). Rings the lattice always keeps are always kept."""
+    prob = ring_keep_probability(ring_el, spacing_deg, target_fov_deg)
+    sure = np.nonzero(prob >= 1.0 - 1e-9)[0]
+    rest = np.nonzero((prob > 0) & (prob < 1.0 - 1e-9))[0]
+    if len(rest) == 0:
+        return sure
+    order = rest[rng.permutation(len(rest))]
+    cum = np.cumsum(prob[order])
+    drawn = order[np.searchsorted(cum, np.arange(phase, cum[-1], 1.0), side='right')]
+    assert len(np.unique(drawn)) == len(drawn), 'a ring was drawn twice'
+    return np.sort(np.concatenate([sure, drawn]))
+
+
+def ring_pattern_mask(xyz, ring, ring_el, spacing_deg, az_res_deg, phase_v, phase_h, target_fov_deg=None, kept_rings=None):
     """Keep the rings nearest a vertical lattice of `spacing_deg` (offset `phase_v` in [0, 1) of a spacing) inside the
     source's field of view and, if given, the target's published one `target_fov_deg` [lo, hi] deg (as PandaSet's
     kept_channels), and one point per kept ring per azimuth bin of `az_res_deg` (offset `phase_h`). Points are
     in stored order, which is firing order within a ring, so the point kept per bin is the first one the scan reached.
-    `ring_el[k]` is ring k's elevation (deg). Returns (keep mask, indices of the kept rings)."""
+    `ring_el[k]` is ring k's elevation (deg). Returns (keep mask, indices of the kept rings).
+    `kept_rings` (RING_PATTERN.ROW_DRAW, item 194c): the rings to keep, already drawn by `random_rings`; the lattice is then not used."""
     xyz = np.asarray(xyz, dtype=np.float64)
     if len(xyz) == 0 or len(ring_el) == 0:
         return np.zeros(len(xyz), dtype=bool), np.zeros(0, dtype=np.int64)
@@ -172,7 +205,8 @@ def ring_pattern_mask(xyz, ring, ring_el, spacing_deg, az_res_deg, phase_v, phas
     targets = targets[(targets >= lo) & (targets <= hi)]
     if len(targets) == 0:                                 # field of view narrower than one spacing
         targets = np.array([(lo + hi) / 2.0])
-    kept_rings = np.unique(np.argmin(np.abs(ring_el[None, :] - targets[:, None]), axis=1))
+    if kept_rings is None:
+        kept_rings = np.unique(np.argmin(np.abs(ring_el[None, :] - targets[:, None]), axis=1))
     keep = np.isin(ring, kept_rings)
     n_bins = int(round(360.0 / az_res_deg))
     az = np.arctan2(xyz[:, 1], xyz[:, 0])

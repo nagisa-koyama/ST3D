@@ -340,3 +340,45 @@ def test_absent_keys_leave_the_loader_unchanged(tmp_path, monkeypatch):
     with mock.patch.object(LyftDataset, 'prepare_data', side_effect=lambda data_dict: seen.update(data_dict) or data_dict):
         ds[0]
     assert len(seen['points']) == len(env['rows'])
+
+
+# ---- ROW_DRAW: random, whole rings at random at the lattice's density (experiments_md 20261003_05 §5 item 194c) ----
+
+# a 64-beam table with gaps wider than the spacing at both ends (the sensor of Lyft's second platform), in degrees, top first
+LEV64 = np.concatenate([[14.7, 10.9, 7.9, 4.9, 2.9], np.arange(1.9, -6.0, -0.167), np.arange(-7.0, -14.5, -1.0), [-19.0, -25.0]])
+FOV = [-30.67, 10.67]
+
+
+@pytest.mark.parametrize('lev,fov', [(LEV40, None), (LEV64, FOV), (LEV64, None)])
+def test_random_rings_keep_each_ring_as_often_as_the_lattice_does(lev, fov):
+    n = 20000; hits = np.zeros(len(lev)); sizes, even = [], []
+    for pv in (np.arange(n) + 0.5) / n:
+        _, kept = lr.ring_pattern_mask(np.ones((1, 3)), np.zeros(1, int), lev, 1.33, 0.332, pv, 0.0, fov); hits[kept] += 1; sizes.append(len(kept)); even.append(-np.diff(lev[kept]))
+    p = lr.ring_keep_probability(lev, 1.33, fov); assert np.abs(hits / n - p).max() < 3e-4 and p.max() <= 1 and abs(np.mean(sizes) - p.sum()) < 2e-3
+    rng = np.random.default_rng(0); hits[:] = 0; num, gaps = [], []
+    for _ in range(n):
+        kept = lr.random_rings(lev, 1.33, rng.random(), rng, fov); assert np.array_equal(kept, np.unique(kept)); hits[kept] += 1; num.append(len(kept)); gaps.append(-np.diff(lev[kept]))
+    assert np.all(np.abs(hits / n - p) <= 5 * np.sqrt(p * (1 - p) / n) + 1e-12) and set(num) <= {int(np.floor(p.sum())), int(np.ceil(p.sum()))}
+    assert np.mean(np.concatenate(gaps) < 0.67) > 0.1 and np.mean(np.concatenate(even) < 0.67) < 0.001            # irregular, not the target's spacing
+
+
+def test_row_draw_keeps_whole_rings_the_lattices_azimuth_phase_and_refuses_other_values():
+    rows, ring = wall_scan(LEV40); e = dict(n=len(rows), counts=np.bincount(ring), lev=LEV40, crc32=RP.xyz_crc32(rows)); rnd = EasyDict(RP_CFG, ROW_DRAW='random')
+    for seed in range(5):
+        keep = RP.ring_pattern_keep('f', rows, e, rnd, rng=np.random.default_rng(seed)); d = np.random.default_rng(seed); pv, ph = d.random(), d.random(); want = lr.random_rings(LEV40, 1.33, pv, d)
+        assert np.array_equal(np.unique(ring[keep]), want) and len(want) in (17, 18)
+        full, _ = lr.ring_pattern_mask(rows[:, :3], ring, LEV40, 1.33, 0.332, pv, ph, kept_rings=np.arange(40)); assert np.array_equal(keep, full & np.isin(ring, want))
+    np.random.seed(1); assert RP.ring_pattern_keep('f', rows, e, rnd).sum() > 0                     # the training loader's own generator, np.random
+    with pytest.raises(AssertionError, match='ROW_DRAW'):
+        RP.ring_pattern_keep('f', rows, e, EasyDict(RP_CFG, ROW_DRAW='uniform'))
+
+
+def test_item194c_config_differs_from_the_scan_pattern_row_in_row_draw_only():
+    prev = os.getcwd(); os.chdir(ROOT / 'tools')
+    try:
+        new = cfg_from_yaml_file('cfgs/da-ieee-access-analysis/item194/centerpoint-item194-l2n-randomrows.yaml', EasyDict()); base = cfg_from_yaml_file('cfgs/da-ieee-access/centerpoint-ringpattern-v2-lyft2nuscenes.yaml', EasyDict())
+    finally:
+        os.chdir(prev)
+    assert set(new.DATA_CONFIGS) == {'LYFT_40BEAM', 'LYFT_64BEAM'} and all(d.RING_PATTERN.pop('ROW_DRAW') == 'random' for d in new.DATA_CONFIGS.values())
+    strip = lambda d: {k: strip(v) if isinstance(v, dict) else v for k, v in d.items() if k != '_BASE_CONFIG_'}   # the chain itself, one link longer  # noqa: E731
+    assert strip(new) == strip(base)

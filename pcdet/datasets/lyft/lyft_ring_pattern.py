@@ -87,9 +87,12 @@ def ring_pattern_keep(stem, points, entry, cfg, rng=None):
     rng = np.random if rng is None else rng
     draw = rng.random_sample if hasattr(rng, 'random_sample') else rng.random
     phase_v, phase_h = draw(), draw()
-    keep, _ = lyft_rings.ring_pattern_mask(np.asarray(points)[:, :3], ring_ids(entry['counts']),
-                                           np.asarray(entry['lev'], dtype=np.float64), float(cfg['SPACING_DEG']),
-                                           float(cfg['AZ_RES_DEG']), phase_v, phase_h, cfg.get('TARGET_FOV_DEG', None))
+    row_draw = cfg.get('ROW_DRAW', None)   # absent = the rings nearest the lattice; 'random' = whole rings at random at its density (item 194c)
+    assert row_draw in (None, 'random'), "RING_PATTERN.ROW_DRAW: 'random' or absent, got %r" % (row_draw,)
+    lev, fov = np.asarray(entry['lev'], dtype=np.float64), cfg.get('TARGET_FOV_DEG', None)
+    kept = lyft_rings.random_rings(lev, float(cfg['SPACING_DEG']), phase_v, rng, fov) if row_draw == 'random' else None
+    keep, _ = lyft_rings.ring_pattern_mask(np.asarray(points)[:, :3], ring_ids(entry['counts']), lev, float(cfg['SPACING_DEG']),
+                                           float(cfg['AZ_RES_DEG']), phase_v, phase_h, fov, kept_rings=kept)
     return keep
 
 
