@@ -455,6 +455,18 @@ class NuScenesDataset(DatasetTemplate):
             sweep_points_list.append(points_sweep)
             sweep_times_list.append(times_sweep)
 
+        # KEEP_SCANNED_SURFACES (ANALYSIS, training only; absent = unchanged): of the other frames' points only those on a surface that
+        # the present frame scans, on a line or between two (scanned_surfaces.py; experiments_md episodes/20270102_01, item 195).
+        if self.training and self.dataset_cfg.get('KEEP_SCANNED_SURFACES', False) and len(sweep_points_list) > 1:
+            from .scanned_surfaces import scanned
+            assert self._sweep_compensator is not None and schedule is None, \
+                'KEEP_SCANNED_SURFACES reads object points on their present boxes: GT_BOXES_MOTION_COMPENSATION, no depth schedule'
+            raw = self.remove_ego_points(np.fromfile(str(lidar_path), dtype=np.float32, count=-1).reshape([-1, 5]), center_radius=1.5)
+            assert len(raw) == len(sweep_points_list[0])
+            acc, age = np.concatenate(sweep_points_list[1:], axis=0), np.concatenate(sweep_times_list[1:], axis=0)
+            keep = scanned(acc, raw, raw[:, 4], np.asarray(info['gt_boxes'])[:, :7])
+            sweep_points_list, sweep_times_list = [sweep_points_list[0], acc[keep]], [sweep_times_list[0], age[keep]]
+
         points = np.concatenate(sweep_points_list, axis=0)
         times = np.concatenate(sweep_times_list, axis=0).astype(points.dtype)
 

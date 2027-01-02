@@ -1,0 +1,13 @@
+# experiments_md episodes/20270102_02, item 196: half as many random beams as item 194's row R at R's number of points. Waymo -> nuScenes, development
+# pair. ANALYSIS (a control, rule M7), approved by the user on 2027-01-02; it chooses nothing.
+#
+# Two keys differ from R: the mean spacing of the kept beams (2.66 deg for 1.33, about 7.5 of 64 beams for 15) and the azimuth step, set so that the expected number of
+# points per frame within 70 m stays R's (0.998 of it over 300 TRAIN frames; analysis/item196_beam_number.py step, no AP read).
+# Trained as R (46019): 2 GPUs x 3, per-GPU BN, seed 666, 7 epochs.
+#
+# Legal: source clouds and source labels (recount); no target label.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item194/centerpoint-item194-w2n-randomrows.yaml
+DATA_CONFIG:
+    RING_PATTERN:
+        SPACING_DEG: 2.66
+        AZ_RES_DEG: 0.160

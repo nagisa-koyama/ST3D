@@ -1,0 +1,19 @@
+# experiments_md episodes/20270102_01, item 195: X, accumulation at one frame's density on the surfaces that one frame scans. ANALYSIS (a control, rule
+# M7), not a method row; approved by the user on 2027-01-02. Pairs N->W and N->K (development).
+#
+# EQ (item 143, centerpoint-item143-eq-nuscenes2waymo.yaml, 41648 / 41649) with one key per platform, KEEP_SCANNED_SURFACES: a point of a past frame stays only if
+# it lies on a surface that the present frame scans, on one of its lines or between two (pcdet/datasets/nuscenes/scanned_surfaces.py). It splits what the paper
+# calls accumulation's scan-pattern gain, EQ - single frame (25743 / 31818):
+#   X - single frame   the points no longer lie on the scan lines;
+#   EQ - X             surfaces that the present position of the sensor does not see.
+# The thinning rate per 1.5-m range bin is measured on X's own clouds, so the number of points is EQ's and the single frame's.
+# Trained and scored as EQ: 2 GPUs x 3, per-GPU BN (no --sync_bn, paired rows), seed 666 without and 667 with --ddp_sampler_seed, 20 epochs.
+#
+# Legal: nuScenes (source) clouds, labels and sensor only.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item143/centerpoint-item143-eq-nuscenes2waymo.yaml
+
+DATA_CONFIGS:
+    NUSCENES_N008:
+        KEEP_SCANNED_SURFACES: True
+    NUSCENES_N015:
+        KEEP_SCANNED_SURFACES: True
