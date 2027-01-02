@@ -1,0 +1,14 @@
+# Waymo -> nuScenes, item 194b (experiments_md 20261003_05 §5; user, 2027-01-02): as centerpoint-item194-w2n-randomrows, but ONE
+# random set of beams is kept for every sample, where that row draws a new set per sample. Pair role: development. ANALYSIS row:
+# it splits that row's gain into having beam structure and seeing many beam arrangements, and chooses nothing.
+#
+# One key differs from the scan-pattern row (KEPT_ROWS). The set is the first draw of `random_rows` (seeds 0, 1, 2, ...: number 84)
+# whose points per frame (3 %) and whose points and beams on a car at 10 to 50 m (10 %) agree with the random row's expectation:
+# tools/analysis/item194_fixed_rows.py choose, on 300 source TRAIN frames, before any AP. Gaps 0.33 to 2.94 deg.
+# The azimuth offset is still drawn per sample, as in both rows. SPACING_DEG is inherited and not used.
+#
+# Legal: source clouds and labels, nuScenes' published spacing (through the density) and its TRAIN azimuth step. No target label.
+_BASE_CONFIG_: cfgs/da-ieee-access/centerpoint-ringpattern-waymo2nuscenes.yaml
+DATA_CONFIG:
+    RING_PATTERN:
+        KEPT_ROWS: [7, 9, 21, 25, 32, 37, 42, 43, 46, 48, 54, 55, 56, 57, 62]

@@ -406,3 +406,51 @@ def test_item194_config_differs_from_27807_in_row_draw_only():
     assert new.DATA_CONFIG.RING_PATTERN.pop('ROW_DRAW') == 'random'
     new.pop('_BASE_CONFIG_'); base.pop('_BASE_CONFIG_')
     assert new == base
+
+
+# ---- KEPT_ROWS: one set of rows for every sample (experiments_md 20261003_05 §5 item 194b) ----
+
+def test_kept_rows_are_the_same_for_every_draw_and_the_azimuth_stream_is_the_lattices():
+    raw, counts, calib, true = _raw_frame(14)
+    lat = EasyDict(SPACING_DEG=1.33, AZ_RES_DEG=0.332, TOP_ONLY=True); rows = [3, 4, 20, 41, 63]; fix = EasyDict(lat, KEPT_ROWS=rows); top = raw[:counts[0]]; clouds = []
+    beam, col, _, d, _ = top_beam_ids(top[:, :3], calib['extrinsic'], calib['inclinations'])
+    for seed in range(5):
+        out = ring_pattern_points(raw, counts, calib, fix, rng=np.random.default_rng(seed)); draw = np.random.default_rng(seed); pv, ph = draw.random(), draw.random()
+        want, _ = ring_pattern_mask(beam, col, d, 1.33, 0.332, pv, ph, kept_beams=np.array(rows))
+        want &= top[:, 5] == -1; assert np.array_equal(out[:, :3], top[want, :3]) and set(beam[want]) == set(rows); clouds.append(out.tobytes())
+    assert len(set(clouds)) == 5                                                     # the azimuth offset still moves
+    for bad in (EasyDict(fix, ROW_DRAW='random'), EasyDict(lat, KEPT_ROWS=[4, 3]), EasyDict(lat, KEPT_ROWS=[-1, 3]), EasyDict(lat, KEPT_ROWS=[3, 64]), EasyDict(lat, KEPT_ROWS=[3, 3]), EasyDict(lat, KEPT_ROWS=[1.5, 3.0]),
+                EasyDict(ELEVATIONS_DEG=[0.0, -2.0, -4.0], AZ_RES_DEG=0.332, TOP_ONLY=True, KEPT_ROWS=rows)):
+        try:
+            ring_pattern_points(raw, counts, calib, bad)
+        except AssertionError as e:
+            assert 'KEPT_ROWS' in str(e)
+            continue
+        raise AssertionError('must be refused: %r' % bad)
+
+
+def test_item194b_config_differs_from_27807_in_kept_rows_only_and_holds_the_chosen_set():
+    import os
+    from pcdet.config import cfg_from_yaml_file
+    base = _ringpattern_cfg('centerpoint-ringpattern-waymo2nuscenes')
+    prev = os.getcwd(); os.chdir(ROOT / 'tools')
+    try:
+        new = cfg_from_yaml_file('cfgs/da-ieee-access-analysis/item194/centerpoint-item194-w2n-fixedrows.yaml', EasyDict())
+    finally:
+        os.chdir(prev)
+    rows = new.DATA_CONFIG.RING_PATTERN.pop('KEPT_ROWS'); assert len(rows) == 15 and rows == sorted(set(rows))
+    new.pop('_BASE_CONFIG_'); base.pop('_BASE_CONFIG_')
+    assert new == base
+
+
+def test_item194b_takes_the_first_draw_that_keeps_the_density():
+    import sys
+    sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools' / 'analysis')]
+    from analysis.item194_fixed_rows import first_match, summary
+    from pcdet.datasets.waymo.waymo_rings import random_rows
+    d = np.sort(INC)[::-1]; rng = np.random.default_rng(3); dist = rng.uniform(10, 50, 400); pts = rng.poisson(3.0, (400, 64)).astype(float); per_frame = np.full(64, 900.0)
+    i, rows, tol, got, want = first_match(d, 1.33, per_frame, pts, dist, draws=3000)
+    ok = []
+    for k in range(i + 1):
+        g = np.random.default_rng(k); r = random_rows(d, 1.33, g.random(), g); w = np.zeros(64); w[r] = 1; off = np.abs(summary(w, per_frame, pts, dist) / want - 1); ok.append(off[0] <= 0.03 and off[1:].max() <= tol)
+    assert ok[-1] and not any(ok[:-1]) and np.array_equal(r, rows) and np.allclose(summary(w, per_frame, pts, dist), got)

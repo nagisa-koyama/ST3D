@@ -174,8 +174,8 @@ def ring_pattern_mask(beam, col, inc_desc, spacing_deg, az_res_deg, phase_v, pha
 
     Within a row the stored order is column order, so the point kept per bin is the first one the scan reached.
 
-    `kept_beams` (RING_PATTERN.ROW_DRAW, item 194): the rows to keep, already drawn by `random_rows`; the lattice is then
-    not used and only the azimuth binning applies.
+    `kept_beams` (RING_PATTERN.ROW_DRAW, item 194, or KEPT_ROWS, item 194b): the rows to keep, already drawn by
+    `random_rows` or given; the lattice is then not used and only the azimuth binning applies.
     """
     lo, hi = inc_desc.min(), inc_desc.max()
     if kept_beams is not None:
@@ -240,6 +240,11 @@ def ring_pattern_points(raw, num_points_of_each_lidar, calib, cfg, rng=None):
         if row_draw == 'random':
             assert spacing is not None, 'ROW_DRAW: random takes the density of SPACING_DEG'
             kept = random_rows(inc_desc, spacing, phase_v, rng)
+        fixed = cfg.get('KEPT_ROWS', None)   # absent = as above; a list = the same rows for every sample (item 194b); both phases are drawn as ever
+        if fixed is not None:
+            assert row_draw is None and elev is None, 'KEPT_ROWS fixes the rows: give neither ROW_DRAW nor ELEVATIONS_DEG with it'
+            kept = np.asarray(fixed)
+            assert kept.dtype.kind == 'i' and len(kept) >= 2 and np.all(np.diff(kept) > 0) and kept[0] >= 0 and kept[-1] < len(inc_desc), 'KEPT_ROWS: rising row numbers from 0 (top) to %d, got %r' % (len(inc_desc) - 1, fixed)
         keep, _ = ring_pattern_mask(beam, col, inc_desc, spacing, cfg['AZ_RES_DEG'], phase_v, phase_h,
                                     elevations_deg=elev, kept_beams=kept)
         pts = top[keep]
