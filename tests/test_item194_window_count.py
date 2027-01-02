@@ -18,3 +18,11 @@ def test_two_lines_of_five_cells(z2, want):
     x = np.arange(5) * 0.1 + 0.05
     xyz = np.concatenate([np.c_[x, np.full(5, 0.05), np.full(5, z)] for z in (0.05, z2)])
     assert w.car_stats(xyz, np.repeat([0, 1], 5), np.ones(10, bool), np.zeros(3), 1) == pytest.approx(want)
+
+
+def test_balls_of_two_lines():
+    x = np.arange(5) * 0.15
+    xyz = np.concatenate([np.c_[x, np.zeros(5), np.full(5, z)] for z in (0.0, 0.7)])
+    got = w.ball_stats(xyz, np.repeat([0, 1], 5), np.ones(10, bool))
+    # 0.2 m: the next point on each side, no second line; 0.8 m: all of the own line, and of the other line the points within sqrt(0.64 - 0.49) = 0.387 m
+    assert got[:3] == pytest.approx([1.6, 0.0, 1.0]) and got[3:6] == pytest.approx([4.0, 3.8, 2.0]) and got[6:] == pytest.approx([4.0, 5.0, 2.0])

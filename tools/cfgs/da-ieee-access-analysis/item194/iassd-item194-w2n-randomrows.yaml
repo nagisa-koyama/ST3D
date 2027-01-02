@@ -1,0 +1,10 @@
+# Waymo -> nuScenes on IA-SSD, item 194d (experiments_md 20261003_05 §5; the user's question of 2027-01-02: does item 194 repeat on IA-SSD?).
+# CONTROL of IA-SSD's scan-pattern row iassd-ringpattern-pb20480-waymo2nuscenes (42811 / 42812), one key: which beams stay is drawn at
+# random per sample (ROW_DRAW), as centerpoint-item194-w2n-randomrows does on CenterPoint. Pair role: development. ANALYSIS row.
+#   this row - random points at equal density (38634 / 40093) = having beam structure;
+#   scan-pattern row - this row                               = beams that match the target's.
+# Budget (20,480), network, optimization and the nuScenes eval block are the scan-pattern row's. Legal: no target label.
+_BASE_CONFIG_: cfgs/da-ieee-access-analysis/item156/iassd-ringpattern-pb20480-waymo2nuscenes.yaml
+DATA_CONFIG:
+    RING_PATTERN:
+        ROW_DRAW: random

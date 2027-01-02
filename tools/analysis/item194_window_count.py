@@ -8,6 +8,9 @@ Arms on the same Waymo TOP clouds and the same cars: P lines nearest the 1.33 de
 5 m range bin of the frame; N = nuScenes' own clouds and cars. Per car and backbone stage (cells of 1, 2, 4, 8 voxels): filled cells, filled z layers, filled (x, y) columns, and
 over the 3x3x3 windows centred on a filled cell of the car: filled cells beside the centre in its own layer / in the other two layers, lines, share with more than one line.
 Windows see the whole cloud, as the convolution does.
+
+For IA-SSD (item 194d), the same arms and cars: over the balls of its first two grouping layers (0.2, 0.8 and 1.6 m in radius) centred on each point of the car, the other
+points on the centre's own line, those on other lines, and the lines. Every point is a centre here; IA-SSD takes a sample of them.
 """
 import json
 import pickle
@@ -25,6 +28,7 @@ from pcdet.utils import common_utils  # noqa: E402
 
 BANDS = [(10, 20), (20, 30), (30, 40), (40, 50)]
 VOX = np.array([0.1, 0.1, 0.15])
+RADII = (0.2, 0.8, 1.6)
 KEYS = ('points', 'lines', 'cells', 'layers', 'columns', 'same', 'other', 'win_lines', 'multi')
 
 
@@ -45,6 +49,18 @@ def car_stats(xyz, line, inside, lo, stride):
             float(other.mean()), float(n_lines.mean()), float((n_lines > 1).mean()))
 
 
+def ball_stats(xyz, line, inside):
+    """Per radius: mean over the car's points of (other points of the same line, points of other lines, lines) within the ball."""
+    c, cl = xyz[inside], line[inside]
+    near = np.all((xyz >= c.min(0) - RADII[-1]) & (xyz <= c.max(0) + RADII[-1]), axis=1)
+    p, pl = xyz[near], line[near]
+    d2, eq, ids, res = ((c[:, None] - p[None]) ** 2).sum(2), cl[:, None] == pl[None], np.unique(pl), []
+    for r in RADII:
+        hit = d2 <= r * r
+        res += [float((hit & eq).sum(1).mean() - 1), float((hit & ~eq).sum(1).mean()), float(sum(hit[:, pl == k].any(1).astype(int) for k in ids).mean())]
+    return res
+
+
 def add(out, arm, xyz, line, boxes, inside, lo):
     for k, b in enumerate(boxes):
         r = float(np.hypot(b[0], b[1]))
@@ -58,6 +74,7 @@ def add(out, arm, xyz, line, boxes, inside, lo):
             o['empty'] += 1
             continue
         o['v'].append([car_stats(xyz, line, inside[k], lo, s) for s in (1, 2, 4, 8)])
+        o.setdefault('b', []).append(ball_stats(xyz, line, inside[k]))
 
 
 def in_boxes(xyz, boxes):
@@ -110,6 +127,12 @@ def main(n, draws, path):
                 m = np.array(o['v'])[:, s].mean(0)
                 res['%s_%d-%d_s%d' % (arm, x, y, s + 1)] = dict(zip(KEYS, m.tolist()), n=o['n'], empty=o['empty'] / o['n'])
                 print('%d-%d   %s  %5d %.3f | ' % (x, y, arm, o['n'], o['empty'] / o['n']) + ' '.join('%9.2f' % v for v in m))
+    print('\nIA-SSD: per ball radius, other points on the centre\'s line | points on other lines | lines')
+    for b, (x, y) in enumerate(BANDS):
+        for arm in 'PRLN':
+            m = np.array(out[(arm, b)]['b']).mean(0)
+            res['%s_%d-%d_balls' % (arm, x, y)] = m.tolist()
+            print('%d-%d   %s  ' % (x, y, arm) + '   '.join('%.1f m: %6.2f %6.2f %5.2f' % ((q,) + tuple(m[3 * i:3 * i + 3])) for i, q in enumerate(RADII)))
     json.dump(res, open(path, 'w'), indent=1)
     print('WINDOW COUNT DONE')
 

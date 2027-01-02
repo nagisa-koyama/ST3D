@@ -94,3 +94,10 @@ def test_controls_calibration_does_not_read_the_reference_rows_budget():
         ctl = load(A112 + l + '.yaml')
         assert ctl.DATA_CONFIG.HIST_DIST_REFERENCE_CFG == PC + p + '.yaml', new
         assert ctl.DATA_CONFIG.get('HIST_DIST_BEFORE_POINT_BUDGET', False) is True, new
+
+
+def test_item194d_differs_from_the_scan_pattern_row_in_the_beam_draw_only():
+    strip = lambda d: {k: strip(v) if isinstance(v, dict) else v for k, v in d.items() if k != '_BASE_CONFIG_'}   # noqa: E731
+    new = strip(plain(load('cfgs/da-ieee-access-analysis/item194/iassd-item194-w2n-randomrows.yaml')))
+    assert new['DATA_CONFIG']['RING_PATTERN'].pop('ROW_DRAW') == 'random'
+    assert new == strip(plain(load(A156 + 'iassd-ringpattern-pb20480-waymo2nuscenes.yaml')))
